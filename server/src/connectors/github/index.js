@@ -54,6 +54,40 @@ async function ready(ctx) {
   return rt;
 }
 
+// The 'github' (merged PRs: one by webhook payload, or a full scan) and 'direct' (direct commits) source handlers.
+// judge: () => the engine's judge or null (events then wait unjudged). before: runs ahead of each pass.
+export function createGitHubSources({ store, github, intake, judge = () => null, before = async () => {}, now = () => new Date(), log = () => {} }) {
+  const wrap = (results) => retryResult(results, [], now);
+  return {
+    async github(payload = {}) {
+      await before();
+      const j = judge();
+      if (payload.repo && payload.number) {
+        const ingested = await intake.ingestMergedPr(payload);
+        if (ingested.skipped) return { skipped: ingested.skipped };
+        if (j && ingested.counted && !ingested.isRevert && !ingested.isIntegration) {
+          const result = await judgeWork({ store, github, judge: j, log, target: payload });
+          if (result.waitingCount || result.failed) return wrap([result]);
+        }
+        if (ingested.revert) await applyReverts({ store, reverts: [ingested.revert] });
+        return {};
+      }
+      const scanned = await intake.reconcilePrs();
+      const result = j ? await judgeWork({ store, github, judge: j, log }) : null;
+      await applyReverts({ store, reverts: scanned.reverts });
+      return wrap([result]);
+    },
+    async direct(payload = {}) {
+      await before();
+      const j = judge();
+      const scanned = await intake.reconcileDirect({ repo: payload.repo ?? null, branch: payload.branch ?? null });
+      const result = j ? await judgeWork({ store, github, judge: j, log, directOnly: true, repo: payload.repo ?? null, branch: payload.branch ?? null }) : null;
+      await applyReverts({ store, reverts: scanned.reverts });
+      return wrap([result]);
+    },
+  };
+}
+
 export default {
   id: 'github',
   label: 'GitHub',
@@ -100,35 +134,7 @@ export default {
   sources(ctx) {
     const { github, intake } = runtime(ctx);
     if (!github || !intake) return {};
-    const wrap = (results) => retryResult(results, [], ctx.now);
-    return {
-      async github(payload) {
-        await ready(ctx);
-        const judge = ctx.judge;
-        if (payload.repo && payload.number) {
-          const ingested = await intake.ingestMergedPr(payload);
-          if (ingested.skipped) return { skipped: ingested.skipped };
-          if (judge && ingested.counted && !ingested.isRevert && !ingested.isIntegration) {
-            const result = await judgeWork({ store: ctx.store, github, judge, log: ctx.log, target: payload });
-            if (result.waitingCount || result.failed) return wrap([result]);
-          }
-          if (ingested.revert) await applyReverts({ store: ctx.store, reverts: [ingested.revert] });
-          return {};
-        }
-        const scanned = await intake.reconcilePrs();
-        const result = judge ? await judgeWork({ store: ctx.store, github, judge, log: ctx.log }) : null;
-        await applyReverts({ store: ctx.store, reverts: scanned.reverts });
-        return wrap([result]);
-      },
-      async direct(payload) {
-        await ready(ctx);
-        const judge = ctx.judge;
-        const scanned = await intake.reconcileDirect({ repo: payload.repo ?? null, branch: payload.branch ?? null });
-        const result = judge ? await judgeWork({ store: ctx.store, github, judge, log: ctx.log, directOnly: true, repo: payload.repo ?? null, branch: payload.branch ?? null }) : null;
-        await applyReverts({ store: ctx.store, reverts: scanned.reverts });
-        return wrap([result]);
-      },
-    };
+    return createGitHubSources({ store: ctx.store, github, intake, judge: () => ctx.judge, before: () => ready(ctx), now: ctx.now, log: ctx.log });
   },
   reconcile(ctx) {
     const { intake } = runtime(ctx);
