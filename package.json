@@ -1,0 +1,23 @@
+{
+  "name": "ranked-game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "Self-hosted team leaderboard played as a game: real work, scored by an AI judge.",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "start": "npm run start -w server",
+    "test": "npm test -w server",
+    "setup-link": "npm run setup-link -w server",
+    "trial": "npm run build && npm run trial -w server"
+  }
+}

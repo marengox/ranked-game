@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { api } from './api.js';
+import { useSession } from './session.jsx';
+import { Loading } from './ui.jsx';
+import Setup from './pages/Setup.jsx';
+import Login from './pages/Login.jsx';
+import Me from './pages/Me.jsx';
+import AdminLayout from './pages/admin/AdminLayout.jsx';
+import Overview from './pages/admin/Overview.jsx';
+import Company from './pages/admin/Company.jsx';
+import Access from './pages/admin/Access.jsx';
+import Members from './pages/admin/Members.jsx';
+import Audit from './pages/admin/Audit.jsx';
+
+function Home() {
+  const { user } = useSession();
+  const [setup, setSetup] = useState(null);
+  useEffect(() => {
+    if (user === null) api('/api/setup/status').then(setSetup).catch(() => setSetup({ complete: true }));
+  }, [user]);
+  if (user === undefined || (user === null && !setup)) return <Loading />;
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/me'} replace />;
+  if (!setup.complete) {
+    return (
+      <div className="center-page">
+        <div className="auth-card">
+          <div className="brand-mark">R</div>
+          <h1>Welcome to Ranked</h1>
+          <p className="muted">This instance is not set up yet. Open the setup link printed in the server logs:</p>
+          <pre className="code-block">docker compose logs app | grep setup</pre>
+          <p className="muted small">Lost it? Run <code>docker compose exec app npm run setup-link</code> for a new one.</p>
+        </div>
+      </div>
+    );
+  }
+  return <Navigate to="/login" replace />;
+}
+
+function RequireUser({ admin = false, children }) {
+  const { user } = useSession();
+  if (user === undefined) return <Loading />;
+  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(window.location.pathname)}`} replace />;
+  if (admin && user.role !== 'admin') return <Navigate to="/me" replace />;
+  return children;
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+      <Route path="/setup" element={<Setup />} />
+      <Route path="/login" element={<Login />} />
+      <Route path="/me" element={<RequireUser><Me /></RequireUser>} />
+      <Route path="/admin" element={<RequireUser admin><AdminLayout /></RequireUser>}>
+        <Route index element={<Overview />} />
+        <Route path="company" element={<Company />} />
+        <Route path="access" element={<Access />} />
+        <Route path="members" element={<Members />} />
+        <Route path="audit" element={<Audit />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

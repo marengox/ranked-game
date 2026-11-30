@@ -1,0 +1,36 @@
+import { NavLink, Outlet, Link } from 'react-router-dom';
+import { useSession } from '../../session.jsx';
+import { Button } from '../../ui.jsx';
+
+const NAV = [
+  { to: '/admin', label: 'Overview', end: true },
+  { to: '/admin/company', label: 'Company' },
+  { to: '/admin/access', label: 'Sign-in & access' },
+  { to: '/admin/members', label: 'Members' },
+  { to: '/admin/audit', label: 'Audit log' },
+];
+const SOON = ['Players', 'Seasons & goals', 'Rules', 'Connectors', 'AI providers', 'Judge context', 'Prompts', 'Branding', 'Events'];
+
+export default function AdminLayout() {
+  const { user, signOut } = useSession();
+  return (
+    <div className="admin">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark sm">R</span> Ranked <span className="badge badge-neutral">Admin</span></div>
+        <nav>
+          {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">{n.label}</NavLink>)}
+          <div className="nav-group">Coming next</div>
+          {SOON.map((s) => <span key={s} className="nav-link disabled">{s}</span>)}
+        </nav>
+        <div className="sidebar-foot">
+          <div className="small"><strong>{user.name || user.email}</strong></div>
+          <div className="row">
+            <Link className="btn btn-ghost btn-sm" to="/me">My account</Link>
+            <Button kind="ghost" className="btn btn-ghost btn-sm" onClick={signOut}>Sign out</Button>
+          </div>
+        </div>
+      </aside>
+      <main className="content"><Outlet /></main>
+    </div>
+  );
+}

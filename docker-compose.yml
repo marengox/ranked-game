@@ -1,0 +1,32 @@
+# Ranked and its Postgres. Create .env first: ./scripts/init-env.sh (or copy .env.example and fill it in).
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ranked
+      POSTGRES_USER: ranked
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ranked -d ranked"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://ranked:${POSTGRES_PASSWORD}@db:5432/ranked
+      APP_URL: ${APP_URL:?Set APP_URL in .env}
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+    ports:
+      - "${PORT:-3000}:3000"
+
+volumes:
+  db:

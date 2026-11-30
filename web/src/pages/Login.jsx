@@ -1,0 +1,57 @@
+import { useEffect, useState } from 'react';
+import { Navigate, useSearchParams } from 'react-router-dom';
+import { api, SIGN_IN_ERRORS } from '../api.js';
+import { useSession } from '../session.jsx';
+import { Button, ErrorNote, Loading } from '../ui.jsx';
+
+export default function Login() {
+  const { user } = useSession();
+  const [params] = useSearchParams();
+  const [options, setOptions] = useState(null);
+  const [email, setEmail] = useState('');
+  const [devError, setDevError] = useState(null);
+  const next = params.get('next') || '';
+  const error = params.get('error');
+
+  useEffect(() => { api('/api/auth/options').then(setOptions).catch(() => setOptions({ providers: [] })); }, []);
+  if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/me'} replace />;
+  if (!options || user === undefined) return <Loading />;
+  if (options.setupComplete === false) return <Navigate to="/" replace />;
+
+  const devSignIn = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/api/auth/dev', { method: 'POST', body: { email } });
+      window.location.assign(next || r.redirect);
+    } catch (err) {
+      setDevError(err);
+    }
+  };
+
+  return (
+    <div className="center-page">
+      <div className="auth-card">
+        <div className="brand-mark">R</div>
+        <h1>Sign in{options.companyName ? ` to ${options.companyName}` : ''}</h1>
+        <p className="muted">Ranked: your team's work, played as a game.</p>
+        {error && <div className="note note-error">{SIGN_IN_ERRORS[error] || 'Sign-in failed. Try again.'}</div>}
+        <div className="stack">
+          {options.providers.map((p) => (
+            <a key={p.id} className="btn btn-secondary btn-lg" href={`/auth/login/${p.id}${next ? `?next=${encodeURIComponent(next)}` : ''}`}>
+              Continue with {p.label}
+            </a>
+          ))}
+          {!options.providers.length && !options.devLogin && <p className="muted">No sign-in method is configured. An admin can fix this with a setup link.</p>}
+        </div>
+        {options.devLogin && (
+          <form className="dev-login" onSubmit={devSignIn}>
+            <span className="badge badge-warn">Dev login</span>
+            <input type="email" required placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Button kind="secondary">Sign in</Button>
+          </form>
+        )}
+        <ErrorNote error={devError} />
+      </div>
+    </div>
+  );
+}
