@@ -37,7 +37,7 @@ function KeyCard({ provider, secret, onChange }) {
   return (
     <Card title={provider.label}
       description={<>API key from the <a href={provider.keyUrl} target="_blank" rel="noreferrer">{provider.label} console</a>. Stored encrypted; never shown again.</>}
-      actions={secret?.set ? <Badge tone="accent">Key set</Badge> : <Badge tone="warn">No key</Badge>}>
+      actions={<span className="nowrap">{secret?.set ? <Badge tone="accent">Key set</Badge> : <Badge tone="warn">No key</Badge>}</span>}>
       <div className="stack">
         <Field label="API key" hint={secret?.set ? `Saved ${when(secret.updatedAt)}. Type to replace.` : 'Not set'}>
           <input type="password" value={value} placeholder={secret?.set ? '••••••••' : ''} onChange={(e) => setValue(e.target.value)} autoComplete="new-password" />
@@ -102,7 +102,7 @@ export default function AI() {
           const provider = form[`ai.${role.id}.provider`];
           return (
             <Card key={role.id} title={role.label} description={role.description}
-              actions={keySet(provider) ? null : <Badge tone="warn">Needs a {providerOf(provider).label} key</Badge>}>
+              actions={keySet(provider) ? null : <span className="nowrap"><Badge tone="warn">No {providerOf(provider).label} key yet</Badge></span>}>
               <div className="grid-3">
                 <Field label="Provider" error={f[`ai.${role.id}.provider`]}>
                   <select value={provider} onChange={(e) => setProvider(role.id, e.target.value)}>
