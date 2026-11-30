@@ -3,7 +3,7 @@
 // LP as of the request and nothing is stored. MMR, the rank target and the form are internal to scoring.js: nothing here
 // passes them on.
 import { RULES, PLAYERS, IMPACT_TIERS } from './rules.js';
-import { addDays, addWeeks, closeInstant, dayOf, daysBetween, firstScoredClose, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
+import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
 import { scoreEvents, standings, weekRows } from './scoring.js';
 import { seasonRaids } from './raids.js';
 
@@ -173,6 +173,8 @@ export async function readBoard(store, now = new Date()) {
   const openDay = dayOf(now);
   return {
     demo: false,
+    // The company's time zone and week close: the game's days, weeks and dates follow them.
+    zone: calendar().timezone, weekClose: calendar().weekClose,
     season: { ...seasonInfo, weekNumber: Math.min(closed.length + 1, weeks.length), totalWeeks: weeks.length, closedWeeks: closed.length, weeksLeft: weeks.length - closed.length, days: seasonDays(seasonInfo) },
     openWeek, lastClosed: closed.at(-1) ?? null, closesAt: closeInstant(openWeek).toISOString(),
     openDay, dayClosesAt: closeInstant(openDay).toISOString(),

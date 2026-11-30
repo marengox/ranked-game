@@ -55,9 +55,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const ACTIONS = new Map([
   ['grant', {
     type: 'grant', versions: [1], by: 'system',
-    parse(p) {
+    parse(p, { players }) {
       if (!isObject(p)) throw refuse(400, 'A grant needs a payload');
-      if (!PLAYER_IDS.has(p.player)) throw refuse(400, 'Unknown player');
+      if (!players.has(p.player)) throw refuse(400, 'Unknown player');
       const item = itemById(p.item);
       if (!item || DEFAULT_IDS.has(item.id)) throw refuse(400, 'Unknown item');
       if (!DATE.test(String(p.week ?? ''))) throw refuse(400, 'A grant needs its week');
@@ -190,8 +190,8 @@ export const ACTIONS = new Map([
   // this action, is not placed again). Key: trophy:<player>:<trophy>. Run after the grant pass and before a home is read.
   ['home.trophies', {
     type: 'home.trophies', versions: [1], by: 'system',
-    parse(p) {
-      if (!isObject(p) || !PLAYER_IDS.has(p.player)) throw refuse(400, 'Unknown player');
+    parse(p, { players }) {
+      if (!isObject(p) || !players.has(p.player)) throw refuse(400, 'Unknown player');
       if (!TROPHIES.some((t) => t.id === p.trophy)) throw refuse(400, 'Unknown trophy');
       return { player: p.player, trophy: p.trophy };
     },
@@ -208,8 +208,8 @@ export const ACTIONS = new Map([
   // the log, so deleting entries does not reset it) and 30 a week in all. The entry's id is the event's version.
   ['guestbook.sign', {
     type: 'guestbook.sign', versions: [1], by: 'player', perWeek: 30,
-    parse(p) {
-      if (!isObject(p) || !PLAYER_IDS.has(p.host)) throw refuse(400, 'Whose guestbook?', 'bad_host');
+    parse(p, { players }) {
+      if (!isObject(p) || !players.has(p.host)) throw refuse(400, 'Whose guestbook?', 'bad_host');
       try { return { host: p.host, text: normalizeGuestbookText(p.text) }; } catch (error) { throw refuse(400, error.message, 'bad_text'); }
     },
     subject: (p) => p.host,
@@ -244,10 +244,11 @@ export const ACTIONS = new Map([
 
 // Run one action. request = { actor, type, v = 1, key, baseVersion, payload }; store has tx(work) giving a game db.
 // -> { event, version, subject, duplicate?, noop? } (subject: whose state the action is about). Throws fail(status, message) with a `code` for anything refused.
-export async function runAction(store, registry, request, { now = new Date() } = {}) {
+// players: who counts as a player in this game (default: the company's active players; the demo game passes its own).
+export async function runAction(store, registry, request, { now = new Date(), players = PLAYER_IDS } = {}) {
   const { actor, type, v = 1, key = null, baseVersion = null, payload } = request;
   const def = registry.get(type);
-  const isPlayer = PLAYER_IDS.has(actor);
+  const isPlayer = players.has(actor);
   if (!def || (def.by === 'system' && actor !== SYSTEM)) throw refuse(400, `Unknown action "${String(type).slice(0, 40)}"`, 'bad_action');
   if (def.by === 'player' && !isPlayer) throw refuse(403, 'Only players can do that', 'not_a_player');
   if (!(def.versions ?? [1]).includes(v)) throw refuse(400, `Action "${type}" does not accept version ${String(v).slice(0, 10)}`, 'bad_version');
@@ -255,7 +256,7 @@ export async function runAction(store, registry, request, { now = new Date() } =
   if (baseVersion !== null && !(Number.isInteger(baseVersion) && baseVersion >= 0)) throw refuse(400, 'baseVersion must be a version number', 'bad_version');
   if (def.requireBase && baseVersion === null) throw refuse(400, `Action "${type}" needs the version it is based on (baseVersion)`, 'bad_version');
   const at = new Date(now);
-  const ctx = { actor, week: weekOf(at), at: at.toISOString() };
+  const ctx = { actor, week: weekOf(at), at: at.toISOString(), players };
   const clean = def.parse(payload, ctx);
   // A player's key is their own; the system's keys (grant:<player>:<item>) cannot be reached from outside.
   const fullKey = key === null ? null : isPlayer ? `${actor}:${key}` : key;

@@ -44,7 +44,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const activity = () => readActivity(store, { now, game });
 
   return {
-    store, game, sky, refresh, versions, activity,
+    store, game, sky, refresh, versions, activity, now,
     get processing() { return processing; },
     get live() { return live; },
     demoGame: () => (demoGame ??= createDemoGame({ demoBoard, log })),

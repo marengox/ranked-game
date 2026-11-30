@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createSky, mapWeather, parseLocation, defaultLocation, roundCell, TTL_MS, MAX_CELLS } from '../../src/engine/sky.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 
 const ok = (current) => async () => ({ ok: true, json: async () => ({ current }) });
 const recorder = (current = { weather_code: 61, cloud_cover: 90, precipitation: 2, wind_speed_10m: 10 }) => {
@@ -40,17 +40,17 @@ test('lat and lon are validated and rounded to one decimal', () => {
   assert.deepEqual(parseLocation(new URLSearchParams('lat=90&lon=-180')), { location: { lat: 90, lon: -180 } });
 });
 
-test('the optional default location comes from RANKED_WEATHER_LAT / RANKED_WEATHER_LON', () => {
-  assert.deepEqual(defaultLocation({ RANKED_WEATHER_LAT: '45.46', RANKED_WEATHER_LON: '9.19' }), { lat: 45.5, lon: 9.2 });
-  assert.equal(defaultLocation({}), null);
-  assert.equal(defaultLocation({ RANKED_WEATHER_LAT: '45' }), null);
-  assert.equal(defaultLocation({ RANKED_WEATHER_LAT: 'x', RANKED_WEATHER_LON: '9' }), null);
-  assert.equal(defaultLocation({ RANKED_WEATHER_LAT: '95', RANKED_WEATHER_LON: '9' }), null);
+test('the optional default location comes from the company.office setting, rounded', () => {
+  assert.deepEqual(defaultLocation({ lat: 45.46, lon: 9.19 }), { lat: 45.5, lon: 9.2 });
+  assert.equal(defaultLocation(null), null);
+  assert.equal(defaultLocation({ lat: 45 }), null);
+  assert.equal(defaultLocation({ lat: 'x', lon: 9 }), null);
+  assert.equal(defaultLocation({ lat: 95, lon: 9 }), null);
 });
 
 test('no location and no default: clear, source none, and nothing is fetched', async () => {
   const { urls, fetchFn } = recorder();
-  const sky = createSky({ env: {}, fetchFn });
+  const sky = createSky({ fetchFn });
   const r = await sky.read(null);
   assert.deepEqual({ ...r, at: undefined }, { weather: 'clear', intensity: 0, at: undefined, source: 'none', location: null });
   assert.ok(!Number.isNaN(Date.parse(r.at)));
@@ -59,7 +59,7 @@ test('no location and no default: clear, source none, and nothing is fetched', a
 
 test('a cell is fetched from Open-Meteo with the current variables and answered with its location', async () => {
   const { urls, fetchFn } = recorder({ weather_code: 73, cloud_cover: 100, precipitation: 1, wind_speed_10m: 5 });
-  const sky = createSky({ env: {}, fetchFn, now: () => Date.parse('2026-11-18T12:00:00Z') });
+  const sky = createSky({ fetchFn, now: () => Date.parse('2026-11-18T12:00:00Z') });
   const r = await sky.read({ lat: 37.8, lon: -122.4 });
   assert.equal(r.weather, 'snow');
   assert.equal(r.source, 'open-meteo');
@@ -76,7 +76,7 @@ test('a cell is fetched from Open-Meteo with the current variables and answered 
 test('the cache is per rounded cell and lasts 30 minutes', async () => {
   const { urls, fetchFn } = recorder();
   let t = 1_000_000;
-  const sky = createSky({ env: {}, fetchFn, now: () => t });
+  const sky = createSky({ fetchFn, now: () => t });
   const sf = { lat: 37.8, lon: -122.4 }, london = { lat: 51.5, lon: -0.1 };
   await sky.read(sf); await sky.read(sf);
   assert.equal(urls.length, 1, 'the same cell is fetched once');
@@ -96,7 +96,7 @@ test('the cache is per rounded cell and lasts 30 minutes', async () => {
 test('concurrent readers of one cell share one fetch', async () => {
   let calls = 0, release;
   const gate = new Promise((r) => (release = r));
-  const sky = createSky({ env: {}, fetchFn: async () => { calls++; await gate; return { ok: true, json: async () => ({ current: { weather_code: 45 } }) }; } });
+  const sky = createSky({ fetchFn: async () => { calls++; await gate; return { ok: true, json: async () => ({ current: { weather_code: 45 } }) }; } });
   const reads = [1, 2, 3].map(() => sky.read({ lat: 1, lon: 1 }));
   release();
   const out = await Promise.all(reads);
@@ -106,7 +106,7 @@ test('concurrent readers of one cell share one fetch', async () => {
 
 test('the cache is bounded', async () => {
   const { fetchFn } = recorder();
-  const sky = createSky({ env: {}, fetchFn, maxCells: 5 });
+  const sky = createSky({ fetchFn, maxCells: 5 });
   for (let i = 0; i < 12; i++) await sky.read({ lat: i, lon: 0 });
   assert.equal(sky.size(), 5);
   assert.ok(MAX_CELLS >= 50 && MAX_CELLS <= 1000);
@@ -114,7 +114,7 @@ test('the cache is bounded', async () => {
 
 test('without a location the default one is used', async () => {
   const { urls, fetchFn } = recorder();
-  const sky = createSky({ env: { RANKED_WEATHER_LAT: '45.4642', RANKED_WEATHER_LON: '9.19' }, fetchFn });
+  const sky = createSky({ fallback: async () => ({ lat: 45.4642, lon: 9.19 }), fetchFn });
   const r = await sky.read(null);
   assert.equal(r.weather, 'rain');
   assert.deepEqual(r.location, { lat: 45.5, lon: 9.2 });
@@ -133,12 +133,12 @@ test('failures never throw and never block: clear, source none, retried only aft
     async () => null,
   ];
   for (const fetchFn of bads) {
-    const sky = createSky({ env: {}, fetchFn });
+    const sky = createSky({ fetchFn });
     const r = await sky.read({ lat: 1, lon: 1 });
     assert.deepEqual({ ...r, at: undefined }, { weather: 'clear', intensity: 0, at: undefined, source: 'none', location: null });
   }
   let calls = 0, t = 0;
-  const sky = createSky({ env: {}, fetchFn: async () => { calls++; throw new Error('down'); }, now: () => t });
+  const sky = createSky({ fetchFn: async () => { calls++; throw new Error('down'); }, now: () => t });
   await sky.read({ lat: 1, lon: 1 }); await sky.read({ lat: 1, lon: 1 });
   assert.equal(calls, 1, 'no hammering after a failure');
   t += 6 * 60 * 1000; await sky.read({ lat: 1, lon: 1 });
@@ -150,7 +150,7 @@ test('a hanging fetch is aborted by the timeout and a request does not wait for 
   const fetchFn = (url, { signal }) => new Promise((_, reject) => signal.addEventListener('abort', () => { aborted = true; reject(new Error('aborted')); }));
   // The fetch times out at 600 ms; the answer comes after the 10 ms wait. The margin between them is wide so a busy
   // machine (the whole suite in parallel) cannot make "answered at once" look like "waited for the timeout".
-  const sky = createSky({ env: {}, fetchFn, timeoutMs: 600, waitMs: 10 });
+  const sky = createSky({ fetchFn, timeoutMs: 600, waitMs: 10 });
   const started = Date.now();
   const r = await sky.read({ lat: 1, lon: 1 });
   assert.ok(Date.now() - started < 400, 'answered at once, before the fetch timed out');
@@ -161,7 +161,7 @@ test('a hanging fetch is aborted by the timeout and a request does not wait for 
 
 test('a bad answer after a good one keeps the good one', async () => {
   let n = 0, t = 0;
-  const sky = createSky({ env: {}, now: () => t, fetchFn: async () => { if (n++ === 0) return { ok: true, json: async () => ({ current: { weather_code: 75 } }) }; throw new Error('down'); } });
+  const sky = createSky({ now: () => t, fetchFn: async () => { if (n++ === 0) return { ok: true, json: async () => ({ current: { weather_code: 75 } }) }; throw new Error('down'); } });
   assert.equal((await sky.read({ lat: 1, lon: 1 })).weather, 'snow');
   t += TTL_MS + 1000;
   assert.equal((await sky.read({ lat: 1, lon: 1 })).weather, 'snow');
@@ -172,7 +172,7 @@ test('a bad answer after a good one keeps the good one', async () => {
 
 test('demo mode is always clear and never fetches', async () => {
   const { urls, fetchFn } = recorder();
-  const sky = createSky({ env: { RANKED_WEATHER_LAT: '1', RANKED_WEATHER_LON: '1' }, fetchFn, demo: true });
+  const sky = createSky({ fallback: { lat: 1, lon: 1 }, fetchFn, demo: true });
   assert.equal((await sky.read({ lat: 1, lon: 1 })).weather, 'clear');
   assert.equal(urls.length, 0);
 });
@@ -189,7 +189,7 @@ const asZeno = { headers: { 'X-Forwarded-User': 'cleo@northwind.example' } };
 test('GET api/sky: players only, rounded and validated lat/lon, demo is clear', async (t) => {
   const { urls, fetchFn } = recorder({ weather_code: 95, wind_speed_10m: 30 });
   const store = { query: async () => ({ rows: [] }) };
-  const get = await app(t, { store, sky: createSky({ env: {}, fetchFn }) });
+  const get = await app(t, { store, sky: createSky({ fetchFn }) });
   assert.equal((await get('/ranked/api/sky?lat=1&lon=1')).status, 401);
   assert.equal((await get('/ranked/api/sky?lat=1&lon=1', { headers: { 'X-Forwarded-User': 'someone@northwind.example' } })).status, 403);
   const res = await get('/ranked/api/sky?lat=51.5074&lon=-0.1278', asZeno);

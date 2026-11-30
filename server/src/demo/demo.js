@@ -2,7 +2,7 @@
 // without data. Runs through the real scoring code, so the demo can't drift from the rules. Fictional players, work and
 // prospects only (northwind.example, *.example).
 import { RULES } from '../engine/rules.js';
-import { seasonWeeks, addDays, addWeeks, closeInstant, daysBetween, weekOfDay } from '../engine/weeks.js';
+import { seasonWeeks, addDays, addWeeks, calendar, closeInstant, daysBetween, weekOfDay } from '../engine/weeks.js';
 import { scoreEvents, standings, weekRows } from '../engine/scoring.js';
 import { publicPlayer, publicRules, recentEvents, seasonDays } from '../engine/view.js';
 import { seasonRaids } from '../engine/raids.js';
@@ -124,6 +124,7 @@ export function demoBoard() {
   const next = { number: 2, name: 'Season 2', start: addDays(info.end, 1), end: '2027-03-31' };
   return {
     demo: true,
+    zone: calendar().timezone, weekClose: calendar().weekClose,
     season: { ...info, weekNumber: 10, totalWeeks: allWeeks.length, closedWeeks: 9, weeksLeft: allWeeks.length - 9, days: seasonDays(info) },
     openWeek, lastClosed: closed, closesAt: null, openDay: open, dayClosesAt: null,
     rules: publicRules(),

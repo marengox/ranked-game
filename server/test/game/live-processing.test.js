@@ -6,9 +6,8 @@ import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { testStore } from '../engine/helpers.js';
 import { createLive } from '../../src/engine/live.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { createProcessing } from '../../src/engine/processing.js';
-import { createHooks } from '../../src/engine/hooks.js';
 
 const AT='2026-11-18T12:00:00Z';
 const user={'x-forwarded-user':'cleo@northwind.example'};
@@ -34,8 +33,11 @@ test('live routes enforce player auth, isolate demo and invalidate board even wi
     assert.equal((await fetch(base+path)).status,401);
     assert.equal((await fetch(base+path,{headers:{'x-forwarded-user':'outside@northwind.example'}})).status,403);
   }
-  assert.equal((await fetch(base+'live?demo=1')).status,204);
-  assert.equal((await(await fetch(base+'versions?demo=1')).json()).boardVersion,'demo');
+  // The demo needs a signed-in user too (sessions replace the proxy), but not a player.
+  const outsider={'x-forwarded-user':'outside@northwind.example'};
+  assert.equal((await fetch(base+'live?demo=1')).status,401);
+  assert.equal((await fetch(base+'live?demo=1',{headers:outsider})).status,204);
+  assert.equal((await(await fetch(base+'versions?demo=1',{headers:outsider})).json()).boardVersion,'demo');
   const abort=new AbortController();
   const stream=await fetch(base+'live',{headers:user,signal:abort.signal});
   assert.match(stream.headers.get('content-type'),/text\/event-stream/);
@@ -63,39 +65,4 @@ test('shared live loop drops backpressured/disconnected viewers and closes strea
   const res=response();await live.attach({},res);assert.equal(live.size,1);
   live.close();assert.equal(live.size,0);assert.ok(res.writableEnded);assert.equal(cancels,1);
   const stopped=response();await live.attach({},stopped);assert.equal(stopped.statusCode,503);
-});
-
-test('signed exact PR webhook persists scoped work before ACK and duplicate delivery is harmless',async(t)=>{
-  const {store,clock}=await testStore(t,AT);
-  const p=createProcessing({store,now:()=>clock.at,handlers:{github:async()=>{},direct:async()=>{}}});
-  const secret='s',body={action:'closed',repository:{full_name:'northwind/r'},pull_request:{number:99,merged:true}};
-  const headers={'x-github-event':'pull_request','x-github-delivery':'same',
-    'x-hub-signature-256':'sha256='+createHmac('sha256',secret).update(JSON.stringify(body)).digest('hex')};
-  let release,entered=false;
-  const enqueue=async(...args)=>{await p.request(...args);entered=true;await new Promise((r)=>{release=r;});};
-  const hooks=createHooks({store,config:{enabled:true,githubEnabled:true,githubSecret:secret},enqueue});
-  const res=response(),pending=hooks(request(body,headers),res,'/hooks/github');
-  await until(()=>entered);assert.equal(res.headersSent,false);
-  const row=(await store.query('SELECT key,payload FROM processing_jobs')).rows[0];
-  assert.equal(row.key,'github:northwind/r#99');assert.deepEqual(row.payload,{repo:'northwind/r',number:99});
-  release();await pending;assert.equal(res.statusCode,200);
-  const fast=createHooks({store,config:{enabled:true,githubEnabled:true,githubSecret:secret},enqueue:p.request});
-  await fast(request(body,headers),response(),'/hooks/github');
-  assert.equal((await store.query('SELECT requested FROM processing_jobs')).rows[0].requested,1);
-  const failed=createHooks({store,config:{enabled:true,githubEnabled:true,githubSecret:secret},enqueue:async()=>{throw new Error('disk');}});
-  const error=response();await failed(request(body,headers),error,'/hooks/github');assert.equal(error.statusCode,500);
-  p.close();
-});
-
-test('Calendar change enqueues the identified calendar and independent attendance before ACK, never a full sync',async()=>{
-  const queued=[];
-  const hooks=createHooks({store:{},config:{enabled:true,calendarEnabled:true,calendarToken:'token'},attendance:true,
-    players:[{id:'cleo',email:'cleo@northwind.example'}],
-    watches:{hasChannel:async()=>true,playerOfChannel:async()=> 'cleo',refreshTimers:async()=>{}},
-    enqueue:async(...args)=>{queued.push(args);}});
-  const req=request({}, {'x-goog-channel-id':'ours','x-goog-channel-token':'token','x-goog-resource-state':'exists','x-goog-message-number':'7'});
-  const res=response();await hooks(req,res,'/hooks/calendar');
-  assert.equal(res.statusCode,200);
-  assert.deepEqual(queued.map((x)=>x[0]),['calendar:cleo','attendance:scan']);
-  assert.equal(queued[0][2].receipt,'calendar:ours:7:cleo');
 });

@@ -4,11 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { testStore } from '../engine/helpers.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { readBoard } from '../../src/engine/view.js';
 import { demoBoard } from '../../src/demo/demo.js';
 import { createGame, createDemoGame, PgGameStore, MemoryGameStore, replay, ACTIONS } from '../../src/game/index.js';
-import { GAME_LAUNCH_WEEK, DEMO_LOCATIONS } from '../../src/game/shared.js';
+import { DEMO_LOCATIONS } from '../../src/game/shared.js';
 import { cleanLocation, movedEnough, locationsOf } from '../../src/game/shared/locations.js';
 
 test('cleanLocation and movedEnough: one decimal, a place on Earth, a move is more than half a degree', () => {
@@ -26,7 +26,7 @@ test('cleanLocation and movedEnough: one decimal, a place on Earth, a move is mo
 
 test('the location action: own player only, rounded, idempotent, the latest wins, the state serves the rounded place, replay rebuilds it', async (t) => {
   const { store, clock, db } = await testStore(t, '2026-12-08T12:00:00Z');
-  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: GAME_LAUNCH_WEEK });
+  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: LAUNCH_WEEK });
   assert.deepEqual((await game.state('ben')).locations, { cleo: null, ben: null, ada: null });
   const first = await game.act('ben', { type: 'location', key: 'l1', payload: { lat: 51.5074, lon: -0.1278, source: 'geo' } });
   assert.equal(first.event.type, 'location');
@@ -60,13 +60,13 @@ test('the location action: own player only, rounded, idempotent, the latest wins
   assert.equal(await game.db.loadoutVersion('ben'), loadoutVersion);
   assert.equal(await game.db.appearanceVersion('ben'), looks);
   // replay rebuilds the table from the log
-  const rebuilt = createGame({ db: await replay(await game.db.events(), new MemoryGameStore(), ACTIONS), board: async () => ({}), launchWeek: GAME_LAUNCH_WEEK, freshMs: Infinity });
+  const rebuilt = createGame({ db: await replay(await game.db.events(), new MemoryGameStore(), ACTIONS), board: async () => ({}), launchWeek: LAUNCH_WEEK, freshMs: Infinity });
   assert.deepEqual(await rebuilt.state('ben'), await game.state('ben'));
 });
 
 test('the location action is limited to 20 a week per player (a week closes on Friday)', async (t) => {
   const { store, clock } = await testStore(t, '2026-12-08T12:00:00Z');
-  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: GAME_LAUNCH_WEEK });
+  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: LAUNCH_WEEK });
   for (let i = 0; i < 20; i++) await game.act('ben', { type: 'location', payload: { lat: 10 + i, lon: 20, source: 'geo' } });
   await assert.rejects(game.act('ben', { type: 'location', payload: { lat: 60, lon: 20, source: 'geo' } }), (e) => e.status === 429 && e.code === 'limit');
   await game.act('cleo', { type: 'location', payload: { lat: 60, lon: 20, source: 'geo' } }); // per player
@@ -74,12 +74,12 @@ test('the location action is limited to 20 a week per player (a week closes on F
   await game.act('ben', { type: 'location', payload: { lat: 60, lon: 20, source: 'geo' } });
 });
 
-test('demo data has fixed places: Ben and Cleo in London, Ada in San Francisco', async () => {
+test('demo data has fixed places: Ada and Ben in London, Cleo in San Francisco, Dev in Berlin', async () => {
   const game = createDemoGame({ demoBoard });
   const { locations } = await game.state('ben');
   assert.deepEqual(locations, DEMO_LOCATIONS);
-  assert.deepEqual(locations.ben, locations.cleo, 'the same city');
-  assert.ok(locations.ada.lon < -100, 'San Francisco, the other side of the boss');
+  assert.deepEqual(locations.ada, locations.ben, 'the same city');
+  assert.ok(locations.cleo.lon < -100, 'San Francisco, the other side of the boss');
   assert.deepEqual((await game.state(null)).locations, DEMO_LOCATIONS);
 });
 

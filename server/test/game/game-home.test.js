@@ -4,14 +4,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { testStore } from '../engine/helpers.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { readBoard } from '../../src/engine/view.js';
 import { createGame, PgGameStore, MemoryGameStore, ACTIONS, SYSTEM, runAction, replay } from '../../src/game/index.js';
-import { GAME_LAUNCH_WEEK } from '../../src/game/shared.js';
 import { defaultAppearance, DEFAULT_APPEARANCE } from '../../src/game/shared/appearance.js';
 import { defaultHome, validateHome } from '../../src/game/shared/home.js';
 
-const gameOf = (store, clock) => createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: GAME_LAUNCH_WEEK, freshMs: Infinity });
+const gameOf = (store, clock) => createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: LAUNCH_WEEK, freshMs: Infinity });
 const count = async (db, table) => Number((await db.query('SELECT count(*) AS c FROM ' + table)).rows[0].c);
 const rejected = (status, code) => (e) => e.status === status && e.code === code;
 // Two trophies' worth of boss drops, granted by the system as the grant pass would.
@@ -277,7 +276,7 @@ test('replaying the log rebuilds appearances, homes, trophy bookkeeping and gues
   await game.act('ada', { type: 'guestbook.sign', payload: { host: 'ben', text: 'hello' } });
   await game.act('ben', { type: 'guestbook.delete', payload: { entry: sign.event.version } });
   const rebuilt = await replay(await game.db.events(), new MemoryGameStore());
-  const fromLog = createGame({ db: rebuilt, board: async () => ({}), launchWeek: GAME_LAUNCH_WEEK, freshMs: Infinity });
+  const fromLog = createGame({ db: rebuilt, board: async () => ({}), launchWeek: LAUNCH_WEEK, freshMs: Infinity });
   for (const me of ['ben', 'cleo']) assert.deepEqual(await fromLog.state(me), await game.state(me));
   for (const owner of ['ben', 'cleo']) assert.deepEqual(await fromLog.home(owner, 'ada'), await game.home(owner, 'ada'));
   assert.equal((await fromLog.home('ben')).guestbook.length, 1);

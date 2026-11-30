@@ -29,11 +29,11 @@ const fail = (status, message) => Object.assign(new Error(message), { status });
 const route = (method, path, open, work) => ({
   method, path, auth: 'user',
   async handler(ctx) {
-    const engine = engineFor(ctx);
+    const engine = ctx.engine ?? engineFor(ctx);
     try {
       await engine.refresh();
-      const me = PLAYERS.find((p) => p.userId === ctx.user.id) ?? null;
-      const preview = ctx.url.searchParams.get('demo') === '1';
+      const me = ctx.me !== undefined ? ctx.me : PLAYERS.find((p) => p.userId === ctx.user.id) ?? null;
+      const preview = ctx.url.searchParams.get('demo') === '1' || Boolean(ctx.demoOnly);
       if (open === 'player' && !me && !preview) throw fail(403, 'Ranked is only open to its players');
       const result = await work({ ...ctx, engine, me, preview, gamePath: ctx.url.pathname.slice('/play'.length) });
       if (result !== undefined) json(ctx.res, 200, result);
@@ -52,13 +52,13 @@ const demoVersions = { boardVersion: 'demo', gameVersion: 'demo', activityVersio
 
 export const playRoutes = [
   route('GET', '/play/api/me', 'user', ({ user, me }) => ({ email: user.email, player: me?.id ?? null, name: me?.name ?? user.name ?? null })),
-  route('GET', '/play/api/board', 'player', ({ engine, preview }) => (preview ? demoBoard() : readBoard(engine.store, new Date()))),
+  route('GET', '/play/api/board', 'player', ({ engine, preview }) => (preview ? demoBoard() : readBoard(engine.store, engine.now()))),
   route('GET', '/play/api/players/:id/week', 'player', async ({ engine, preview, params, url }) => {
     if (preview) return demoItems(params.id);
     if (!PLAYERS.some((p) => p.id === params.id)) throw fail(404, 'No such player');
     const week = url.searchParams.get('week');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week ?? '')) throw fail(400, 'Week must be a date');
-    return readPlayerWeek(engine.store, params.id, week, new Date());
+    return readPlayerWeek(engine.store, params.id, week, engine.now());
   }),
   route('GET', '/play/api/sky', 'player', async ({ engine, preview, url }) => {
     const where = parseLocation(url.searchParams);

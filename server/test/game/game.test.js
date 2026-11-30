@@ -4,12 +4,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { testStore } from '../engine/helpers.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { readBoard } from '../../src/engine/view.js';
-import { runSync } from '../../src/engine/sync.js';
+import { createProcessing } from '../../src/engine/processing.js';
 import { demoBoard } from '../../src/demo/demo.js';
 import { createGame, createDemoGame, launchWeekFrom, gameState, PgGameStore, MemoryGameStore, ACTIONS, SYSTEM, runAction, replay } from '../../src/game/index.js';
-import { computeInventory, launchWeekOf, GAME_LAUNCH_WEEK } from '../../src/game/shared.js';
+import { computeInventory, launchWeekOf } from '../../src/game/shared.js';
 import { SLOT_IDS } from '../../src/game/shared/catalog.js';
 
 // A week's points, landing in that week (the clock is set to the event, so the ledger keeps its real week).
@@ -24,7 +24,7 @@ const WEEKS = ['2026-11-13', '2026-11-20', '2026-11-27', '2026-12-04', '2026-12-
 async function season(store, clock, plan = { ben: [150, 160, 40, 170, 150, 120, 175], cleo: [100, 90, 140, 100, 100, 100, 100], ada: [60, 60, 60, 60, 60, 60, 60] }) {
   for (const [player, list] of Object.entries(plan)) for (const [i, points] of list.entries()) await score(store, clock, player, WEEKS[i], points);
 }
-const gameOf = (store, clock, extra = {}) => createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: GAME_LAUNCH_WEEK, ...extra });
+const gameOf = (store, clock, extra = {}) => createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: LAUNCH_WEEK, ...extra });
 const nonDefault = (inventory) => Object.fromEntries(Object.entries(inventory).map(([id, list]) => [id, list.filter((g) => g.week !== null)]));
 const count = async (db, table) => Number((await db.query(`SELECT count(*) AS c FROM ${table}`)).rows[0].c);
 
@@ -44,7 +44,7 @@ test('a grant pass stores exactly what computeInventory grants on the board, onc
   await season(store, clock);
   const game = gameOf(store, clock);
   const first = await game.refreshGrants();
-  const expected = nonDefault(computeInventory(await readBoard(store, clock.at), { launchWeek: GAME_LAUNCH_WEEK }));
+  const expected = nonDefault(computeInventory(await readBoard(store, clock.at), { launchWeek: LAUNCH_WEEK }));
   const total = Object.values(expected).flat().length;
   assert.ok(total >= 4, 'the season grants something');
   assert.equal(first.granted, total);
@@ -93,7 +93,7 @@ test('a stored grant stays when the board changes underneath it (append-only), a
   const win = (await game.state('ben')).inventory.ben.find((g) => g.week === '2026-12-04' && /1st place/.test(g.reason));
   assert.ok(win);
   await score(store, clock, 'cleo', '2026-12-04', 400); // cleo's week turns out bigger, so ben's win is gone from the board
-  const now = nonDefault(computeInventory(await readBoard(store, clock.at), { launchWeek: GAME_LAUNCH_WEEK }));
+  const now = nonDefault(computeInventory(await readBoard(store, clock.at), { launchWeek: LAUNCH_WEEK }));
   assert.ok(!now.ben.some((g) => g.item === win.item), 'the board no longer grants it');
   await game.refreshGrants();
   assert.ok((await game.state('ben')).inventory.ben.some((g) => g.item === win.item), 'the grant is still owned');
@@ -104,21 +104,23 @@ test('a stored grant stays when the board changes underneath it (append-only), a
   assert.equal((await later.state()).launchWeek, '2027-01-01');
 });
 
-test('the hourly sync stores grants as its last step', async (t) => {
+test('publication stores grants once: a new board revision grants, an unchanged one grants nothing', async (t) => {
   const { store, clock } = await testStore(t, '2026-12-08T12:00:00Z');
   await season(store, clock);
   const game = gameOf(store, clock);
-  const result = await runSync({ store, github: null, judge: null, source: null, game, now: () => clock.at });
-  assert.ok(result.steps.game.granted > 0);
-  assert.equal((await runSync({ store, github: null, judge: null, source: null, game, now: () => clock.at })).steps.game.granted, 0);
-  // without a game, the sync does what it always did
-  assert.equal((await runSync({ store, github: null, judge: null, source: null, now: () => clock.at })).steps.game, undefined);
+  const processing = createProcessing({ store, game, now: () => clock.at });
+  t.after(() => processing.close());
+  await processing.publish();
+  const granted = (await game.db.grants()).length;
+  assert.ok(granted > 0);
+  await processing.publish();
+  assert.equal((await game.db.grants()).length, granted);
 });
 
-test('RANKED_GAME_LAUNCH_WEEK: a Friday, else the client default; anything else refuses to boot', () => {
-  assert.equal(launchWeekFrom({}), GAME_LAUNCH_WEEK);
-  assert.equal(launchWeekFrom({ RANKED_GAME_LAUNCH_WEEK: '2026-11-20' }), '2026-11-20');
-  for (const bad of ['2026-11-19', '2026-02-30', 'soon', '20261120']) assert.throws(() => launchWeekFrom({ RANKED_GAME_LAUNCH_WEEK: bad }), /Friday/, bad);
+test('game.launchWeek: a date, else the first week of the first season; anything else refuses', () => {
+  assert.equal(launchWeekFrom(''), '2026-10-16', 'the first weekly close of Season 1');
+  assert.equal(launchWeekFrom('2026-11-20'), '2026-11-20');
+  for (const bad of ['2026-02-30', 'soon', '20261120']) assert.throws(() => launchWeekFrom(bad), /YYYY-MM-DD/, bad);
 });
 
 // ---- the action pipeline ----
@@ -238,7 +240,7 @@ test('the pipeline: weekly limits, rollback of a failed apply, replay rebuilds t
   await game.act('ben', { type: 'seen', payload: { items: [(await game.state('ben')).inventory.ben.find((g) => g.week).item] } });
   // replaying the log into an empty store gives the same state as the tables
   const rebuilt = await replay(await game.db.events(), new MemoryGameStore(), registry);
-  const fromLog = createGame({ db: rebuilt, board: async () => ({}), launchWeek: GAME_LAUNCH_WEEK, freshMs: Infinity });
+  const fromLog = createGame({ db: rebuilt, board: async () => ({}), launchWeek: LAUNCH_WEEK, freshMs: Infinity });
   for (const me of ['ben', 'cleo', 'ada']) assert.deepEqual(await fromLog.state(me), await game.state(me));
   assert.deepEqual(await store.weeklyScores(), ledgerBefore, 'no action changes LP');
   // versions are gap-free
@@ -269,7 +271,7 @@ test('GET api/game: players only, the whole state with an ETag, 304 while nothin
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('cache-control'), 'no-store');
   const body = await res.json();
-  assert.equal(body.launchWeek, GAME_LAUNCH_WEEK);
+  assert.equal(body.launchWeek, LAUNCH_WEEK);
   assert.equal(body.me, 'ben');
   assert.deepEqual(Object.keys(body.inventory).sort(), ['ada', 'ben', 'cleo']);
   assert.ok(body.inventory.ben.some((g) => g.week), 'the first read ran the grant pass');

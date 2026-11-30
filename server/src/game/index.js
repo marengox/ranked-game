@@ -78,12 +78,13 @@ export function gameState({ launchWeek, version, me = null, grants, choices, see
 export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () => new Date(), log = () => {}, registry = ACTIONS, freshMs = 5 * 60_000, seed = null, playerIds = () => PLAYERS.map((p) => p.id) }) {
   // launchWeek: a date, or a function returning the current one (it follows the game.launchWeek setting).
   const launchWeekNow = typeof launchWeek === 'function' ? launchWeek : () => launchWeek;
+  const playerSet = { has: (id) => playerIds().includes(id) };
   // One write at a time in this process (the database's head lock covers other processes).
   let queue = Promise.resolve();
   const serial = (work) => { const run = queue.then(work, work); queue = run.catch(() => {}); return run; };
   let lastPass = -Infinity, passing = null;
   // seed(act): optional first writes (the demo game's locations), done before the first read, through the same action pipeline.
-  const run = (actor, request) => runAction(db, registry, { ...request, actor }, { now: now() });
+  const run = (actor, request) => runAction(db, registry, { ...request, actor }, { now: now(), players: playerSet });
   const act = (actor, request) => serial(() => run(actor, request));
   const seeded = seed ? serial(() => seed(run)).catch((error) => log('ranked_game_seed_failed', { error: error.message })) : null;
 
@@ -94,7 +95,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
       .sort((a, b) => a.week.localeCompare(b.week) || a.player.localeCompare(b.player) || catalogIndex.get(a.item) - catalogIndex.get(b.item));
     let granted = 0;
     for (const g of todo) {
-      const result = await runAction(db, registry, { actor: SYSTEM, type: 'grant', key: `grant:${g.player}:${g.item}`, payload: { ...g, launchWeek: launchWeekNow() } }, { now: now() });
+      const result = await runAction(db, registry, { actor: SYSTEM, type: 'grant', key: `grant:${g.player}:${g.item}`, payload: { ...g, launchWeek: launchWeekNow() } }, { now: now(), players: playerSet });
       if (result.event && !result.duplicate) granted += 1;
     }
     await trophyPass(playerIds());
@@ -110,7 +111,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
       const state = await db.home(player);
       const ever = new Set([...(state?.placed ?? []), ...(state?.home.objects ?? []).filter((o) => o.kind === 'trophy').map((o) => o.ref)]);
       for (const trophy of TROPHIES.map((t) => t.id).filter((id) => earned.includes(id) && !ever.has(id))) {
-        const result = await runAction(db, registry, { actor: SYSTEM, type: 'home.trophies', key: `trophy:${player}:${trophy}`, payload: { player, trophy } }, { now: now() });
+        const result = await runAction(db, registry, { actor: SYSTEM, type: 'home.trophies', key: `trophy:${player}:${trophy}`, payload: { player, trophy } }, { now: now(), players: playerSet });
         if (result.event && !result.duplicate) placed += 1;
       }
     }
@@ -147,6 +148,6 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
 // Demo data and no database: an in-memory game seeded from the demo board, launch week = its first week.
 export function createDemoGame({ demoBoard, log, now } = {}) {
   // The demo players' places (DEMO_LOCATIONS): posted as the players' own 'location' actions.
-  const seed = async (act) => { for (const [player, place] of Object.entries(DEMO_LOCATIONS)) if (PLAYERS.some((p) => p.id === player)) await act(player, { type: 'location', key: 'demo-location', payload: { ...place, source: 'zone' } }); };
+  const seed = async (act) => { for (const [player, place] of Object.entries(DEMO_LOCATIONS)) await act(player, { type: 'location', key: 'demo-location', payload: { ...place, source: 'zone' } }); };
   return createGame({ db: new MemoryGameStore(), board: async () => demoBoard(), launchWeek: launchWeekOf(demoBoard(), { preview: true }), log, now, freshMs: Infinity, seed, playerIds: () => demoBoard().players.map((p) => p.id) });
 }

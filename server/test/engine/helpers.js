@@ -7,6 +7,8 @@ import { fromPGlite } from '../../src/core/db.js';
 import { migrate } from '../../src/core/migrate.js';
 import { Store } from '../../src/engine/store.js';
 import { loadEngine } from '../../src/engine/config.js';
+import { createEvaluator } from '../../src/engine/relevance.js';
+import { createJudge } from '../../src/engine/judge.js';
 import { setPlayers } from '../../src/engine/rules.js';
 import { useCalendar } from '../../src/engine/weeks.js';
 import { setOwnDomains } from '../../src/engine/counterparty-intake.js';
@@ -63,3 +65,26 @@ export async function testStore(t, at, options) {
   const store = new Store(db, { now: () => clock.at });
   return { store, clock, db, users };
 }
+
+// The original tests drove the judge through a probability classifier (client) and a judge runner (run). This adapts
+// them to the runner contract: role 'gate' asks client('decisions') and turns its answers into the gate's structured
+// output; roles 'score' and 'judge' call run().
+export function legacyRunner({ client = async () => ({ answers: [] }), run = async () => ({}) } = {}) {
+  return {
+    async run({ role, prompt, schema, effort }) {
+      if (role !== 'gate') return { output: await run({ prompt, schema, effort }), provider: 'fake', model: role };
+      const questions = [...(schema.properties.category ? [{ type: 'choice', name: 'category' }] : []), { type: 'predicate', name: 'real' }];
+      const answers = (await client('decisions', { input: prompt, questions })).answers ?? [];
+      const real = answers.find((a) => a.name === 'real');
+      const category = answers.find((a) => a.name === 'category');
+      const none = category?.probabilities?.find((o) => o.value === 'not_relevant')?.probability;
+      const choice = category?.choice ?? 'not_relevant';
+      const output = { real_probability: real?.type === 'predicate' ? real.probability : 0, reason: 'fake' };
+      if (schema.properties.category) Object.assign(output, { category: choice, category_probability: choice === 'not_relevant' ? (none ?? 1) : (none != null ? 1 - none : 1) });
+      return { output, provider: 'fake', model: role };
+    },
+  };
+}
+export const fakePrompts = async (name) => ({ text: `[${name}]`, version: `v-${name}` });
+export const legacyEvaluator = ({ client, run, ...rest }) => createEvaluator({ runner: legacyRunner({ client, run }), prompts: fakePrompts, ...rest });
+export const legacyJudge = ({ run, evaluator = null, ...rest }) => createJudge({ runner: legacyRunner({ run }), prompts: fakePrompts, evaluator, ...rest });

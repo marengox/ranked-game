@@ -5,11 +5,10 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
 import { testStore } from '../engine/helpers.js';
-import { createHandler } from '../../src/engine/server.js';
+import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { readBoard } from '../../src/engine/view.js';
 import { createGame, PgGameStore, MemoryGameStore, replay, ACTIONS } from '../../src/game/index.js';
 import { parsePortrait, parseLook, placeholderPng, crc32, PORTRAIT_MAX_BYTES } from '../../src/game/portrait.js';
-import { GAME_LAUNCH_WEEK } from '../../src/game/shared.js';
 
 const SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const chunk = (type, body = Buffer.alloc(0), crc) => {
@@ -53,7 +52,7 @@ test('parsePortrait accepts a small square PNG and refuses everything else', () 
 
 test('the portrait action: own player only, idempotent, a new look replaces it, the state says which look it shows', async (t) => {
   const { store, clock, db } = await testStore(t, '2026-12-08T12:00:00Z');
-  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: GAME_LAUNCH_WEEK });
+  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, clock.at), now: () => clock.at, launchWeek: LAUNCH_WEEK });
   const one = png({ shade: 90 }), two = png({ shade: 200 });
   assert.deepEqual((await game.state('ben')).portraits, {});
   const first = await game.act('ben', { type: 'portrait', key: 'p1', payload: { look: 'look-a', png: b64(one) } });
@@ -91,7 +90,7 @@ test('the portrait action: own player only, idempotent, a new look replaces it, 
   await game.act('ben', { type: 'portrait', payload: { look: 'look-d', png: b64(png({ shade: 10 })) } });
   await game.act('ben', { type: 'equip', baseVersion: await game.db.loadoutVersion('ben'), payload: { slot: 'head', item: before.head } });
   // replay rebuilds the table from the log
-  const rebuilt = createGame({ db: await replay(await game.db.events(), new MemoryGameStore(), ACTIONS), board: async () => ({}), launchWeek: GAME_LAUNCH_WEEK, freshMs: Infinity });
+  const rebuilt = createGame({ db: await replay(await game.db.events(), new MemoryGameStore(), ACTIONS), board: async () => ({}), launchWeek: LAUNCH_WEEK, freshMs: Infinity });
   assert.deepEqual(await rebuilt.state('ben'), await game.state('ben'));
   assert.ok((await rebuilt.portrait('ben')).png.equals((await game.portrait('ben')).png));
 });
