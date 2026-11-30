@@ -40,7 +40,8 @@ export function fakeProviders(people) {
   return { fetch, calls };
 }
 
-export async function startApp({ people = {}, env = {} } = {}) {
+// fetch: replaces the fake OAuth provider as the app's outbound fetch (AI providers, connectors).
+export async function startApp({ people = {}, env = {}, fetch: extraFetch = null } = {}) {
   const db = await freshDb();
   const server = http.createServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -51,7 +52,7 @@ export async function startApp({ people = {}, env = {} } = {}) {
   await writeFile(join(webDir, 'index.html'), '<!doctype html><title>Ranked</title><div id="root"></div>');
   const providers = fakeProviders(people);
   const logs = [];
-  server.on('request', createApp({ db, config, keys, fetch: providers.fetch, webDir, log: (event, details) => logs.push({ event, ...details }) }));
+  server.on('request', createApp({ db, config, keys, fetch: extraFetch ?? providers.fetch, webDir, log: (event, details) => logs.push({ event, ...details }) }));
 
   // A browser-ish client: keeps its own cookies, never follows redirects.
   const client = () => {

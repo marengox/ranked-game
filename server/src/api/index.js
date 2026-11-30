@@ -4,5 +4,6 @@ import { authRoutes } from './auth.js';
 import { meRoutes } from './me.js';
 import { adminRoutes } from './admin.js';
 import { brandingRoutes } from './branding.js';
+import { aiRoutes } from './ai.js';
 
-export const routeModules = [setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes];
+export const routeModules = [setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes];
