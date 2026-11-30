@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
-import { Badge, Button, Card, Copy, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
+import { Button, Card, Copy, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
 
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never');
 const REPO = 'https://github.com/marengox/ranked-game/blob/main/';
@@ -92,13 +92,13 @@ function ConnectorCard({ connector: c, onSaved }) {
   return (
     <Card title={c.label} description={c.description}
       actions={(
-        <label className="check nowrap">
+        <label className="switch">
           <input type="checkbox" checked={c.enabled} disabled={busy === 'save'} onChange={(e) => patch({ enabled: e.target.checked }, e.target.checked ? `${c.label} on` : `${c.label} off`)} />
-          {c.enabled ? <Badge tone="accent">On</Badge> : <Badge>Off</Badge>}
+          <span>{c.enabled ? (s.health && !s.health.ok ? 'On, not working' : 'On') : 'Off'}</span>
         </label>
       )}>
       <div className="stack">
-        <div className="row small muted">
+        <div className="row small muted connector-meta">
           <span>Last sync: {when(s.lastSyncAt)}</span>
           {c.user && <span>Players connected: {c.user.connected}</span>}
           {c.emits.length > 0 && <span>Scores: {c.emits.join(', ')}</span>}

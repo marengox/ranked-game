@@ -166,3 +166,9 @@ textarea { resize: vertical; }
 /* Prompt editor */
 .prompt-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; }
 .table tr.selected td { background: var(--accent-soft); }
+
+/* Connectors */
+.stack-tight { display: flex; flex-direction: column; gap: 6px; }
+label.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+label.check input { width: auto; }
+.row.wrap, .connector-meta { flex-wrap: wrap; }
