@@ -67,6 +67,8 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   return {
     store, game, sky, refresh, versions, activity, now, connectors: host, reloadConnectors, request,
     get handlers() { return handlers; },
+    // Uses this judge from now on (tests use a fake runner; null goes back to unjudged events).
+    useJudge(next) { judge = next; if (current) rebuildHandlers(); },
     get processing() { return processing; },
     get live() { return live; },
     demoGame: () => (demoGame ??= createDemoGame({ demoBoard, log })),
