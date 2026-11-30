@@ -31,7 +31,7 @@ test('the game is served at /play/ with the web app\'s caching rules, and /play/
   assert.equal((await c.get('/play/assets/missing.js')).status, 404);
 
   // The game's API is never answered with the game's page: unknown routes are JSON 404s (the game then uses its demo fixture).
-  const api = await c.get('/play/api/board');
+  const api = await c.get('/play/api/nope');
   assert.equal(api.status, 404);
   assert.equal(api.data.error.code, 'not_found');
 
