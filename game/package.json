@@ -1,0 +1,22 @@
+{
+  "name": "@ranked/game",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test test/*.test.js",
+    "fixture": "node scripts/gen-fixture.mjs",
+    "check": "sh scripts/check.sh",
+    "app": "node scripts/app.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.0"
+  }
+}

@@ -1,0 +1,20 @@
+/* The home route: a canvas filling the viewport, a small themed HUD (hud.css variables), and an overlay for home-edit's UI.
+   Never scrolls the page. */
+.hw{position:fixed;inset:0;z-index:5;background:var(--page);overflow:hidden;user-select:none}
+.hw-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+.hw-hud,.hw-ui{position:absolute;inset:0;pointer-events:none;z-index:2}
+.hw-ui{z-index:3}
+.hw-hud .box,.hw-hud button{pointer-events:auto}
+.hw-bar{position:absolute;left:var(--edge);top:var(--edge);display:flex;align-items:center;gap:6px;padding:3px 8px 3px 6px;font:var(--fs-xs)/1 var(--f-head)}
+.hw-bar .sep{width:2px;height:22px;background:var(--rule);opacity:.7}
+.hw-bar button{font:inherit;color:var(--ink);background:none;border:0;padding:10px 8px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.hw-bar button:hover,.hw-bar button:focus-visible{color:var(--accent);outline:none;text-decoration:underline}
+.hw-who{display:flex;align-items:center;gap:9px;padding:2px 6px 2px 2px;min-width:0}
+.hw-face{display:block;width:34px;height:34px;flex:none;border-radius:50%;overflow:hidden;background:var(--face-bg);box-shadow:var(--face-ring)}
+.hw-name{display:flex;flex-direction:column;gap:5px}
+.hw-name b{font-weight:400;font-size:var(--fs-sm);color:var(--pc,var(--ink));letter-spacing:.02em;white-space:nowrap}
+.hw-name small{font:var(--fs-xs)/1 var(--f-body);color:var(--ink2)}
+.hw-toast{position:absolute;left:50%;top:calc(var(--edge) + 62px);transform:translateX(-50%);font:var(--fs-md)/1.3 var(--f-body);padding:7px 14px;pointer-events:none!important}
+.hw-loading{position:absolute;inset:0;display:grid;place-items:center;font:var(--fs-md)/1 var(--f-head);color:var(--ink2);z-index:4;background:var(--page)}
+.hw-loading .box{padding:14px 20px;text-align:center;pointer-events:auto}
+.hw-loading button{font:inherit;color:var(--accent);background:none;border:0;cursor:pointer;margin-top:12px;text-decoration:underline}

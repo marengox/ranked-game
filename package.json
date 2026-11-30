@@ -10,14 +10,16 @@
   },
   "workspaces": [
     "server",
-    "web"
+    "web",
+    "game"
   ],
   "scripts": {
     "dev": "npm run dev -w web",
-    "build": "npm run build -w web",
+    "build": "npm run build -w web && npm run build -w game",
     "start": "npm run start -w server",
-    "test": "npm test -w server",
+    "test": "npm test -w server && npm test -w game",
     "setup-link": "npm run setup-link -w server",
-    "trial": "npm run build && npm run trial -w server"
+    "trial": "npm run build && npm run trial -w server",
+    "dev:game": "npm run dev -w game"
   }
 }
