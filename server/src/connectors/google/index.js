@@ -131,10 +131,18 @@ async function channelToken(ctx) {
 const verifiers = new WeakMap();
 const verifierFor = (ctx) => { if (!verifiers.has(ctx)) verifiers.set(ctx, createOidcVerifier({ fetch: ctx.fetch, now: () => +ctx.now() })); return verifiers.get(ctx); };
 
+// One watches object per context and set of mailboxes, so meeting timers are replaced rather than duplicated.
+const watchCache = new WeakMap();
 async function watchesFor(ctx, rt) {
-  const store = ctx.store;
-  return createWatches({ store, google: rt.google, config: await pushConfig(ctx), players: rt.mailboxes, log: ctx.log, now: () => +ctx.now(),
+  const config = await pushConfig(ctx);
+  const tag = JSON.stringify([config, rt.mailboxes.map((m) => m.email)]);
+  const cached = watchCache.get(ctx);
+  if (cached?.tag === tag) return cached.watches;
+  cached?.watches.close();
+  const watches = createWatches({ store: ctx.store, google: rt.google, config, players: rt.mailboxes, log: ctx.log, now: () => +ctx.now(),
     kick: (key, payload) => ctx.request(key, payload).catch((error) => ctx.log('kick_failed', { key, error: error.message })) });
+  watchCache.set(ctx, { tag, watches });
+  return watches;
 }
 
 // Drives the source handlers of sync.js with a fresh runtime per run. 'gmail:scan' and 'calendar:scan' (the reconcile

@@ -362,7 +362,7 @@ test('joining anonymously or by telephone does not count as linked-account atten
 test('two linked accounts on time plus an anonymous notetaker leave only the missing player absent', async () => {
   const h = setup();
   const { record, participants } = conference(h, 'today', [['111', 42 / 60], ['222', 40 / 60]]);
-  participants.unshift({ name: record.name + '/participants/bot', anonymousUser: { displayName: 'Marengo Notetaker' } });
+  participants.unshift({ name: record.name + '/participants/bot', anonymousUser: { displayName: 'Northwind Notetaker' } });
   await h.before(); const result = await h.sync();
   assert.equal(result.pending, 0);
   assert.equal(result.awarded, 1);
@@ -396,7 +396,7 @@ test('unlinked guests do not require sessions, even when an extra identity exist
   assert.ok(!h.calls.some((c) => c.url.pathname.includes('/participants/guest/')));
 });
 test('an ended conference with only unlinked participants establishes no linked-account attendance', async () => {
-  for (const identity of [{ anonymousUser: { displayName: 'Marengo Notetaker' } }, { phoneUser: { displayName: 'One' } }, { signedinUser: { user: 'users/999' } }]) {
+  for (const identity of [{ anonymousUser: { displayName: 'Northwind Notetaker' } }, { phoneUser: { displayName: 'One' } }, { signedinUser: { user: 'users/999' } }]) {
     const h = setup(); const { record, participants } = conference(h, 'today', []);
     participants.push({ name: record.name + '/participants/guest', ...identity });
     await h.before(); const result = await h.sync();
