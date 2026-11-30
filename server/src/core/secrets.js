@@ -3,10 +3,18 @@
 import { audit } from './audit.js';
 import { ValidationError } from './settings.js';
 
-export const SECRETS = Object.freeze({
+// The registry. Feature modules add their secrets with registerSecrets() at import time.
+export const SECRETS = {
   'auth.google.clientSecret': { label: 'Google OAuth client secret' },
   'auth.github.clientSecret': { label: 'GitHub OAuth client secret' },
-});
+};
+
+export function registerSecrets(defs) {
+  for (const [name, def] of Object.entries(defs)) {
+    if (SECRETS[name]) throw new Error(`secret ${name} is already registered`);
+    SECRETS[name] = { label: def.label ?? name };
+  }
+}
 
 const check = (name) => {
   if (!SECRETS[name]) throw new ValidationError({ [name]: 'is not a secret' });

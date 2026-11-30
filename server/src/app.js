@@ -6,10 +6,7 @@ import { createStatic } from './http/static.js';
 import { ValidationError } from './core/settings.js';
 import { Conflict } from './core/users.js';
 import { readSession, SESSION_COOKIE } from './core/sessions.js';
-import { setupRoutes } from './api/setup.js';
-import { authRoutes } from './api/auth.js';
-import { meRoutes } from './api/me.js';
-import { adminRoutes } from './api/admin.js';
+import { routeModules } from './api/index.js';
 
 const DEFAULT_WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url));
 
@@ -27,7 +24,7 @@ function compile(routes) {
 export function createApp({ db, config, keys, log = () => {}, fetch = globalThis.fetch, webDir = DEFAULT_WEB }) {
   const routes = compile([
     { method: 'GET', path: '/api/health', auth: 'none', handler: async (ctx) => { await ctx.db.query('SELECT 1'); return { ok: true }; } },
-    ...setupRoutes, ...authRoutes, ...meRoutes, ...adminRoutes,
+    ...routeModules.flat(),
   ]);
   const serveStatic = createStatic(webDir);
 
