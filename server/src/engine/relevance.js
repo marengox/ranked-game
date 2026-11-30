@@ -125,13 +125,16 @@ const contextBlock = ({ parties, counterpartyProfile, companyContext }) => (part
 
 // runner: the judges runner (judges/runner.js). prompts: async (name, vars) -> { text, version } (judges/prompts.js
 // preparePrompt). company: the company's name, for the gate's choices. threshold: the gate's 0..1 cut-off.
-export function createEvaluator({ runner, prompts, company = 'the company', effort = undefined, threshold = 0.5, enrich = null, context = null, history = null, log = () => {} }) {
+export function createEvaluator({ runner, prompts, company = 'the company', effort = undefined, threshold = 0.5, enrich = null, context = null, contextText = null, history = null, log = () => {} }) {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error('The gate threshold must be between 0 and 1');
   if (!runner) throw new Error('The judge needs a runner');
   if (typeof prompts !== 'function') throw new Error('The judge needs prompts');
   // Template variables: the impact scale and the players' names (the prompts end with "Scale: {{tiers}}").
-  const vars = () => ({ tiers: IMPACT_TIERS, players: PLAYERS.map((p) => p.name), context: '' });
+  // contextText: optional async (event) => the judge context text for {{context}} (context/provider.js); '' when unset or failing.
+  const vars = (text = '') => ({ tiers: IMPACT_TIERS, players: PLAYERS.map((p) => p.name), context: text });
   return { async evaluate(event, { previous = null, onGate = async () => {} } = {}) {
+    let contextPromise = null;
+    const companyText = () => (contextPromise ??= contextText ? Promise.resolve().then(() => contextText(event)).then((t) => (typeof t === 'string' ? t : '')).catch(() => '') : Promise.resolve(''));
     const stage = async (name,work) => {
       const started=performance.now();
       try { return await work(); }
@@ -144,7 +147,7 @@ export function createEvaluator({ runner, prompts, company = 'the company', effo
       const looked = event.parties ? { parties: null, companyContext: null } : await lookUp(event, { enrich, context, history });
       const gateEvent = looked.parties || looked.companyContext ? { ...event, ...(looked.parties ? { parties: looked.parties } : {}), ...(looked.companyContext ? { companyContext: looked.companyContext } : {}) } : event;
       judged = gateEvent;
-      const gatePrompt = await prompts(gatePromptName(event), vars());
+      const gatePrompt = await prompts(gatePromptName(event), vars(await companyText()));
       const request = buildGateRequest(gateEvent, { promptText: gatePrompt.text, company });
       const result = await stage('gate', () => callRole(runner, { role: 'gate', ...gateCompletion(request) }));
       const answers = gateAnswers(result.output, request);
@@ -158,7 +161,7 @@ export function createEvaluator({ runner, prompts, company = 'the company', effo
     }
     if (!verdict.relevant) return verdict;
     const { parties, counterpartyProfile: profile, companyContext: own, ...bare } = judged;
-    const scorePrompt = await prompts('impact-scorer', vars());
+    const scorePrompt = await prompts('impact-scorer', vars(await companyText()));
     const result = await stage('score', () => callRole(runner, { role: 'score', prompt: `${scorePrompt.text}${contextBlock({ parties, counterpartyProfile: profile, companyContext: own })}\n\nEvidence: ${scoreEvidence(bare)}`, schema: SCORE_SCHEMA(), schemaName: 'impact_score', effort }));
     const score = result.output;
     const tier = IMPACT_TIERS.find((t) => t.id === score?.tier);

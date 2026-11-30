@@ -6,7 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test test/*.test.js test/engine/*.test.js test/game/*.test.js test/social/*.test.js",
+    "test": "node --test test/*.test.js test/engine/*.test.js test/game/*.test.js test/connectors/*.test.js test/social/*.test.js",
     "setup-link": "node src/cli.js setup-link",
     "seed-demo": "node src/cli.js seed-demo",
     "fixture": "node src/cli.js fixture",
