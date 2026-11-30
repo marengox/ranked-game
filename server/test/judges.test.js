@@ -2,7 +2,7 @@
 // prompt templates (rendering, overrides, history).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createKeys } from '../src/core/crypto.js';
 import { updateSettings } from '../src/core/settings.js';
 import { putSecret } from '../src/core/secrets.js';
@@ -219,7 +219,9 @@ test('runner: no key, settings changes apply at once, availability, concurrency'
   await db.close();
 });
 
-const COMPANY_SPECIFIC = /marengo|caboto|ycombinator|y combinator|gbrain|\bexa\b|\bzeno\b|\bgad\b|\bemil\b|data cent|sutton|mercury|\bbrex\b|\brho\b/i;
+// The repository's clean-check pattern, plus names and examples the original prompts carried.
+const CLEAN = readFileSync(new URL('../../scripts/check-clean.sh', import.meta.url), 'utf8').match(/^PATTERN='(.*)'$/m)[1];
+const COMPANY_SPECIFIC = new RegExp(`${CLEAN}|caboto|combinator|\\bexa\\b|data cent|sutton|mercury|\\bbrex\\b|\\brho\\b`, 'i');
 
 test('prompts: every default renders with no company-specific text and no leftover placeholders', async () => {
   const db = await freshDb();
