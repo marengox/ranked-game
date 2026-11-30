@@ -3,6 +3,7 @@ import { useSession } from '../session.jsx';
 import { Badge, Button, Card } from '../ui.jsx';
 import { BrandMark, useBranding } from '../branding.jsx';
 import ConnectedAccounts from './ConnectedAccounts.jsx';
+import MyEvents from './MyEvents.jsx';
 
 export default function Me() {
   const { user, signIns, signOut } = useSession();
@@ -20,6 +21,7 @@ export default function Me() {
         <p className="muted small">Signed in with {signIns.map((s) => s.provider).join(', ') || 'none'}.</p>
       </Card>
       <ConnectedAccounts productName={branding.productName} />
+      <MyEvents />
     </div>
   );
 }

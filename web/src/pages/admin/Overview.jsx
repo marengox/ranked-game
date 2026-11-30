@@ -4,6 +4,8 @@ import { Card, ErrorNote, Loading, useResource } from '../../ui.jsx';
 export default function Overview() {
   const settings = useResource('/api/admin/settings');
   const members = useResource('/api/admin/members');
+  const players = useResource('/api/admin/players');
+  const seasons = useResource('/api/admin/seasons');
   if (settings.loading || members.loading) return <Loading />;
   if (settings.error || members.error) return <ErrorNote error={settings.error || members.error} />;
   const v = settings.data.values;
@@ -13,7 +15,8 @@ export default function Overview() {
     { done: Boolean(v['company.description']), label: 'Describe the company for the judges', to: '/admin/company' },
     { done: members.data.users.length + members.data.invites.length > 1 || v['access.allowedDomains'].length > 0, label: 'Invite your team', to: '/admin/members' },
     { soon: true, label: 'Add an OpenAI or Anthropic key' },
-    { soon: true, label: 'Create the first season' },
+    { done: Boolean(players.data?.players.some((x) => x.active)), label: 'Choose who plays', to: '/admin/players' },
+    { done: Boolean(seasons.data?.seasons.length), label: 'Create the first season', to: '/admin/seasons' },
     { soon: true, label: 'Turn on connectors (GitHub, Google, X, LinkedIn, Slack)' },
   ];
   return (

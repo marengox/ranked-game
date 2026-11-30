@@ -18,6 +18,11 @@ import AI from './pages/admin/AI.jsx';
 import Prompts from './pages/admin/Prompts.jsx';
 import Connectors from './pages/admin/Connectors.jsx';
 import Context from './pages/admin/Context.jsx';
+import Players from './pages/admin/Players.jsx';
+import Seasons from './pages/admin/Seasons.jsx';
+import Rules from './pages/admin/Rules.jsx';
+import Events from './pages/admin/Events.jsx';
+import System from './pages/admin/System.jsx';
 
 function Home() {
   const { user } = useSession();
@@ -65,11 +70,16 @@ export default function App() {
         <Route path="branding" element={<Branding />} />
         <Route path="access" element={<Access />} />
         <Route path="members" element={<Members />} />
+        <Route path="players" element={<Players />} />
+        <Route path="seasons" element={<Seasons />} />
+        <Route path="rules" element={<Rules />} />
+        <Route path="events" element={<Events />} />
         <Route path="ai" element={<AI />} />
         <Route path="prompts" element={<Prompts />} />
         <Route path="connectors" element={<Connectors />} />
         <Route path="context" element={<Context />} />
         <Route path="audit" element={<Audit />} />
+        <Route path="system" element={<System />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

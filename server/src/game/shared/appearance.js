@@ -7,7 +7,7 @@
 //   { v: 1, hair, hairColor, facial, eyewear, eyewearColor, eyes, eyeColor, brows, skin, extras: [] }
 // Facial hair and brows take the hair colour. Equipment colours are not customizable (body and hair only).
 // appearance-art: the hexes of eye 'brown' (#7a4a22), eye 'violet' (#4a3c94) and eyewear 'gold' (#d09c2a) were tuned to the original
-// identities' irises and the round glasses, so the three default looks stay as they were. Ids are unchanged. The voxel art for every
+// identities' irises and Cleo's glasses, so the three default looks stay as they were. Ids are unchanged. The voxel art for every
 // option is in src/voxel/body/looks/ (identityGrids / baseGrids in src/voxel/body/).
 
 export const APPEARANCE_VERSION = 1;
@@ -42,17 +42,22 @@ export const FIELDS = Object.freeze({
   extras: { kind: 'multi', list: 'extras' },
 });
 
-// Starting looks. The demo players (Northwind Labs) have their own; any other player id gets one of the presets, picked
-// by a hash of the id, so a new player always starts with the same look.
-const PRESET_A = Object.freeze({ v: 1, hair: 'spiky', hairColor: 'ginger', facial: 'goatee', eyewear: 'none', eyewearColor: 'gold', eyes: 'round', eyeColor: 'brown', brows: 'straight', skin: 's3', extras: Object.freeze([]) });
+// Provisional starting looks (the current identities). The real ones, based on how the players look, come later.
 export const DEFAULT_APPEARANCE = Object.freeze({
   ben: Object.freeze({ v: 1, hair: 'spiky', hairColor: 'ginger', facial: 'goatee', eyewear: 'none', eyewearColor: 'gold', eyes: 'round', eyeColor: 'brown', brows: 'straight', skin: 's3', extras: Object.freeze([]) }),
-  ada: Object.freeze({ v: 1, hair: 'mop', hairColor: 'ink', facial: 'none', eyewear: 'round', eyewearColor: 'gold', eyes: 'round', eyeColor: 'violet', brows: 'straight', skin: 's3', extras: Object.freeze([]) }),
-  cleo: Object.freeze({ v: 1, hair: 'bowl', hairColor: 'blond', facial: 'none', eyewear: 'none', eyewearColor: 'gold', eyes: 'round', eyeColor: 'blue', brows: 'straight', skin: 's3', extras: Object.freeze([]) }),
+  cleo: Object.freeze({ v: 1, hair: 'mop', hairColor: 'ink', facial: 'none', eyewear: 'round', eyewearColor: 'gold', eyes: 'round', eyeColor: 'violet', brows: 'straight', skin: 's3', extras: Object.freeze([]) }),
+  ada: Object.freeze({ v: 1, hair: 'bowl', hairColor: 'blond', facial: 'none', eyewear: 'none', eyewearColor: 'gold', eyes: 'round', eyeColor: 'blue', brows: 'straight', skin: 's3', extras: Object.freeze([]) }),
+  dev: Object.freeze({ v: 1, hair: 'side-part', hairColor: 'black', facial: 'short-beard', eyewear: 'none', eyewearColor: 'gold', eyes: 'round', eyeColor: 'dark', brows: 'thick', skin: 's7', extras: Object.freeze([]) }),
 });
-const PRESETS = Object.freeze([DEFAULT_APPEARANCE.ada, DEFAULT_APPEARANCE.ben, DEFAULT_APPEARANCE.cleo, PRESET_A]);
-const hashOf = (text) => [...String(text ?? '')].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-export const defaultAppearance = (player) => structuredClone(DEFAULT_APPEARANCE[player] ?? PRESETS[hashOf(player) % PRESETS.length]);
+// Any other player id (a company's own players) gets a look picked from the free options by a hash of the id: stable, varied,
+// and theirs to change in the wardrobe.
+const hashOf = (s) => { let h = 2166136261; for (const ch of String(s)) h = Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0; return h; };
+export function derivedAppearance(player) {
+  let h = hashOf(player);
+  const pick = (list) => { const item = list[h % list.length]; h = (Math.floor(h / list.length) ^ hashOf(item.id)) >>> 0; return item.id; };
+  return { v: 1, hair: pick(STYLES.hair.filter((o) => o.id !== 'bald')), hairColor: pick(PALETTES.hairColor), facial: 'none', eyewear: 'none', eyewearColor: 'gold', eyes: pick(STYLES.eyes), eyeColor: pick(PALETTES.eyeColor), brows: 'straight', skin: pick(PALETTES.skin), extras: [] };
+}
+export const defaultAppearance = (player) => structuredClone(DEFAULT_APPEARANCE[player] ?? derivedAppearance(player));
 
 const listOf = (field) => (FIELDS[field].kind === 'color' ? PALETTES : STYLES)[FIELDS[field].list];
 export const optionsFor = (field) => listOf(field);

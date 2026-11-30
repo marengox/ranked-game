@@ -8,5 +8,14 @@ import { aiRoutes } from './ai.js';
 import { playRoutes } from './play.js';
 import { connectorRoutes } from './connectors.js';
 import { contextRoutes } from './context.js';
+import { playerRoutes } from './players.js';
+import { seasonRoutes } from './seasons.js';
+import { ruleRoutes } from './rules.js';
+import { eventRoutes } from './events.js';
+import { tokenRoutes } from './tokens.js';
+import { systemRoutes } from './system.js';
 
-export const routeModules = [setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, contextRoutes, connectorRoutes];
+export const routeModules = [
+  setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, contextRoutes, connectorRoutes,
+  playerRoutes, seasonRoutes, ruleRoutes, eventRoutes, tokenRoutes, systemRoutes,
+];

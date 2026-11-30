@@ -149,5 +149,8 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
 export function createDemoGame({ demoBoard, log, now } = {}) {
   // The demo players' places (DEMO_LOCATIONS): posted as the players' own 'location' actions.
   const seed = async (act) => { for (const [player, place] of Object.entries(DEMO_LOCATIONS)) await act(player, { type: 'location', key: 'demo-location', payload: { ...place, source: 'zone' } }); };
-  return createGame({ db: new MemoryGameStore(), board: async () => demoBoard(), launchWeek: launchWeekOf(demoBoard(), { preview: true }), log, now, freshMs: Infinity, seed, playerIds: () => demoBoard().players.map((p) => p.id) });
+  // The demo board is fixed for the life of a demo game, and building it runs the whole scoring: build it once.
+  let built = null;
+  const board = () => (built ??= demoBoard());
+  return createGame({ db: new MemoryGameStore(), board: async () => board(), launchWeek: launchWeekOf(board(), { preview: true }), log, now, freshMs: Infinity, seed, playerIds: () => board().players.map((p) => p.id) });
 }
