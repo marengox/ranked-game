@@ -1,0 +1,591 @@
+// All engine SQL. Points only ever enter through award(), which writes to the append-only ledger.
+// pool is the database interface from core/db.js ({ query, tx }); inside tx() the Store wraps the transaction.
+import { createHash } from 'node:crypto';
+import { RULES, PLAYERS, outreachOwner } from './rules.js';
+import { ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
+
+export const fail = (status, message) => Object.assign(new Error(message), { status });
+const PR_COLUMNS = `commits, branch, work_kind, repo, number, player, author_login, title, url, merged_at, is_revert, reverts, size, judge_size, summary, reason, prompt_version, model, judged_at, judge_attempts, judge_error, override_by, override_reason, override_at, ship_claimed_by, ship_claimed_at, ship_confirmed_by, ship_confirmed_at, reverted_by, reverted_at`;
+
+// A direct-commit group has no PR number, so it gets a stable negative one from its identity.
+// Default branch omits the branch segment to stay identical to legacy main direct-commit keys.
+export function directNumber(repo, player, day, week, branch = null) {
+  const key = branch ? `${repo}|${branch}|${player}|${day}|${week}` : `${repo}|${player}|${day}|${week}`;
+  return -parseInt(createHash('sha256').update(key).digest('hex').slice(0, 7), 16) - 1;
+}
+// One feature of a group, numbered from the group so a re-run lands on the same row.
+export const featureNumber = (groupNumber, index) => -parseInt(createHash('sha256').update(`${groupNumber}:${index}`).digest('hex').slice(0, 7), 16) - 1;
+export const playerByEmail = (email) => PLAYERS.find((p) => p.email === String(email ?? '').trim().toLowerCase()) ?? null;
+const EXCLUDED = 'Excluded';
+const sizePoints = (size) => RULES.sizes[size] ?? 0;
+
+export class Store {
+  constructor(pool, { now = () => new Date(), inTx = false } = {}) { this.pool = pool; this.now = now; this.inTx = inTx; }
+  // Dates are sent as ISO strings so Postgres and PGlite read them the same way.
+  query(sql, args) { return this.pool.query(sql, args?.map((a) => (a instanceof Date ? a.toISOString() : a))); }
+
+  // A correction is several writes, so do them together or not at all.
+  async tx(work) {
+    if (this.inTx || !this.pool.tx) return work(this);
+    return this.pool.tx((t) => work(new Store(t, { now: this.now, inTx: true })));
+  }
+  async getState(key) { return (await this.query('SELECT value FROM sync_state WHERE key = $1', [key])).rows[0]?.value ?? null; }
+  async setState(key, value) {
+    await this.query('INSERT INTO sync_state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()', [key, value]);
+  }
+
+  async claim(kind, ref, owner, ttlMs) {
+    const { rows } = await this.query(`INSERT INTO judge_claims (kind, ref, claimed_by, claimed_until)
+      VALUES ($1, $2, $3, now() + $4 * interval '1 millisecond')
+      ON CONFLICT (kind, ref) DO UPDATE SET claimed_by = EXCLUDED.claimed_by, claimed_until = EXCLUDED.claimed_until
+      WHERE judge_claims.claimed_until < now() RETURNING claimed_by`, [kind, ref, owner, ttlMs]);
+    return rows[0]?.claimed_by === owner;
+  }
+  async release(kind, ref, owner) {
+    await this.query('DELETE FROM judge_claims WHERE kind = $1 AND ref = $2 AND claimed_by = $3', [kind, ref, owner]);
+  }
+
+  async getVerdict(kind, ref) {
+    const row = (await this.query('SELECT * FROM verdicts WHERE kind = $1 AND ref = $2', [kind, ref])).rows[0];
+    return row ? { kind: row.kind, ref: row.ref, gateModel: row.gate_model, gateVersion: row.gate_version, relevant: row.relevant, category: row.category,
+      gateAnswers: row.gate_answers, scoreModel: row.score_model, scoreVersion: row.score_version, tier: row.tier, points: row.points, rationale: row.rationale, evidence: row.evidence, scorePending: row.score_pending } : null;
+  }
+  async saveVerdict(verdict, evidence) {
+    const v = verdict;
+    await this.query(`INSERT INTO verdicts (kind, ref, gate_model, gate_version, relevant, category, gate_answers, score_model, score_version, tier, points, rationale, evidence, decided_at, score_pending)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (kind, ref) DO UPDATE SET
+        score_model = EXCLUDED.score_model, score_version = EXCLUDED.score_version, tier = EXCLUDED.tier, points = EXCLUDED.points,
+        rationale = EXCLUDED.rationale, score_pending = false, decided_at = EXCLUDED.decided_at
+        WHERE verdicts.score_pending AND NOT EXCLUDED.score_pending`,
+    [v.kind, v.ref, v.gateModel, v.gateVersion, v.relevant, v.category, JSON.stringify(v.gateAnswers), v.scoreModel, v.scoreVersion, v.tier, v.points, v.rationale, JSON.stringify(evidence), this.now(), v.scorePending ?? false]);
+    return this.getVerdict(v.kind, v.ref);
+  }
+
+  // Idempotent per (kind, ref). eventAt picks the week: its real week while open, else the open week.
+  // created_at is the store's clock, so a late row can be placed on the day it was recorded.
+  async award({ player, eventAt, points, kind, ref, note = null }) {
+    const week = ledgerWeek(eventAt, this.now());
+    const { rows } = await this.query(
+      `INSERT INTO ledger (player, week, points, kind, ref, note, event_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (kind, ref) DO NOTHING RETURNING id`, [player, week, points, kind, ref, note, eventAt, this.now()]);
+    return rows.length === 1;
+  }
+  // Every ledger row, for the event scoring: what it was, when it happened (event_at), when it was recorded, its week.
+  async ledgerRows() {
+    return (await this.query('SELECT id, player, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger ORDER BY event_at, id')).rows;
+  }
+  // The names a ledger row's ref points at, for the event lists: every PR's title and size, every outreach step's prospect.
+  async eventLabels() {
+    const [prs, outreach, verdicts] = await Promise.all([
+      this.query("SELECT repo || '#' || number AS ref, title, size FROM prs"),
+      this.query("SELECT DISTINCT entry_key || ':' || stage AS ref, prospect FROM outreach"),
+      this.query(`SELECT v.tier, CASE WHEN v.kind IN ('pr', 'direct') THEN 'pr:' || v.ref WHEN v.kind = 'social' THEN 'social:' || v.ref ELSE 'outreach:' || o.entry_key || ':' || o.stage END AS key FROM verdicts v LEFT JOIN outreach o ON v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref`),
+    ]);
+    return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.prospect])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
+  }
+  async weeklyScores() {
+    const { rows } = await this.query("SELECT player, week::text AS week, sum(CASE WHEN kind = 'attendance' THEN 0 ELSE points END)::float8 AS score FROM ledger GROUP BY player, week");
+    return rows;
+  }
+
+  // Excused weeks: one per player per season, for this week or one already closed in this season.
+  async excusedWeeks() {
+    return (await this.query('SELECT player, season, week::text AS week, reason, added_by, added_at FROM excused_weeks ORDER BY week')).rows;
+  }
+  async excuseWeek({ player, week, reason, by }) {
+    const open = weekOf(this.now());
+    const info = seasonOf(open);
+    if (!info || !seasonWeeks(info).includes(week) || week > open) throw fail(400, 'Pick this week or a closed week of this season');
+    const { rows } = await this.query(
+      `INSERT INTO excused_weeks (player, season, week, reason, added_by) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (player, season) DO NOTHING RETURNING week`, [player, info.number, week, reason ? String(reason).slice(0, 500) : null, by]);
+    if (!rows.length) throw fail(409, 'You have already excused a week this season. Undo it first.');
+  }
+  async unexcuseWeek(player) {
+    const info = seasonOf(weekOf(this.now()));
+    if (!info) return;
+    await this.query('DELETE FROM excused_weeks WHERE player = $1 AND season = $2', [player, info.number]);
+  }
+
+  // PRs
+  async upsertPr(pr) {
+    const workKind = pr.workKind ?? (pr.commits ? 'direct_group' : 'pr');
+    await this.query(
+      `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, is_revert, reverts, commits, branch, work_kind)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+       ON CONFLICT (repo, number) DO UPDATE SET title = EXCLUDED.title,
+         branch = COALESCE(prs.branch, EXCLUDED.branch),
+         work_kind = COALESCE(prs.work_kind, EXCLUDED.work_kind)`,
+      [pr.repo, pr.number, pr.player, pr.author, pr.title, pr.url, pr.mergedAt, pr.isRevert, pr.reverts, pr.commits ?? null, pr.branch ?? null, workKind]);
+  }
+  async upsertDirectGroup({ repo, branch = null, player, author, title, url, mergedAt, day, week, commits }) {
+    const number = directNumber(repo, player, day, week, branch);
+    await this.upsertPr({ repo, number, player, author, title, url, mergedAt, isRevert: false, reverts: null, commits, branch, workKind: 'direct_group' });
+    return number;
+  }
+  async markIntegrationPr({ repo, number, player, author, title, url, mergedAt, branch = null }) {
+    return this.tx(async (db) => {
+      await db.upsertPr({ repo, number, player, author, title, url, mergedAt, isRevert: false, reverts: null, branch, workKind: 'integration_pr' });
+      const { rows } = await db.query(
+        `UPDATE prs SET size = 'none', judge_size = 'none', work_kind = 'integration_pr',
+           summary = $3, reason = $4, judged_at = COALESCE(judged_at, $5), judge_error = NULL
+         WHERE repo = $1 AND number = $2 AND size IS NULL RETURNING player, merged_at`,
+        [repo, number, 'Integration PR whose branch commits were scored separately.',
+          'Tracked integration PR: commits and sub-PRs on its branch already score individually.', db.now()]);
+      if (!rows.length) return false;
+      await db.award({ player: rows[0].player, eventAt: rows[0].merged_at, points: 0, kind: 'pr', ref: `${repo}#${number}` });
+      return true;
+    });
+  }
+  async getPr(repo, number) {
+    return (await this.query(`SELECT ${PR_COLUMNS} FROM prs WHERE repo = $1 AND number = $2`, [repo, number])).rows[0] ?? null;
+  }
+  async unjudgedPrs(limit, maxAttempts = 5) {
+    const { rows } = await this.query(
+      `SELECT ${PR_COLUMNS} FROM prs WHERE size IS NULL AND NOT is_revert AND reverted_at IS NULL AND judge_attempts < $2 ORDER BY merged_at LIMIT $1`, [limit, maxAttempts]);
+    return rows;
+  }
+  async unjudgedDirectPrs(limit, repo = null, maxAttempts = 5, branch = null) {
+    return (await this.query(`SELECT ${PR_COLUMNS} FROM prs
+      WHERE size IS NULL AND NOT is_revert AND reverted_at IS NULL AND judge_attempts < $2
+        AND commits IS NOT NULL AND ($3::text IS NULL OR repo=$3)
+        AND ($4::text IS NULL OR branch=$4) ORDER BY merged_at LIMIT $1`,
+    [limit, maxAttempts, repo, branch])).rows;
+  }
+  async recordJudgeFailure(repo, number, message) {
+    await this.query('UPDATE prs SET judge_attempts = judge_attempts + 1, judge_error = $3 WHERE repo = $1 AND number = $2', [repo, number, message]);
+  }
+  async applyRuling(repo, number, ruling) {
+    return this.tx(async (db) => {
+      const { rows } = await db.query(
+        `UPDATE prs SET size = $3, judge_size = $3, summary = $4, reason = $5, prompt_version = $6, model = $7, judged_at = $8, judge_error = NULL
+         WHERE repo = $1 AND number = $2 AND size IS NULL RETURNING player, merged_at`,
+        [repo, number, ruling.size, ruling.summary, ruling.reason, ruling.promptVersion, ruling.model, db.now()]);
+      if (!rows.length) return false;
+      await db.award({ player: rows[0].player, eventAt: rows[0].merged_at, points: ruling.points ?? sizePoints(ruling.size), kind: 'pr', ref: `${repo}#${number}` });
+      return true;
+    });
+  }
+  // The judge's split of a day's direct commits: each feature becomes its own item and scores
+  // like a PR. The group's row stays, sized none with no points, so it's never judged again.
+  async applyFeatures(repo, number, { features, promptVersion, model }, childNumber = featureNumber) {
+    return this.tx(async (db) => {
+      const at = db.now();
+      const { rows } = await db.query(
+        `UPDATE prs SET size = 'none', judge_size = 'none', work_kind = COALESCE(work_kind, 'direct_group'), summary = $3, prompt_version = $4, model = $5, judged_at = $6, judge_error = NULL
+         WHERE repo = $1 AND number = $2 AND size IS NULL RETURNING player, author_login, url, merged_at, branch`,
+        [repo, number, `Split into ${features.length}`, promptVersion, model, at]);
+      if (!rows.length) return false;
+      const group = rows[0];
+      for (const [i, feature] of features.entries()) {
+        const child = childNumber(number, i);
+        const url = feature.commits.length === 1 ? `https://github.com/${repo}/commit/${feature.commits[0]}` : group.url;
+        await db.query(
+          `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, commits, branch, work_kind, size, judge_size, summary, reason, prompt_version, model, judged_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'direct_feature', $10, $10, $11, $12, $13, $14, $15) ON CONFLICT (repo, number) DO NOTHING`,
+          [repo, child, group.player, group.author_login, feature.title, url, group.merged_at, feature.commits, group.branch ?? null, feature.size, feature.summary, feature.reason, promptVersion, model, at]);
+        await db.award({ player: group.player, eventAt: group.merged_at, points: feature.points ?? sizePoints(feature.size), kind: 'pr', ref: `${repo}#${child}` });
+      }
+      return true;
+    });
+  }
+  // A teammate changes a size. The difference lands in the merge week if it's open, else this week.
+  async overridePr(repo, number, { size, reason, by }) {
+    if (!(size in RULES.sizes)) throw fail(400, 'Unknown size');
+    if (!reason?.trim()) throw fail(400, 'A reason is required');
+    const person = playerByEmail(by);
+    return this.tx(async (db) => {
+      const pr = await db.getPr(repo, number);
+      if (!pr) throw fail(404, 'PR not found');
+      if (pr.player === person?.id) throw fail(403, 'A teammate has to make this call');
+      if (pr.size === null) throw fail(409, 'The judge has not ruled on this PR yet');
+      if (pr.reverted_at) throw fail(409, 'This PR was reverted');
+      if (pr.size === size) throw fail(409, 'That is already its size');
+      const at = db.now();
+      const shipped = pr.ship_confirmed_at ? 2 : 1;
+      await db.query('UPDATE prs SET size = $3, override_by = $4, override_reason = $5, override_at = $6 WHERE repo = $1 AND number = $2', [repo, number, size, by, reason.trim(), at]);
+      await db.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', ['pr', `${repo}#${number}`, pr.size, size, reason.trim(), by, at]);
+      await db.award({ player: pr.player, eventAt: pr.merged_at, points: (sizePoints(size) - sizePoints(pr.size)) * shipped, kind: 'override', ref: `${repo}#${number}@${new Date(at).toISOString()}`, note: `${pr.size} → ${size}` });
+      return db.getPr(repo, number);
+    });
+  }
+  async claimShipped(repo, number, by) {
+    const person = playerByEmail(by);
+    const { rows } = await this.query(
+      `UPDATE prs SET ship_claimed_by = $3, ship_claimed_at = $4
+       WHERE repo = $1 AND number = $2 AND player = $5 AND ship_claimed_at IS NULL AND reverted_at IS NULL AND size IN ('S', 'M', 'L') RETURNING number`,
+      [repo, number, by, this.now(), person?.id ?? '']);
+    if (!rows.length) throw fail(409, 'Only the author can claim this, once, on a sized PR');
+  }
+  // The bonus doubles the PR's points. It lands in the week it's confirmed.
+  async confirmShipped(repo, number, by) {
+    return this.tx(async (db) => {
+      const pr = await db.getPr(repo, number);
+      if (!pr) throw fail(404, 'PR not found');
+      if (!pr.ship_claimed_at) throw fail(409, 'Nothing has been claimed');
+      if (pr.ship_confirmed_at) throw fail(409, 'Already confirmed');
+      if (pr.reverted_at) throw fail(409, 'This PR was reverted');
+      if (playerByEmail(by)?.id === pr.player || by === pr.ship_claimed_by) throw fail(403, 'A teammate has to confirm this');
+      const at = db.now();
+      await db.query('UPDATE prs SET ship_confirmed_by = $3, ship_confirmed_at = $4 WHERE repo = $1 AND number = $2', [repo, number, by, at]);
+      await db.award({ player: pr.player, eventAt: at, points: sizePoints(pr.size), kind: 'ship', ref: `${repo}#${number}`, note: `Confirmed by ${playerByEmail(by)?.name ?? by}` });
+      return db.getPr(repo, number);
+    });
+  }
+  // A revert takes back what the PR has earned, in the week of the revert. The target may not
+  // have been judged yet: then it is simply never judged, and nothing is deducted.
+  async applyRevert(target, revert) {
+    const [repo, number] = [target.slice(0, target.lastIndexOf('#')), Number(target.slice(target.lastIndexOf('#') + 1))];
+    return this.tx(async (db) => {
+      const pr = await db.getPr(repo, number);
+      if (!pr || pr.reverted_at || pr.is_revert) return false;
+      await db.query('UPDATE prs SET reverted_by = $3, reverted_at = $4 WHERE repo = $1 AND number = $2', [repo, number, `${revert.repo}#${revert.number}`, revert.mergedAt]);
+      if (pr.size !== null) {
+        const earned = Number((await db.query("SELECT COALESCE(sum(points), 0) AS points FROM ledger WHERE ref = $1 AND kind IN ('pr', 'ship') OR kind = 'override' AND split_part(ref, '@', 1) = $1", [target])).rows[0].points);
+        await db.award({ player: pr.player, eventAt: revert.mergedAt, points: -earned, kind: 'revert', ref: target, note: `Reverted by ${revert.repo}#${revert.number}` });
+      }
+      return true;
+    });
+  }
+
+  // Outreach
+  // What the funnel already counted for these prospect keys before a moment, leaving out one thread (`ref`: "<source>:<thread id>").
+  // The gate and the scorer read it as each outside party's history (relevance.js).
+  async prospectHistory({ parties = [], before = null, ref = '' }) {
+    if (!parties.length) return {};
+    const thread = String(ref).split(':')[1] ?? '';
+    const { rows } = await this.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title,
+        (SELECT l.player FROM ledger l WHERE l.kind = 'outreach' AND l.ref = o.entry_key || ':' || o.stage ORDER BY l.id LIMIT 1) AS player
+      FROM outreach o
+      WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
+        AND ($3 = '' OR right(o.entry_key, length($3) + 1) <> '#' || $3)
+        AND COALESCE((SELECT sum(l.points) FROM ledger l WHERE l.kind = 'outreach' AND l.ref = o.entry_key || ':' || o.stage), 0) > 0
+      ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, thread]);
+    const found = {};
+    for (const row of rows) (found[row.prospect] ??= []).push({ stage: row.stage, at: row.at, title: row.title, player: row.player });
+    return found;
+  }
+  async excludedProspects() { return new Set((await this.query('SELECT prospect FROM excluded_prospects')).rows.map((r) => r.prospect)); }
+  async listExcluded() { return (await this.query('SELECT prospect, reason, added_by, added_at FROM excluded_prospects ORDER BY prospect')).rows; }
+  async addExcluded(prospect, reason, by) {
+    const clean = String(prospect ?? '').trim().toLowerCase();
+    if (clean.length < 2) throw fail(400, 'Enter a prospect name, domain, or email address');
+    // Excluding also takes back what the prospect already earned (including per-thread outreach/replies), in the weeks it was earned.
+    await this.tx(async (db) => {
+      await db.query('INSERT INTO excluded_prospects (prospect, reason, added_by) VALUES ($1, $2, $3) ON CONFLICT (prospect) DO UPDATE SET reason = $2', [clean, reason ?? null, by]);
+      const { rows } = await db.query(`UPDATE outreach SET status = 'rejected', reason = '${EXCLUDED}', decided_by = $2, decided_at = $3 WHERE prospect = $1 AND status = 'counted' RETURNING entry_key, stage, occurred_at`, [clean, by, db.now()]);
+      const stamp = new Date(db.now()).toISOString();
+      for (const row of rows) {
+        const awards = await db.outreachAwards(row.entry_key, row.stage);
+        for (const a of awards) await db.award({ player: a.player, eventAt: row.occurred_at, points: -a.points, kind: 'outreach-reversal', ref: `${a.ref}@excluded@${stamp}`, note: 'Excluded' });
+      }
+    });
+  }
+  // Removing an exclusion gives back what excluding took away.
+  async removeExcluded(prospect) {
+    await this.tx(async (db) => {
+      await db.query('DELETE FROM excluded_prospects WHERE prospect = $1', [prospect]);
+      const { rows } = await db.query(`UPDATE outreach SET status = 'counted', reason = NULL, decided_by = NULL, decided_at = NULL WHERE prospect = $1 AND status = 'rejected' AND reason = '${EXCLUDED}' RETURNING entry_key, stage, occurred_at`, [prospect]);
+      const stamp = new Date(db.now()).toISOString();
+      for (const row of rows) {
+        const awards = await db.outreachAwards(row.entry_key, row.stage);
+        for (const a of awards) await db.award({ player: a.player, eventAt: row.occurred_at, points: a.points, kind: 'outreach', ref: `${a.ref}@restored@${stamp}` });
+      }
+    });
+  }
+  // Every positive ledger award row for one (entry_key, stage) pair (supports multi-player deals).
+  async outreachAwards(entryKey, stage) {
+    const baseRef = `${entryKey}:${stage}`;
+    const { rows } = await this.query(
+      `SELECT DISTINCT ON (player) player, points::float8 AS points, ref
+       FROM ledger
+       WHERE kind = 'outreach' AND regexp_replace(ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = $1
+       ORDER BY player, id`,
+      [baseRef],
+    );
+    return rows.length ? rows : [{ player: outreachOwner(), points: RULES.outreach[stage], ref: baseRef }];
+  }
+  // Corrections use the original award, not a stage's old fixed points.
+  async outreachPoints(entryKey, stage) {
+    const awards = await this.outreachAwards(entryKey, stage);
+    return awards[0]?.points ?? RULES.outreach[stage];
+  }
+  // Whose outreach point it was: the first ledger row (the outreach owner when there is none yet).
+  async outreachPlayer(entryKey, stage) {
+    const ref = `${entryKey}:${stage}`;
+    const { rows } = await this.query("SELECT player FROM ledger WHERE kind = 'outreach' AND (ref = $1 OR left(ref, length($1) + 1) = $1 || '@') ORDER BY id LIMIT 1", [ref]);
+    return rows[0]?.player ?? outreachOwner();
+  }
+  // Known prospects and email signals/threads used for counterparty deduplication and Gmail attribution.
+  async knownProspects() {
+    const { rows } = await this.query(
+      "SELECT prospect FROM outreach WHERE status = 'counted' ORDER BY occurred_at, entry_key",
+    );
+    return [...new Set(rows.map((r) => r.prospect).filter(Boolean))];
+  }
+  async gmailAttributionEvidence() {
+    const [signals, outreachRows, mailboxes] = await Promise.all([
+      this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
+      this.query("SELECT o.prospect, o.stage, o.source, o.occurred_at, l.player FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage WHERE o.status = 'counted' AND o.source IN ('gmail', 'signed')"),
+      Promise.all(PLAYERS.map(async (p) => {
+        const raw = await this.getState(`gmail_mailbox:${p.email.toLowerCase()}`);
+        if (!raw) return null;
+        try { return { player: p.id, ...JSON.parse(raw) }; } catch { return null; }
+      })),
+    ]);
+    return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
+  }
+  // Outreach, reply or meeting read from Google or settled bank inflows.
+  // Per-thread stages score once per thread; deals allow follow-on rounds after RULES.dealCooldownDays.
+  async recordAutomatic({ prospect, stage, at, source, ref, title, perThread = false, player = outreachOwner(), players = null, points = RULES.outreach[stage], dealCooldownDays = RULES.dealCooldownDays }) {
+    const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
+    return this.tx(async (db) => {
+      if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
+      let entryKey = perThread && ref ? `${prospect}#${String(ref).replace(/:outreach$/, '')}` : prospect;
+      if (stage === 'deal' && !perThread) {
+        const existing = (await db.query(
+          "SELECT entry_key, status, occurred_at, source, title FROM outreach WHERE prospect = $1 AND stage = 'deal' ORDER BY occurred_at DESC",
+          [prospect],
+        )).rows;
+        const atMs = new Date(at).getTime();
+        const cooldownMs = dealCooldownDays * 86_400_000;
+        const withinCooldown = existing.find((r) => r.status === 'counted' && Math.abs(atMs - new Date(r.occurred_at).getTime()) < cooldownMs);
+        if (withinCooldown) {
+          // Sequential Pub/Sub deliveries of the exact same signing notice can arrive seconds apart across teammates' inboxes.
+          const sameNotice = source === 'signed' && withinCooldown.source === 'signed'
+            && title && withinCooldown.title === title
+            && Math.abs(atMs - new Date(withinCooldown.occurred_at).getTime()) <= 10 * 60_000;
+          if (!sameNotice) return false;
+          const existingAwards = await db.outreachAwards(withinCooldown.entry_key, 'deal');
+          const awardedPlayers = new Set(existingAwards.map((a) => a.player));
+          const missing = recipients.filter((p) => !awardedPlayers.has(p));
+          if (!missing.length) return false;
+          let added = false;
+          for (const recipient of missing) {
+            if (await db.award({ player: recipient, eventAt: withinCooldown.occurred_at, points, kind: 'outreach', ref: `${withinCooldown.entry_key}:deal@${recipient}` })) added = true;
+          }
+          return added;
+        }
+        if (existing.some((r) => r.entry_key === prospect)) {
+          entryKey = `${prospect}#${String(ref || new Date(at).toISOString().slice(0, 10))}`;
+        }
+      }
+      const { rows } = await db.query(
+        `INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, ref, title) VALUES ($1, $2, $3, 'counted', $4, $5, $6, $7)
+         ON CONFLICT (entry_key, stage) DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title]);
+      if (!rows.length) return false;
+      if (recipients.length === 1) {
+        await db.award({ player: recipients[0], eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}` });
+      } else {
+        for (const recipient of recipients) {
+          await db.award({ player: recipient, eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}@${recipient}` });
+        }
+      }
+      return true;
+    });
+  }
+  async addCandidates(events) {
+    for (const event of events) await this.query(`INSERT INTO outreach_candidates
+      (source,ref,prospect,stage,occurred_at,payload) VALUES ($1,$2,$3,$4,$5,$6)
+      ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload
+      WHERE outreach_candidates.state='pending'
+        AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
+        AND (outreach_candidates.payload->>'pending'='true' OR (EXCLUDED.payload::jsonb ? 'players' AND NOT (outreach_candidates.payload::jsonb ? 'players')))`,
+    [event.source,event.ref,event.prospect,event.stage,event.at,JSON.stringify(event)]);
+  }
+  async pendingCandidates() {
+    return (await this.query(`SELECT payload FROM outreach_candidates
+      WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
+  }
+  async readyCandidate(event, evaluated) {
+    await this.query(`UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
+      WHERE source=$1 AND ref=$2 AND state='pending'`,
+    [event.source,event.ref,evaluated ? 'ready' : 'irrelevant',JSON.stringify(evaluated ?? event),this.now()]);
+  }
+  async delayCandidate(event) {
+    await this.query(`UPDATE outreach_candidates SET delayed=true,updated_at=$3
+      WHERE source=$1 AND ref=$2 AND state='pending'`,[event.source,event.ref,this.now()]);
+  }
+  async finalizeCandidates(prospect, stage) {
+    return this.tx(async (db) => {
+      const { rows } = await db.query(`SELECT source,ref,state,payload FROM outreach_candidates
+        WHERE prospect=$1 AND stage=$2 AND NOT settled ORDER BY occurred_at,source,ref FOR UPDATE`, [prospect,stage]);
+      let counted=0;
+      for (const row of rows) {
+        // Per-thread candidates have independent entry_keys; per-prospect stages hold behind an earlier pending claim.
+        if (row.state === 'pending') {
+          if (row.payload?.perThread) continue;
+          break;
+        }
+        if (row.state === 'ready' && await db.recordAutomatic(row.payload)) counted++;
+        await db.query('UPDATE outreach_candidates SET settled=true,updated_at=$3 WHERE source=$1 AND ref=$2',
+          [row.source,row.ref,db.now()]);
+      }
+      return counted;
+    });
+  }
+  // Signals: signed-document notices and new customer folders. A folder needs no judge.
+  async addSignals(list) {
+    for (const s of list) {
+      const judged = s.stage ? this.now() : null;
+      await this.query(
+        `INSERT INTO signals (ref, source, occurred_at, sender, subject, stage, counterparty, reason, judged_at, player, evidence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         ON CONFLICT (ref) DO NOTHING`, [s.ref, s.source, s.at, s.sender ?? null, s.subject ?? null, s.stage ?? null, s.counterparty ?? null, s.reason ?? null, judged, s.player ?? outreachOwner(), JSON.stringify(s)]);
+    }
+  }
+  async unjudgedSignals(limit, maxAttempts = 5) {
+    return (await this.query(`SELECT ref, source, occurred_at, sender, subject, evidence, player FROM signals WHERE judged_at IS NULL AND attempts < $2 ORDER BY occurred_at LIMIT $1`, [limit, maxAttempts])).rows;
+  }
+  async ruleSignal(ref, { stage, counterparty, reason, promptVersion, model }) {
+    await this.query(`UPDATE signals SET stage = $2, counterparty = $3, reason = $4, prompt_version = $5, model = $6, judged_at = $7, judge_error = NULL WHERE ref = $1`,
+      [ref, stage, counterparty || null, reason, promptVersion, model, this.now()]);
+  }
+  async recordSignalFailure(ref, message) { await this.query('UPDATE signals SET attempts = attempts + 1, judge_error = $2 WHERE ref = $1', [ref, message]); }
+  async winningSignals() {
+    return (await this.query(`SELECT ref, source, occurred_at, subject, stage, counterparty, reason, evidence, player FROM signals WHERE stage IN ('deal', 'qualified') AND counterparty IS NOT NULL ORDER BY occurred_at`)).rows;
+  }
+  async submitClaim({ prospect, stage, note, by }) {
+    if (playerByEmail(by)?.lane !== 'outreach') throw fail(403, 'Only outreach players submit outreach claims');
+    if (!['qualified', 'deal'].includes(stage)) throw fail(400, 'Claims are for qualified or deal');
+    const clean = String(prospect ?? '').trim().toLowerCase();
+    if (!clean.includes('.')) throw fail(400, 'Enter the prospect as a domain or email address');
+    const { rows } = await this.query(
+      `INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, note) VALUES ($1, $1, $2, 'pending', $3, 'claim', $4)
+       ON CONFLICT (entry_key, stage) DO UPDATE SET status = 'pending', occurred_at = $3, note = $4, judge_error = NULL, reason = NULL WHERE outreach.status = 'rejected'
+       RETURNING prospect`, [clean, stage, this.now(), note ?? null]);
+    if (!rows.length) throw fail(409, 'This stage is already counted or waiting for a ruling');
+    return clean;
+  }
+  async pendingClaims() { return (await this.query(`SELECT prospect, stage, note, occurred_at FROM outreach WHERE status = 'pending' ORDER BY occurred_at`)).rows; }
+  async recordClaimFailure(prospect, stage, message) { await this.query('UPDATE outreach SET judge_error = $3 WHERE entry_key = $1 AND stage = $2', [prospect, stage, message]); }
+  async ruleClaim(prospect, stage, ruling) {
+    return this.tx(async (db) => {
+      const status = ruling.verdict === 'met' ? 'counted' : 'rejected';
+      const { rows } = await db.query(
+        `UPDATE outreach SET status = $3, reason = $4, prompt_version = $5, model = $6, decided_by = 'judge', decided_at = $7, judge_error = NULL
+         WHERE entry_key = $1 AND stage = $2 AND status = 'pending' RETURNING occurred_at`, [prospect, stage, status, ruling.reason, ruling.promptVersion, ruling.model, db.now()]);
+      if (!rows.length) return false;
+      if (status === 'counted') await db.award({ player: await db.outreachPlayer(prospect, stage), eventAt: rows[0].occurred_at, points: ruling.points ?? RULES.outreach[stage], kind: 'outreach', ref: `${prospect}:${stage}` });
+      return true;
+    });
+  }
+  // A teammate overrules the judge on someone's claim, in either direction.
+  async overrideClaim(prospect, stage, { status, reason, by }) {
+    if (!['counted', 'rejected'].includes(status)) throw fail(400, 'Unknown status');
+    if (!reason?.trim()) throw fail(400, 'A reason is required');
+    return this.tx(async (db) => {
+      if (playerByEmail(by)?.id === await db.outreachPlayer(prospect, stage)) throw fail(403, 'A teammate has to make this call');
+      const { rows } = await db.query('SELECT status, occurred_at FROM outreach WHERE entry_key = $1 AND stage = $2', [prospect, stage]);
+      const row = rows[0];
+      if (!row) throw fail(404, 'Claim not found');
+      if (row.status === status) throw fail(409, `Already ${status}`);
+      const at = db.now();
+      await db.query('UPDATE outreach SET status = $3, reason = $4, decided_by = $5, decided_at = $6 WHERE entry_key = $1 AND stage = $2', [prospect, stage, status, reason.trim(), by, at]);
+      await db.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', ['outreach', `${prospect}:${stage}`, row.status, status, reason.trim(), by, at]);
+      const stamp = new Date(at).toISOString();
+      if (status === 'counted') await db.award({ player: await db.outreachPlayer(prospect, stage), eventAt: row.occurred_at, points: RULES.outreach[stage], kind: 'outreach', ref: `${prospect}:${stage}${row.status === 'rejected' ? `@${stamp}` : ''}` });
+      else if (row.status === 'counted') await db.award({ player: await db.outreachPlayer(prospect, stage), eventAt: at, points: -RULES.outreach[stage], kind: 'outreach-reversal', ref: `${prospect}:${stage}@${stamp}`, note: reason.trim() });
+      return true;
+    });
+  }
+
+  // Raid bosses. Every raid win, one entry each: a week with two wins pays twice.
+  async hitWeeks() {
+    return (await this.query('SELECT hit_week::text AS week FROM goals WHERE hit_week IS NOT NULL')).rows.map((r) => r.week);
+  }
+
+  // Raid goals from a goals provider (a connector), in its order. A goal that left the provider stays,
+  // marked not present, so a win it already paid is kept.
+  async syncRaidGoals(month, goals) {
+    await this.tx(async (db) => {
+      await db.query('UPDATE goals SET present = false WHERE month = $1', [month]);
+      for (const [position, goal] of goals.entries()) {
+        await db.query(`INSERT INTO goals (month, title, position, status) VALUES ($1, $2, $3, $4)
+          ON CONFLICT (month, title) DO UPDATE SET position = $3, status = $4, present = true`, [month, goal.text, position, goal.status]);
+      }
+    });
+  }
+  async unjudgedGoals(limit = 10, maxAttempts = 5) {
+    return (await this.query(`SELECT month::text AS month, title AS goal FROM goals WHERE judged_at IS NULL AND present AND attempts < $1
+      ORDER BY month, position LIMIT $2`, [maxAttempts, limit])).rows;
+  }
+  async ruleGoal(month, goal, ruling) {
+    const measured = ruling.measurable && ruling.metric !== 'none';
+    await this.query(`UPDATE goals SET metric = $3, target = $4, direction = $5, reason = $6, prompt_version = $7, model = $8,
+      judge_error = NULL, judged_at = $9 WHERE month = $1 AND title = $2`,
+    [month, goal, measured ? ruling.metric : null, measured ? ruling.target : null, measured ? ruling.direction : null, ruling.reason, ruling.promptVersion, ruling.model, this.now()]);
+  }
+  async recordGoalFailure(month, goal, message) {
+    await this.query('UPDATE goals SET attempts = attempts + 1, judge_error = $3 WHERE month = $1 AND title = $2', [month, goal, message]);
+  }
+  async setGoalValue(month, goal, value) { await this.query('UPDATE goals SET value = $3 WHERE month = $1 AND title = $2', [month, goal, value]); }
+  async markGoalHit(month, goal, week) {
+    await this.query('UPDATE goals SET hit_week = $3, hit_at = $4 WHERE month = $1 AND title = $2 AND hit_week IS NULL', [month, goal, week, this.now()]);
+  }
+  async listRaidGoals() {
+    return (await this.query(`SELECT month::text AS month, title AS goal, position, present, status, metric, target::float8 AS target, direction, value::float8 AS value,
+      reason, judge_error, judged_at, hit_week::text AS hit_week FROM goals ORDER BY month, position`)).rows;
+  }
+  // What each player did in a week, for the player pages and the post.
+  async weekItems(week) {
+    const { rows } = await this.query(
+      `SELECT l.player, l.kind, l.ref, l.points::float8 AS points, l.note, l.week::text AS week, l.event_at,
+         p.repo, p.number, p.title, p.url, p.size, p.judge_size, p.summary, p.reason, p.override_by, p.override_reason, p.ship_claimed_at, p.ship_confirmed_at, p.ship_confirmed_by, p.reverted_at, p.merged_at, p.player AS pr_player,
+         o.prospect, o.stage, o.status, o.source, o.title AS outreach_title, o.reason AS outreach_reason, o.occurred_at, v.tier
+       FROM ledger l
+       LEFT JOIN prs p ON l.kind IN ('pr', 'ship', 'revert') AND l.ref = p.repo || '#' || p.number
+         OR l.kind = 'override' AND split_part(l.ref, '@', 1) = p.repo || '#' || p.number
+       LEFT JOIN outreach o ON l.kind IN ('outreach', 'outreach-reversal') AND split_part(l.ref, '@', 1) = o.entry_key || ':' || o.stage
+       LEFT JOIN verdicts v ON v.kind IN ('pr', 'direct') AND v.ref = p.repo || '#' || p.number
+         OR v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref
+         OR v.kind = 'social' AND l.kind = 'social' AND v.ref = l.ref
+       WHERE l.week = $1 AND (o.reason IS DISTINCT FROM '${EXCLUDED}') ORDER BY l.points DESC, l.id`, [week]);
+    return rows;
+  }
+  // For agents and the Slack feed: PRs with the judge's ruling, newest merge first. Filters combine: refs ('repo#n'), words in the
+  // title, a player, merged within [from, to).
+  async agentPrs({ refs = null, search = null, player = null, from = null, to = null, limit = 20 } = {}) {
+    const where = [], args = [];
+    const arg = (value) => { args.push(value); return `$${args.length}`; };
+    if (refs) where.push(`p.repo || '#' || p.number = ANY(${arg(refs)}::text[])`);
+    if (search) where.push(`p.title ILIKE ${arg(`%${search.replace(/[\\%_]/g, '\\$&')}%`)}`);
+    if (player) where.push(`p.player = ${arg(player)}`);
+    if (from) where.push(`p.merged_at > ${arg(from)}`);
+    if (to) where.push(`p.merged_at <= ${arg(to)}`);
+    const { rows } = await this.query(
+      `SELECT p.repo, p.number, p.player, p.title, p.url, p.merged_at, p.size, p.judge_size, p.reason, p.judge_error,
+         p.override_by, p.override_reason, p.ship_confirmed_at, p.reverted_at, p.is_revert, v.tier, v.points, v.score_pending
+       FROM prs p
+       LEFT JOIN LATERAL (SELECT tier, points, score_pending FROM verdicts
+         WHERE kind IN ('pr', 'direct') AND ref = p.repo || '#' || p.number ORDER BY kind = 'pr' DESC LIMIT 1) v ON true
+       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+       ORDER BY p.merged_at DESC, p.repo, p.number LIMIT ${arg(limit)}`, args);
+    return rows;
+  }
+  // The keys one feed message in Slack covered (slack_posts), by Slack's message id.
+  async postKeys(ts) {
+    return (await this.query('SELECT key FROM slack_posts WHERE ts = $1 ORDER BY key', [ts])).rows.map((r) => r.key);
+  }
+  // Outreach per week and stage for one player: how many counted (net of take-backs) and their points.
+  async stageCounts(player) {
+    const { rows } = await this.query(
+      `SELECT l.week::text AS week, o.stage, sum(CASE WHEN l.points > 0 THEN 1 WHEN l.points < 0 THEN -1 ELSE 0 END)::int AS n, sum(l.points)::float8 AS points
+       FROM ledger l
+       JOIN outreach o ON l.kind IN ('outreach', 'outreach-reversal') AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage
+       WHERE l.player = $1 GROUP BY l.week, o.stage`, [player]);
+    return rows;
+  }
+  async waiting(player) {
+    const { rows } = await this.query(`SELECT repo, number, title, url, merged_at, judge_error FROM prs WHERE player = $1 AND size IS NULL AND NOT is_revert AND reverted_at IS NULL ORDER BY merged_at DESC LIMIT 50`, [player]);
+    return rows;
+  }
+  async unconfirmedShips() {
+    return (await this.query(`SELECT repo, number, title, url, player, ship_claimed_by FROM prs WHERE ship_claimed_at IS NOT NULL AND ship_confirmed_at IS NULL AND reverted_at IS NULL ORDER BY ship_claimed_at`)).rows;
+  }
+  async listClaims() {
+    return (await this.query(`SELECT prospect, stage, status, note, reason, decided_by, judge_error, occurred_at FROM outreach WHERE source = 'claim' ORDER BY occurred_at DESC LIMIT 50`)).rows;
+  }
+  async listFeedback() {
+    return (await this.query(`SELECT kind, ref, from_value, to_value, reason, by_email, created_at FROM judge_feedback ORDER BY id DESC LIMIT 200`)).rows;
+  }
+}

@@ -38,7 +38,7 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
     };
     try {
       const method = req.method === 'HEAD' ? 'GET' : req.method;
-      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
+      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/play/api/');
       if (!isApi) {
         if (method !== 'GET' || !(await serveStatic(url.pathname, res, SECURITY_HEADERS))) send(404, { error: { code: 'not_found', message: 'Not found' } });
         return;
