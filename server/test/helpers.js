@@ -1,6 +1,6 @@
 // Test harness: the real app on an ephemeral port over an in-memory PGlite, with a fake OAuth provider.
 import http from 'node:http';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -49,9 +49,14 @@ export async function startApp({ people = {}, env = {} } = {}) {
   const keys = createKeys(config.secret);
   const webDir = await mkdtemp(join(tmpdir(), 'ranked-web-'));
   await writeFile(join(webDir, 'index.html'), '<!doctype html><title>Ranked</title><div id="root"></div>');
+  // A built game (game/dist): its page and one content-hashed asset.
+  const gameDir = await mkdtemp(join(tmpdir(), 'ranked-game-'));
+  await writeFile(join(gameDir, 'index.html'), '<!doctype html><title>Ranked game</title><main id="hud"></main>');
+  await mkdir(join(gameDir, 'assets'));
+  await writeFile(join(gameDir, 'assets', 'index-abc123.js'), 'console.log("game")');
   const providers = fakeProviders(people);
   const logs = [];
-  server.on('request', createApp({ db, config, keys, fetch: providers.fetch, webDir, log: (event, details) => logs.push({ event, ...details }) }));
+  server.on('request', createApp({ db, config, keys, fetch: providers.fetch, webDir, gameDir, log: (event, details) => logs.push({ event, ...details }) }));
 
   // A browser-ish client: keeps its own cookies, never follows redirects.
   const client = () => {

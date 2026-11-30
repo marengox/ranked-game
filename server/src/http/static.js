@@ -1,4 +1,5 @@
-// Serves the built web app (web/dist). Paths without a file extension fall back to index.html (client-side routes).
+// Serves a built Vite app: the web app (web/dist) at / and the game (game/dist) at /play/. Paths without a file extension fall
+// back to index.html (client-side routes). Files under assets/ are content-hashed, so they are cached forever; the rest is no-cache.
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 
@@ -8,7 +9,7 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8', '.webmanifest': 'application/manifest+json',
 };
 
-export function createStatic(root) {
+export function createStatic(root, { notBuilt = 'The web app is not built. Run: npm run build' } = {}) {
   const base = normalize(root + sep);
   return async function serve(pathname, res, headers) {
     let rel;
@@ -22,7 +23,7 @@ export function createStatic(root) {
     } catch {
       if (hasExt) return false;
       res.writeHead(503, { ...headers, 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('The web app is not built. Run: npm run build');
+      res.end(notBuilt);
       return true;
     }
     const immutable = target.includes(`${sep}assets${sep}`);

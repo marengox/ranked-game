@@ -9,6 +9,9 @@ import { readSession, SESSION_COOKIE } from './core/sessions.js';
 import { routeModules } from './api/index.js';
 
 const DEFAULT_WEB = fileURLToPath(new URL('../../web/dist/', import.meta.url));
+const DEFAULT_GAME = fileURLToPath(new URL('../../game/dist/', import.meta.url));
+// The game is a separate Vite app served at /play/; its API is under /play/api/ (API routes, never static files).
+const GAME_PREFIX = '/play/';
 
 function compile(routes) {
   return routes.map((route) => {
@@ -21,12 +24,13 @@ function compile(routes) {
   });
 }
 
-export function createApp({ db, config, keys, log = () => {}, fetch = globalThis.fetch, webDir = DEFAULT_WEB }) {
+export function createApp({ db, config, keys, log = () => {}, fetch = globalThis.fetch, webDir = DEFAULT_WEB, gameDir = DEFAULT_GAME }) {
   const routes = compile([
     { method: 'GET', path: '/api/health', auth: 'none', handler: async (ctx) => { await ctx.db.query('SELECT 1'); return { ok: true }; } },
     ...routeModules.flat(),
   ]);
   const serveStatic = createStatic(webDir);
+  const serveGame = createStatic(gameDir, { notBuilt: 'The game is not built. Run: npm run build' });
 
   return async function handler(req, res) {
     const url = new URL(req.url, config.appUrl);
@@ -38,7 +42,13 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
     };
     try {
       const method = req.method === 'HEAD' ? 'GET' : req.method;
-      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/');
+      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith(`${GAME_PREFIX}api/`);
+      if (!isApi && (url.pathname === '/play' || url.pathname.startsWith(GAME_PREFIX))) {
+        if (method !== 'GET') send(404, { error: { code: 'not_found', message: 'Not found' } });
+        else if (url.pathname === '/play') { res.writeHead(301, { ...SECURITY_HEADERS, Location: GAME_PREFIX + url.search, 'Cache-Control': 'no-cache' }); res.end(); }
+        else if (!(await serveGame(url.pathname.slice(GAME_PREFIX.length - 1), res, SECURITY_HEADERS))) send(404, { error: { code: 'not_found', message: 'Not found' } });
+        return;
+      }
       if (!isApi) {
         if (method !== 'GET' || !(await serveStatic(url.pathname, res, SECURITY_HEADERS))) send(404, { error: { code: 'not_found', message: 'Not found' } });
         return;
