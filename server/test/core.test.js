@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { readdir } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { createKeys } from '../src/core/crypto.js';
 import { loadConfig, ConfigError } from '../src/core/config.js';
@@ -43,7 +44,9 @@ test('migrations are idempotent', async () => {
   const db = await freshDb();
   assert.deepEqual(await migrate(db), []);
   const { rows } = await db.query('SELECT version FROM schema_migrations');
-  assert.deepEqual(rows.map((r) => r.version), ['001_core']);
+  const files = (await readdir(new URL('../migrations/', import.meta.url))).filter((f) => f.endsWith('.sql')).map((f) => f.slice(0, -4)).sort();
+  assert.equal(files[0], '001_core');
+  assert.deepEqual(rows.map((r) => r.version).sort(), files);
   await db.close();
 });
 
