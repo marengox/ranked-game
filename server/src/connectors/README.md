@@ -49,7 +49,10 @@ export default {
   user: null,
   // OAuth2 authorization code + PKCE, per user. The client is the connector's `clientId` setting and `clientSecret`
   // secret, unless client(ctx) -> { clientId, clientSecret } says otherwise.
-  //   { kind: 'oauth', provider: 'Google', authorizeUrl, tokenUrl, scopes: ['openid', 'email', ...],   // or scopes(ctx) -> []
+  //   { kind: 'oauth', provider: 'Google', authorizeUrl, tokenUrl, scopes: ['openid', 'email', ...],
+  //     scopesFor(ctx) { return [...]; },                          // optional: scopes that depend on settings
+  //     tokenAuth: 'body',                                         // client credentials in the POST body (default) or 'basic'
+  //     pkce: true,                                                // false for providers without PKCE
   //     extraParams: { access_type: 'offline', prompt: 'consent' }, scopeSeparator: ' ',
   //     client(ctx) { ... },                                       // optional
   //     async profile(ctx, tokens) { return { externalId, label, email, name }; } }   // optional, after the exchange

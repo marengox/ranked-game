@@ -11,6 +11,7 @@ import { pruneExpired } from './core/sessions.js';
 import { createApp } from './app.js';
 import { engineFor } from './engine/service.js';
 import { loadConnectors } from './connectors/registry.js';
+import { startContextScheduler } from './context/scheduler.js';
 
 const log = createLog();
 
@@ -45,6 +46,8 @@ server.listen(config.port, config.host, () => log('listening', { url: config.app
 
 const prune = setInterval(() => pruneExpired(db).catch((error) => log('prune_failed', { error: error.message })), 60 * 60 * 1000);
 prune.unref();
+// URL sources of the judge context are re-fetched on their schedule.
+startContextScheduler({ db, keys, log });
 
 const shutdown = (signal) => {
   log('shutting_down', { signal });

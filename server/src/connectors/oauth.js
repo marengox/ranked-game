@@ -19,7 +19,8 @@ export async function oauthClient(connector, ctx) {
 }
 
 export async function oauthScopes(connector, ctx) {
-  const scopes = typeof connector.user?.scopes === 'function' ? await connector.user.scopes(ctx) : connector.user?.scopes;
+  const user = connector.user;
+  const scopes = typeof user?.scopesFor === 'function' ? await user.scopesFor(ctx) : typeof user?.scopes === 'function' ? await user.scopes(ctx) : user?.scopes;
   return Array.isArray(scopes) ? scopes : [];
 }
 
@@ -49,13 +50,18 @@ function normalise(body, previous = {}, now = Date.now()) {
   };
 }
 
-async function tokenRequest(user, params, fetch, what) {
+// Client credentials go in the POST body (user.tokenAuth 'body', the default) or in a Basic header ('basic').
+async function tokenRequest(user, { client_id, client_secret, ...params }, fetch, what) {
   let response;
+  const basic = user.tokenAuth === 'basic';
   try {
     response = await fetch(user.tokenUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: new URLSearchParams(params),
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json',
+        ...(basic ? { Authorization: `Basic ${Buffer.from(`${encodeURIComponent(client_id)}:${encodeURIComponent(client_secret)}`).toString('base64')}` } : {}),
+      },
+      body: new URLSearchParams(basic ? params : { client_id, client_secret, ...params }),
       signal: AbortSignal.timeout(30_000),
     });
   } catch (cause) {
