@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { api } from './api.js';
 import { useSession } from './session.jsx';
 import { Loading } from './ui.jsx';
+import { BrandMark, useBranding } from './branding.jsx';
 import Setup from './pages/Setup.jsx';
 import Login from './pages/Login.jsx';
 import Me from './pages/Me.jsx';
@@ -12,9 +13,11 @@ import Company from './pages/admin/Company.jsx';
 import Access from './pages/admin/Access.jsx';
 import Members from './pages/admin/Members.jsx';
 import Audit from './pages/admin/Audit.jsx';
+import Branding from './pages/admin/Branding.jsx';
 
 function Home() {
   const { user } = useSession();
+  const { branding } = useBranding();
   const [setup, setSetup] = useState(null);
   useEffect(() => {
     if (user === null) api('/api/setup/status').then(setSetup).catch(() => setSetup({ complete: true }));
@@ -25,8 +28,8 @@ function Home() {
     return (
       <div className="center-page">
         <div className="auth-card">
-          <div className="brand-mark">R</div>
-          <h1>Welcome to Ranked</h1>
+          <BrandMark />
+          <h1>Welcome to {branding.productName}</h1>
           <p className="muted">This instance is not set up yet. Open the setup link printed in the server logs:</p>
           <pre className="code-block">docker compose logs app | grep setup</pre>
           <p className="muted small">Lost it? Run <code>docker compose exec app npm run setup-link</code> for a new one.</p>
@@ -55,6 +58,7 @@ export default function App() {
       <Route path="/admin" element={<RequireUser admin><AdminLayout /></RequireUser>}>
         <Route index element={<Overview />} />
         <Route path="company" element={<Company />} />
+        <Route path="branding" element={<Branding />} />
         <Route path="access" element={<Access />} />
         <Route path="members" element={<Members />} />
         <Route path="audit" element={<Audit />} />

@@ -1,22 +1,25 @@
 import { NavLink, Outlet, Link } from 'react-router-dom';
 import { useSession } from '../../session.jsx';
 import { Button } from '../../ui.jsx';
+import { BrandMark, useBranding } from '../../branding.jsx';
 
 const NAV = [
   { to: '/admin', label: 'Overview', end: true },
   { to: '/admin/company', label: 'Company' },
+  { to: '/admin/branding', label: 'Branding' },
   { to: '/admin/access', label: 'Sign-in & access' },
   { to: '/admin/members', label: 'Members' },
   { to: '/admin/audit', label: 'Audit log' },
 ];
-const SOON = ['Players', 'Seasons & goals', 'Rules', 'Connectors', 'AI providers', 'Judge context', 'Prompts', 'Branding', 'Events'];
+const SOON = ['Players', 'Seasons & goals', 'Rules', 'Connectors', 'AI providers', 'Judge context', 'Prompts', 'Events'];
 
 export default function AdminLayout() {
   const { user, signOut } = useSession();
+  const { branding } = useBranding();
   return (
     <div className="admin">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark sm">R</span> Ranked <span className="badge badge-neutral">Admin</span></div>
+        <div className="brand"><BrandMark small /> {branding.productName} <span className="badge badge-neutral">Admin</span></div>
         <nav>
           {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">{n.label}</NavLink>)}
           <div className="nav-group">Coming next</div>

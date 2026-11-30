@@ -3,9 +3,11 @@ import { Navigate, useSearchParams } from 'react-router-dom';
 import { api, SIGN_IN_ERRORS } from '../api.js';
 import { useSession } from '../session.jsx';
 import { Button, ErrorNote, Loading } from '../ui.jsx';
+import { BrandMark, useBranding } from '../branding.jsx';
 
 export default function Login() {
   const { user } = useSession();
+  const { branding } = useBranding();
   const [params] = useSearchParams();
   const [options, setOptions] = useState(null);
   const [email, setEmail] = useState('');
@@ -31,9 +33,9 @@ export default function Login() {
   return (
     <div className="center-page">
       <div className="auth-card">
-        <div className="brand-mark">R</div>
+        <BrandMark />
         <h1>Sign in{options.companyName ? ` to ${options.companyName}` : ''}</h1>
-        <p className="muted">Ranked: your team's work, played as a game.</p>
+        <p className="muted">{branding.productName}: your team's work, played as a game.</p>
         {error && <div className="note note-error">{SIGN_IN_ERRORS[error] || 'Sign-in failed. Try again.'}</div>}
         <div className="stack">
           {options.providers.map((p) => (

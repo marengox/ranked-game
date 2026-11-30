@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useSession } from '../session.jsx';
 import { Badge, Button, Card } from '../ui.jsx';
+import { BrandMark, useBranding } from '../branding.jsx';
 
 const CONNECTIONS = [
   { id: 'github', label: 'GitHub', reads: 'Merged pull requests in your company’s organisations' },
@@ -11,10 +12,11 @@ const CONNECTIONS = [
 
 export default function Me() {
   const { user, signIns, signOut } = useSession();
+  const { branding } = useBranding();
   return (
     <div className="page-narrow">
       <header className="topbar">
-        <div className="brand"><span className="brand-mark sm">R</span> Ranked</div>
+        <div className="brand"><BrandMark small /> {branding.productName}</div>
         <div className="row">
           {user.role === 'admin' && <Link className="btn btn-ghost" to="/admin">Admin</Link>}
           <Button kind="ghost" onClick={signOut}>Sign out</Button>
@@ -23,7 +25,7 @@ export default function Me() {
       <Card title={user.name || user.email} description={user.name ? user.email : null} actions={<Badge tone={user.role === 'admin' ? 'accent' : 'neutral'}>{user.role}</Badge>}>
         <p className="muted small">Signed in with {signIns.map((s) => s.provider).join(', ') || 'none'}.</p>
       </Card>
-      <Card title="Connected accounts" description="Connect the accounts your work happens in. Ranked only reads; you can disconnect at any time.">
+      <Card title="Connected accounts" description={`Connect the accounts your work happens in. ${branding.productName} only reads; you can disconnect at any time.`}>
         <ul className="list">
           {CONNECTIONS.map((c) => (
             <li key={c.id} className="list-row">

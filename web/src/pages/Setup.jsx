@@ -2,10 +2,12 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, ApiError, SIGN_IN_ERRORS } from '../api.js';
 import { Button, Copy, ErrorNote, Field, Loading, TIMEZONES } from '../ui.jsx';
+import { BrandMark, useBranding } from '../branding.jsx';
 
 const STEPS = ['Company', 'Sign-in', 'Admin account'];
 
 export default function Setup() {
+  const { branding } = useBranding();
   const [params] = useSearchParams();
   const token = params.get('token') || '';
   const [status, setStatus] = useState(null);
@@ -33,7 +35,7 @@ export default function Setup() {
     return (
       <div className="center-page">
         <div className="auth-card">
-          <div className="brand-mark">R</div>
+          <BrandMark />
           <h1>Setup link problem</h1>
           <ErrorNote error={error} />
           <pre className="code-block">docker compose exec app npm run setup-link</pre>
@@ -47,9 +49,9 @@ export default function Setup() {
     <div className="center-page">
       <div className="wizard">
         <div className="wizard-head">
-          <div className="brand-mark">R</div>
+          <BrandMark />
           <div>
-            <h1>{current.complete ? 'Recover access' : 'Set up Ranked'}</h1>
+            <h1>{current.complete ? 'Recover access' : `Set up ${branding.productName}`}</h1>
             <p className="muted">{current.complete ? 'Fix sign-in, then sign in through this link to become an admin.' : 'Three steps and your team can sign in.'}</p>
           </div>
         </div>
@@ -169,6 +171,7 @@ function LoginStep({ token, status, initial, onDone }) {
 function AdminStep({ token, status, current }) {
   const provider = current.provider || Object.entries(current.login).find(([, v]) => v.enabled && v.secretSet)?.[0];
   const label = status.providers.find((p) => p.id === provider)?.label;
+  const { branding } = useBranding();
   const [email, setEmail] = useState('');
   const [error, setError] = useState(null);
   const devSignIn = async (e) => {
@@ -182,7 +185,7 @@ function AdminStep({ token, status, current }) {
   };
   return (
     <div className="stack">
-      <p>Sign in with the account you will administer Ranked with. It becomes the first admin, and this setup link stops working.</p>
+      <p>Sign in with the account you will administer {branding.productName} with. It becomes the first admin, and this setup link stops working.</p>
       {provider && (
         <a className="btn btn-primary btn-lg" href={`/auth/login/${provider}?setup=${encodeURIComponent(token)}`}>Sign in with {label}</a>
       )}

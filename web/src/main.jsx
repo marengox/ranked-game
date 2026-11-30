@@ -4,15 +4,18 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { SessionProvider } from './session.jsx';
 import { ToastProvider } from './ui.jsx';
+import { BrandingProvider } from './branding.jsx';
 import './styles.css';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <SessionProvider>
-          <App />
-        </SessionProvider>
+        <BrandingProvider>
+          <SessionProvider>
+            <App />
+          </SessionProvider>
+        </BrandingProvider>
       </ToastProvider>
     </BrowserRouter>
   </StrictMode>,
