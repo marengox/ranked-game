@@ -7,10 +7,10 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "node --test test/*.test.js test/engine/*.test.js test/game/*.test.js test/connectors/*.test.js",
-    "slack:preview": "node scripts/slack-preview.js",
     "setup-link": "node src/cli.js setup-link",
     "seed-demo": "node src/cli.js seed-demo",
     "fixture": "node src/cli.js fixture",
+    "slack:preview": "node scripts/slack-preview.js",
     "trial": "APP_URL=${APP_URL:-http://localhost:3000} APP_SECRET=${APP_SECRET:-trial-secret-not-for-production-0000000000} DATABASE_URL=${DATABASE_URL:-pglite://./.data/trial} RANKED_DEV_LOGIN=${RANKED_DEV_LOGIN:-1} node src/index.js"
   },
   "dependencies": {
