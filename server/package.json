@@ -6,11 +6,7 @@
   "license": "MIT",
   "scripts": {
     "start": "node src/index.js",
-<<<<<<< HEAD
     "test": "node --test test/*.test.js test/engine/*.test.js test/game/*.test.js test/connectors/*.test.js test/connectors/google/*.test.js",
-=======
-    "test": "node --test test/*.test.js test/engine/*.test.js test/game/*.test.js test/connectors/*.test.js",
->>>>>>> port/connectors
     "setup-link": "node src/cli.js setup-link",
     "seed-demo": "node src/cli.js seed-demo",
     "fixture": "node src/cli.js fixture",
