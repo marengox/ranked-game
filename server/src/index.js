@@ -10,6 +10,7 @@ import { isSetupComplete, issueSetupToken, setupUrl } from './core/setup.js';
 import { pruneExpired } from './core/sessions.js';
 import { createApp } from './app.js';
 import { engineFor } from './engine/service.js';
+import { loadConnectors } from './connectors/registry.js';
 
 const log = createLog();
 
@@ -27,6 +28,8 @@ try {
 const db = await openDatabase(config.databaseUrl);
 await migrate(db, { log });
 const keys = createKeys(config.secret);
+// Connectors register their settings and secrets (connectors.<id>.*) on load.
+await loadConnectors();
 
 if (!(await isSetupComplete(db))) {
   const link = setupUrl(config.appUrl, await issueSetupToken(db));
@@ -36,7 +39,7 @@ if (!(await isSetupComplete(db))) {
 
 const server = http.createServer(createApp({ db, config, keys, log }));
 // The engine's background work: source jobs, publication (grants), live updates, periodic reconcile passes.
-const engine = engineFor({ db, keys, log, fetch: globalThis.fetch });
+const engine = engineFor({ db, keys, log, fetch: globalThis.fetch, config });
 await engine.start().catch((error) => log('engine_start_failed', { error: error.stack || error.message }));
 server.listen(config.port, config.host, () => log('listening', { url: config.appUrl, port: config.port, database: db.kind, dev_login: config.devLogin }));
 

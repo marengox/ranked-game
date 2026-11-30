@@ -15,14 +15,35 @@ import { readSettings } from '../core/settings.js';
 import { createGame, createDemoGame, launchWeekFrom, PgGameStore } from '../game/index.js';
 import { demoBoard } from '../demo/demo.js';
 import { createJob, scheduleJob } from '../jobs/scheduler.js';
+import { createConnectorHost } from '../connectors/host.js';
 
-export function createEngine({ db, keys = null, log = () => {}, fetch = globalThis.fetch, now = () => new Date(), connectors = [] }) {
+// connectors: extra source adapters ({ id, sources(ctx), reconcile(ctx) }) on top of the enabled connectors of the
+// registry (connectors/host.js). judge: a judge to use instead of the configured AI providers (tests).
+export function createEngine({ db, keys = null, log = () => {}, fetch = globalThis.fetch, now = () => new Date(), connectors = [], judge: givenJudge = null, appUrl = '' }) {
   const store = new Store(db, { now });
   let launchWeek = null;
   const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, now()), now, log, launchWeek: () => launchWeek ?? launchWeekFrom('') });
   const sky = createSky({ fetchFn: fetch, fallback: async () => (await readSettings(db))['company.office'] });
   let demoGame = null;
-  let processing = null, live = null, stops = [], judge = null;
+  let processing = null, live = null, stops = [], judge = givenJudge, idle = null;
+
+  // Connector sources live in one stable handlers object, rebuilt in place when connectors change.
+  const handlers = {};
+  let current = null;
+  Object.defineProperty(handlers, 'reconcileKeys', { enumerable: false, value: () => current?.reconcileKeys() ?? [] });
+  const request = (key, payload, options) => (processing ?? (idle ??= createProcessing({ store, game, handlers, now, log }))).request(key, payload, options);
+  const host = createConnectorHost({ db, keys, fetch, log, now, appUrl, store, judge: () => judge, request: async (...args) => { if (!current) await reloadConnectors(); return request(...args); } });
+
+  function rebuildHandlers() {
+    current = createSourceHandlers({ store, judge, connectors: [...connectors, ...host.adapters()], now, log });
+    for (const key of Object.keys(handlers)) delete handlers[key];
+    Object.assign(handlers, current);
+  }
+  // Re-reads enabled connectors, their settings and secrets; rebuilds sources, jobs and feeds.
+  async function reloadConnectors() {
+    await host.reload().catch((error) => log('connectors_load_failed', { error: error.stack || error.message }));
+    rebuildHandlers();
+  }
 
   // Refreshes players, rules and the calendar from Postgres; cheap enough to run before every engine read.
   async function refresh() {
@@ -36,7 +57,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     if (!judges) return null;
     const settings = await readSettings(db);
     const ai = await judges.runner.settings?.().catch(() => null);
-    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, history: (q) => store.prospectHistory(q), log });
+    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, enrich: host.enrich, history: (q) => store.prospectHistory(q), log });
     return createJudge({ runner: judges.runner, prompts: judges.prompts, evaluator });
   }
 
@@ -44,7 +65,8 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const activity = () => readActivity(store, { now, game });
 
   return {
-    store, game, sky, refresh, versions, activity, now,
+    store, game, sky, refresh, versions, activity, now, connectors: host, reloadConnectors, request,
+    get handlers() { return handlers; },
     get processing() { return processing; },
     get live() { return live; },
     demoGame: () => (demoGame ??= createDemoGame({ demoBoard, log })),
@@ -52,17 +74,19 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     async start({ intervalMs = 5 * 60_000 } = {}) {
       if (processing) return;
       await refresh();
-      judge = await buildJudge().catch((error) => { log('ranked_judge_unavailable', { error: error.message }); return null; });
-      const handlers = createSourceHandlers({ store, judge, connectors, now, log });
-      processing = createProcessing({ store, game, handlers, now, log });
+      if (!judge) judge = await buildJudge().catch((error) => { log('ranked_judge_unavailable', { error: error.message }); return null; });
+      await reloadConnectors();
+      processing = createProcessing({ store, game, handlers, feed: host.feed, now, log });
       live = createLive({ versions: processing.versions, activity: processing.activity, log });
       const reconcile = createJob('ranked_reconcile', async () => { await refresh(); await reconcileSources(processing, handlers); return { ok: true }; }, log);
       processing.start();
+      host.startJobs();
       stops.push(scheduleJob(reconcile, { initialMs: 60_000, intervalMs }));
     },
     close() {
       for (const stop of stops) stop();
       stops = [];
+      host.close();
       live?.close();
       processing?.close();
     },
@@ -71,7 +95,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
 
 // One engine per database, shared by every request of the app.
 const engines = new WeakMap();
-export function engineFor({ db, keys, log, fetch }) {
-  if (!engines.has(db)) engines.set(db, createEngine({ db, keys, log, fetch }));
+export function engineFor({ db, keys, log, fetch, config = null }) {
+  if (!engines.has(db)) engines.set(db, createEngine({ db, keys, log, fetch, appUrl: config?.appUrl ?? '' }));
   return engines.get(db);
 }
