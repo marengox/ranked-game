@@ -1,6 +1,6 @@
 // The home client (src/game/home-client.js) and the appearance API of the game client (src/game/inventory.js):
 // local mode with injected storage, server mode against stubbed responses, and end to end against the real Ranked
-// server on demo data (skipped until the server's game API is wired here).
+// server on demo data (skipped when the server, ../server, is not there).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -9,9 +9,12 @@ import { loadGame } from '../src/game/inventory.js';
 import { defaultHome, validateHome, GUESTBOOK } from '../src/game/home.js';
 import { defaultAppearance, DEFAULT_APPEARANCE } from '../src/game/appearance.js';
 
-const ranked = await import('../../src/ranked/server.js').catch(() => null);
-const demo = await import('../../src/ranked/demo.js').catch(() => null);
-const skip = !ranked && 'the game API is not wired to the server here yet';
+// The server's /play/api routes (server/src/api/play.js) through the test harness that serves them like the original
+// handler (mounted at /ranked, identity in X-Forwarded-User), on the demo company's in-memory game.
+const ranked = await import('../../server/test/game/harness.js').catch(() => null);
+const demo = await import('../../server/src/demo/demo.js').catch(() => null);
+if (ranked && demo) (await import('../../server/src/engine/rules.js')).setPlayers(demo.DEMO_PLAYERS);
+const skip = !ranked && 'the server is not installed next to the game';
 
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
 const offline = () => Promise.reject(new Error('offline'));
@@ -228,7 +231,7 @@ test('end to end: homes, trophies, saves with versions and the guestbook, as thr
   assert.equal((await loadHome({ owner: 'cleo', me: 'cleo', preview: true, fetch: as('cleo@northwind.example'), storage: memory() })).home.objects.some((o) => o.ref === away.ref), false, 'the removed trophy is not put back');
   // the server refuses what the client could not know
   const sneaky = structuredClone(cleoA.home);
-  sneaky.objects.find((o) => o.kind === 'stand').data.loadout = { offHand: 'lich-phylactery' }; // nobody beat the Lich on the demo board
+  sneaky.objects.find((o) => o.kind === 'stand').data.loadout = { back: 'echo-shroud' }; // the Echo (December) is still to come on the demo board
   await assert.rejects(cleoA.save(sneaky), (e) => e.code === 'invalid' && /not owned/.test(e.message) && e.errors.length === 1);
 
   // guestbook
@@ -251,7 +254,7 @@ test('appearances: everyone sees everyone, I change my own, a stale tab is told,
   const board = demo.demoBoard();
   const open = (who, storage = memory()) => loadGame({ board, me: who, preview: true, fetch: as(who + '@northwind.example'), storage, watch: false });
   const [cleoA, cleoB, ben] = [await open('cleo'), await open('cleo'), await open('ben')];
-  assert.deepEqual(cleoA.appearances, { ben: DEFAULT_APPEARANCE.ben, cleo: DEFAULT_APPEARANCE.cleo, ada: DEFAULT_APPEARANCE.ada });
+  assert.deepEqual(cleoA.appearances, { ben: DEFAULT_APPEARANCE.ben, cleo: DEFAULT_APPEARANCE.cleo, ada: DEFAULT_APPEARANCE.ada, dev: DEFAULT_APPEARANCE.dev });
   const changes = [];
   cleoA.on('change', (c) => changes.push(c));
   const look = await cleoA.setAppearance({ hair: 'curly', hairColor: 'teal', extras: ['freckles'] });

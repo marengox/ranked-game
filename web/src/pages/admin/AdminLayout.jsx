@@ -9,12 +9,17 @@ const NAV = [
   { to: '/admin/branding', label: 'Branding' },
   { to: '/admin/access', label: 'Sign-in & access' },
   { to: '/admin/members', label: 'Members' },
+  { to: '/admin/players', label: 'Players' },
+  { to: '/admin/seasons', label: 'Seasons & goals' },
+  { to: '/admin/rules', label: 'Rules' },
+  { to: '/admin/events', label: 'Events' },
   { to: '/admin/ai', label: 'AI providers' },
   { to: '/admin/prompts', label: 'Prompts' },
   { to: '/admin/context', label: 'Judge context' },
+  { to: '/admin/connectors', label: 'Connectors' },
   { to: '/admin/audit', label: 'Audit log' },
+  { to: '/admin/system', label: 'System' },
 ];
-const SOON = ['Players', 'Seasons & goals', 'Rules', 'Connectors', 'Events'];
 
 export default function AdminLayout() {
   const { user, signOut } = useSession();
@@ -25,8 +30,6 @@ export default function AdminLayout() {
         <div className="brand"><BrandMark small /> {branding.productName} <span className="badge badge-neutral">Admin</span></div>
         <nav>
           {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">{n.label}</NavLink>)}
-          <div className="nav-group">Coming next</div>
-          {SOON.map((s) => <span key={s} className="nav-link disabled">{s}</span>)}
         </nav>
         <div className="sidebar-foot">
           <div className="small"><strong>{user.name || user.email}</strong></div>

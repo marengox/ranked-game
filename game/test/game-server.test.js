@@ -1,6 +1,6 @@
 // The game client (src/game/inventory.js) against the real server on demo data: the
 // in-memory game, real HTTP, two tabs of the same player. Skipped when the app's dependencies are not installed
-// (skipped until the server's game API, server/src/game, is wired here).
+// (skipped when the server, ../server, is not there).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,8 +8,11 @@ import { loadGame, resolveLoadout } from '../src/game/inventory.js';
 import { computeInventory, launchWeekOf } from '../src/game/rewards.js';
 import { defaultLoadout, itemById } from '../src/game/catalog.js';
 
-const ranked = await import('../../src/ranked/server.js').catch(() => null);
-const demo = await import('../../src/ranked/demo.js').catch(() => null);
+// The server's /play/api routes (server/src/api/play.js) through the test harness that serves them like the original
+// handler (mounted at /ranked, identity in X-Forwarded-User), on the demo company's in-memory game.
+const ranked = await import('../../server/test/game/harness.js').catch(() => null);
+const demo = await import('../../server/src/demo/demo.js').catch(() => null);
+if (ranked && demo) (await import('../../server/src/engine/rules.js')).setPlayers(demo.DEMO_PLAYERS);
 
 async function serve(t) {
   const server = http.createServer(ranked.createHandler({ store: null, env: {}, log: () => {}, prefix: '/ranked' }));
@@ -21,7 +24,7 @@ async function serve(t) {
 }
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
 
-test("end to end: the server's game is what the client would compute, and changes go through it", { skip: !ranked && 'the game API is not wired to the server here yet' }, async (t) => {
+test("end to end: the server's game is what the client would compute, and changes go through it", { skip: !ranked && 'the server is not installed next to the game' }, async (t) => {
   const as = await serve(t);
   const board = demo.demoBoard();
   const tabA = await loadGame({ board, me: 'cleo', preview: true, fetch: as('cleo@northwind.example'), storage: memory(), watch: false });

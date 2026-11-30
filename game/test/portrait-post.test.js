@@ -1,6 +1,6 @@
 // The game posts its own player's portrait (src/game/inventory.js, "Portraits"): after load and after a change, only in server mode, only
 // for a real player on live data, once per look, and never at the cost of the game. Against the real Ranked server on its in-memory game
-// (skipped until the server's game API is wired here).
+// (skipped when the server, ../server, is not there).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,9 +8,12 @@ import { loadGame, portraitLookKey, PORTRAIT_REV } from '../src/game/inventory.j
 import { defaultAppearance } from '../src/game/appearance.js';
 import { itemById } from '../src/game/catalog.js';
 
-const ranked = await import('../../src/ranked/server.js').catch(() => null);
-const demo = await import('../../src/ranked/demo.js').catch(() => null);
-const skip = !ranked && 'the game API is not wired to the server here yet';
+// The server's /play/api routes (server/src/api/play.js) through the test harness that serves them like the original
+// handler (mounted at /ranked, identity in X-Forwarded-User), on the demo company's in-memory game.
+const ranked = await import('../../server/test/game/harness.js').catch(() => null);
+const demo = await import('../../server/src/demo/demo.js').catch(() => null);
+if (ranked && demo) (await import('../../server/src/engine/rules.js')).setPlayers(demo.DEMO_PLAYERS);
+const skip = !ranked && 'the server is not installed next to the game';
 
 async function serve(t) {
   const server = http.createServer(ranked.createHandler({ store: null, env: {}, log: () => {}, prefix: '/ranked' }));
@@ -22,7 +25,7 @@ async function serve(t) {
 const memory = () => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k) }; };
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // A real, valid PNG (the server's own placeholder), as the data URL the browser's canvas would give.
-const url = async () => `data:image/png;base64,${(await import('../../src/ranked/game/portrait.js')).placeholderPng().toString('base64')}`;
+const url = async () => `data:image/png;base64,${(await import('../../server/src/game/portrait.js')).placeholderPng().toString('base64')}`;
 // The board without its demo flag: the server's in-memory game answers, and the client treats it as live data.
 const live = () => { const { demo: _demo, ...board } = demo.demoBoard(); return board; };
 const stateOf = async (as, email) => (await as(email)('api/game')).json();

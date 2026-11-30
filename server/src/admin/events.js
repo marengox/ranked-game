@@ -1,0 +1,293 @@
+// Scored events, the judge's verdicts, admin overrides, re-scores and disputes.
+//
+// An event is a ledger row that awarded work (kind pr, outreach, social, attendance, ...; corrections such as 'override',
+// 'revert', 'outreach-reversal' and 'ship' belong to the event they correct), joined with the judge's verdict when there
+// is one. Events the judge rejected never reach the ledger: they are listed as verdicts that did not score.
+//
+// The ledger is append-only, so an override never edits an event: it adds a kind 'override' row whose ref starts with
+// the event's key ('owner/repo#12@admin@<time>', 'social:<ref>@admin@<time>'), for the difference between the new tier's
+// points and what the event has earned so far. Like every late correction it lands in the event's week while that week
+// is open, otherwise in the open week (engine/weeks.js ledgerWeek). The verdict row takes the new tier so the game
+// shows it, and event_overrides, judge_feedback and the audit log record who changed what and why.
+import { HttpError } from '../http/util.js';
+import { ValidationError } from '../core/settings.js';
+import { audit } from '../core/audit.js';
+import { Store } from '../engine/store.js';
+import { IMPACT_TIERS, PLAYERS } from '../engine/rules.js';
+import { weekOf } from '../engine/weeks.js';
+
+export const CORRECTION_KINDS = ['override', 'revert', 'outreach-reversal', 'ship'];
+const PAGE = 100;
+const MAX_EVIDENCE = 20_000;
+
+// Event ids are opaque to the browser: base64url of [type, kind, ref]; type 'l' is a ledger event, 'v' a verdict that
+// did not score.
+export const eventId = (type, kind, ref) => Buffer.from(JSON.stringify([type, kind, ref])).toString('base64url');
+export function parseEventId(id) {
+  try {
+    const [type, kind, ref] = JSON.parse(Buffer.from(String(id), 'base64url').toString('utf8'));
+    if ((type === 'l' || type === 'v') && typeof kind === 'string' && typeof ref === 'string' && kind && ref) return { type, kind, ref };
+  } catch { /* fall through */ }
+  throw new HttpError(404, 'not_found', 'No such event');
+}
+// The prefix every correction of an event carries in its ledger ref (before the first '@').
+export const eventKey = (type, kind, ref) => (type === 'l' && kind === 'pr' ? ref : `${type === 'v' ? 'verdict:' : ''}${kind}:${ref.replaceAll('@', '%40')}`);
+
+const LEDGER_SELECT = `
+  SELECT l.id, l.player, l.week::text AS week, l.points::float8 AS base_points, l.kind, l.ref, l.note, l.event_at, l.created_at,
+         v.kind AS v_kind, v.ref AS v_ref, v.tier AS v_tier, v.points AS v_points, v.rationale, v.relevant, v.category, v.score_pending,
+         v.gate_model, v.score_model, v.decided_at, v.evidence IS NOT NULL AS has_evidence,
+         p.title AS pr_title, p.url AS pr_url, p.size AS pr_size, p.reason AS pr_reason, p.summary AS pr_summary, p.reverted_at,
+         o.prospect, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage
+    FROM ledger l
+    LEFT JOIN prs p ON l.kind = 'pr' AND p.repo || '#' || p.number = l.ref
+    LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND o.entry_key || ':' || o.stage = split_part(l.ref, '@', 1) LIMIT 1) o ON true
+    LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE
+        (l.kind = 'pr' AND v.kind IN ('pr', 'direct') AND v.ref = l.ref)
+        OR (l.kind = 'outreach' AND v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref)
+        OR (l.kind NOT IN ('pr', 'outreach') AND v.kind = l.kind AND v.ref = l.ref)
+      ORDER BY v.decided_at DESC LIMIT 1) v ON true`;
+const LEDGER_EVENT = `l.kind <> ALL($1::text[]) AND l.ref NOT LIKE '%@restored@%'`;
+
+const VERDICT_SELECT = `
+  SELECT v.kind, v.ref, v.tier, v.points, v.rationale, v.relevant, v.category, v.score_pending, v.gate_model, v.score_model, v.decided_at,
+         v.evidence->>'player' AS player, COALESCE(v.evidence->>'title', v.evidence->>'summary', v.evidence->>'subject') AS title,
+         v.evidence->>'url' AS url, COALESCE(v.evidence->>'at', v.evidence->>'occurredAt', v.evidence->>'mergedAt') AS at
+    FROM verdicts v
+   WHERE NOT EXISTS (SELECT 1 FROM ledger l WHERE
+        (v.kind IN ('pr', 'direct') AND l.kind = 'pr' AND l.ref = v.ref)
+        OR (v.kind NOT IN ('pr', 'direct', 'outreach') AND l.kind = v.kind AND l.ref = v.ref)
+        OR (v.kind = 'outreach' AND l.kind = 'outreach' AND EXISTS (SELECT 1 FROM outreach o WHERE o.source || ':' || o.ref = v.ref AND split_part(l.ref, '@', 1) = o.entry_key || ':' || o.stage)))`;
+
+const evidenceNote = (note) => { try { const e = JSON.parse(note); return e && typeof e === 'object' ? e : {}; } catch { return {}; } };
+const playerName = (id) => PLAYERS.find((p) => p.id === id)?.name ?? id;
+const tierLabel = (id) => IMPACT_TIERS.find((t) => t.id === id)?.label ?? id;
+
+function ledgerEvent(r, corrections, latest, disputes) {
+  const key = eventKey('l', r.kind, r.ref);
+  const note = r.kind === 'social' || r.kind === 'attendance' ? evidenceNote(r.note) : {};
+  const title = r.pr_title ?? r.o_title ?? r.prospect ?? note.title ?? (r.kind === 'attendance' ? 'Standup' : null) ?? r.ref;
+  const tier = latest.get(key)?.to_tier ?? r.v_tier ?? null;
+  return {
+    id: eventId('l', r.kind, r.ref), scored: true, kind: r.kind, ref: r.ref, player: r.player, playerName: playerName(r.player),
+    at: r.event_at, week: r.week, title, url: r.pr_url ?? note.url ?? null, stage: r.o_stage ?? null, size: r.pr_size ?? null,
+    points: Math.round((r.base_points + (corrections.get(key) ?? 0)) * 100) / 100, basePoints: r.base_points,
+    tier, tierLabel: tier ? tierLabel(tier) : null, judgeTier: r.v_tier ?? null,
+    rationale: r.rationale ?? r.pr_reason ?? r.o_reason ?? null, summary: r.pr_summary ?? null,
+    relevant: r.relevant ?? null, category: r.category ?? null, judgedBy: r.score_model ?? r.gate_model ?? null, judgedAt: r.decided_at ?? null,
+    verdict: r.v_kind ? { kind: r.v_kind, ref: r.v_ref } : null, rescorable: Boolean(r.has_evidence),
+    overridden: latest.has(key), reverted: Boolean(r.reverted_at), dispute: disputes.get(`${r.kind}\u0001${r.ref}`) ?? null,
+  };
+}
+function verdictEvent(r, latest, disputes) {
+  const key = eventKey('v', r.kind, r.ref);
+  const tier = latest.get(key)?.to_tier ?? r.tier;
+  const at = r.at && !Number.isNaN(Date.parse(r.at)) ? r.at : r.decided_at;
+  return {
+    id: eventId('v', r.kind, r.ref), scored: false, kind: r.kind, ref: r.ref, player: r.player ?? null, playerName: r.player ? playerName(r.player) : null,
+    at, week: weekOf(at), title: r.title ?? r.ref, url: r.url ?? null, stage: null, size: null,
+    points: latest.has(key) ? Number(latest.get(key).to_points) : 0, basePoints: 0,
+    tier, tierLabel: tierLabel(tier), judgeTier: r.tier, rationale: r.rationale, summary: null, relevant: r.relevant, category: r.category,
+    judgedBy: r.score_model ?? r.gate_model, judgedAt: r.decided_at, verdict: { kind: r.kind, ref: r.ref }, rescorable: true,
+    overridden: latest.has(key), reverted: false, dispute: disputes.get(`verdict:${r.kind}\u0001${r.ref}`) ?? null,
+  };
+}
+
+async function annotations(db, keys, refs) {
+  const [corr, over, disp] = await Promise.all([
+    keys.length ? db.query(`SELECT split_part(ref, '@', 1) AS key, sum(points)::float8 AS points FROM ledger WHERE kind = 'override' AND split_part(ref, '@', 1) = ANY($1) GROUP BY 1`, [keys]) : { rows: [] },
+    keys.length ? db.query(`SELECT DISTINCT ON (event_kind, event_ref) event_kind, event_ref, to_tier, to_points::float8 AS to_points FROM event_overrides
+      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] },
+    keys.length ? db.query(`SELECT DISTINCT ON (event_kind, event_ref) id, event_kind, event_ref, status, note, reply, created_at, resolved_at FROM disputes
+      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] },
+  ]);
+  const corrections = new Map(corr.rows.map((r) => [r.key, r.points]));
+  // event_overrides and disputes store a verdict-only event's kind as 'verdict:<kind>'.
+  const keyOf = (kind, ref) => (kind.startsWith('verdict:') ? eventKey('v', kind.slice(8), ref) : eventKey('l', kind, ref));
+  const latest = new Map(over.rows.map((r) => [keyOf(r.event_kind, r.event_ref), r]));
+  const disputes = new Map(disp.rows.map((r) => [`${r.event_kind}\u0001${r.event_ref}`, { id: r.id, status: r.status, note: r.note, reply: r.reply, at: r.created_at, resolvedAt: r.resolved_at }]));
+  return { corrections, latest, disputes };
+}
+// Where an event's overrides and disputes are filed: ledger events by their ledger kind, verdict-only ones as 'verdict:<kind>'.
+const fileKind = (ev) => (ev.type === 'v' ? `verdict:${ev.kind}` : ev.kind);
+
+// filters: { player, kind, week, view: 'scored' | 'unscored', offset }.
+export async function listEvents(db, { player = null, kind = null, week = null, view = 'scored', offset = 0, limit = PAGE } = {}) {
+  if (week !== null && !/^\d{4}-\d{2}-\d{2}$/.test(week)) throw new ValidationError({ week: 'must be a date (YYYY-MM-DD)' });
+  if (!['scored', 'unscored'].includes(view)) throw new ValidationError({ view: 'must be scored or unscored' });
+  const off = Math.max(0, Number(offset) || 0);
+  const lim = Math.min(Math.max(Number(limit) || PAGE, 1), PAGE);
+  let events;
+  if (view === 'scored') {
+    const { rows } = await db.query(`${LEDGER_SELECT}
+      WHERE ${LEDGER_EVENT} AND ($2::text IS NULL OR l.player = $2) AND ($3::text IS NULL OR l.kind = $3) AND ($4::date IS NULL OR l.week = $4::date)
+      ORDER BY l.event_at DESC, l.id DESC LIMIT $5 OFFSET $6`, [CORRECTION_KINDS, player, kind, week, lim + 1, off]);
+    const page = rows.slice(0, lim);
+    const { corrections, latest, disputes } = await annotations(db, page.map((r) => eventKey('l', r.kind, r.ref)), page.map((r) => [r.kind, r.ref]));
+    events = { list: page.map((r) => ledgerEvent(r, corrections, latest, disputes)), more: rows.length > lim };
+  } else {
+    const { rows } = await db.query(`${VERDICT_SELECT} AND ($1::text IS NULL OR v.evidence->>'player' = $1) AND ($2::text IS NULL OR v.kind = $2)
+      ORDER BY v.decided_at DESC LIMIT $3 OFFSET $4`, [player, kind, week ? 1000 : lim + 1, week ? 0 : off]);
+    const { latest, disputes } = await annotations(db, rows.map((r) => eventKey('v', r.kind, r.ref)), rows.map((r) => [`verdict:${r.kind}`, r.ref]));
+    let list = rows.map((r) => verdictEvent(r, latest, disputes));
+    if (week) list = list.filter((e) => e.week === week).slice(off, off + lim + 1);
+    events = { list: list.slice(0, lim), more: list.length > lim };
+  }
+  const kinds = (await db.query(`SELECT DISTINCT kind FROM ledger WHERE kind <> ALL($1::text[]) UNION SELECT DISTINCT kind FROM verdicts ORDER BY 1`, [CORRECTION_KINDS])).rows.map((r) => r.kind);
+  return { events: events.list, nextOffset: events.more ? off + lim : null, kinds, players: PLAYERS.map((p) => ({ id: p.id, name: p.name })), tiers: IMPACT_TIERS };
+}
+
+// One event in full, or a 404.
+export async function getEvent(db, id) {
+  const ev = parseEventId(id);
+  let event, verdict = null;
+  if (ev.type === 'l') {
+    const { rows } = await db.query(`${LEDGER_SELECT} WHERE ${LEDGER_EVENT} AND l.kind = $2 AND l.ref = $3`, [CORRECTION_KINDS, ev.kind, ev.ref]);
+    if (!rows.length) throw new HttpError(404, 'not_found', 'No such event');
+    const { corrections, latest, disputes } = await annotations(db, [eventKey('l', ev.kind, ev.ref)], [[ev.kind, ev.ref]]);
+    event = ledgerEvent(rows[0], corrections, latest, disputes);
+    if (rows[0].v_kind) verdict = (await db.query('SELECT * FROM verdicts WHERE kind = $1 AND ref = $2', [rows[0].v_kind, rows[0].v_ref])).rows[0];
+  } else {
+    const { rows } = await db.query(`${VERDICT_SELECT} AND v.kind = $1 AND v.ref = $2`, [ev.kind, ev.ref]);
+    if (!rows.length) throw new HttpError(404, 'not_found', 'No such event');
+    const { latest, disputes } = await annotations(db, [eventKey('v', ev.kind, ev.ref)], [[`verdict:${ev.kind}`, ev.ref]]);
+    event = verdictEvent(rows[0], latest, disputes);
+    verdict = (await db.query('SELECT * FROM verdicts WHERE kind = $1 AND ref = $2', [ev.kind, ev.ref])).rows[0];
+  }
+  return { ...event, _ev: ev, _verdict: verdict };
+}
+
+const evidenceOf = (v) => {
+  const text = JSON.stringify(v?.evidence ?? null);
+  return text.length > MAX_EVIDENCE ? { truncated: true, text: text.slice(0, MAX_EVIDENCE) } : v?.evidence ?? null;
+};
+// The admin's view of one event: the event, the verdict (gate answers, evidence), every ledger row, overrides and disputes.
+export async function eventDetail(db, id) {
+  const { _ev: ev, _verdict: v, ...event } = await getEvent(db, id);
+  const key = eventKey(ev.type, ev.kind, ev.ref);
+  const [ledger, overrides, disputes] = await Promise.all([
+    db.query(`SELECT id, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger
+      WHERE (kind = $1 AND ref = $2 AND $3) OR (kind = 'override' AND split_part(ref, '@', 1) = $4) ORDER BY id`, [ev.kind, ev.ref, ev.type === 'l', key]),
+    db.query(`SELECT id, source, from_tier, to_tier, from_points::float8 AS from_points, to_points::float8 AS to_points, reason, by_email, created_at
+      FROM event_overrides WHERE event_kind = $1 AND event_ref = $2 ORDER BY id`, [fileKind(ev), ev.ref]),
+    db.query(`SELECT d.id, d.status, d.note, d.reply, d.from_tier, d.to_tier, d.created_at, d.resolved_at, u.email AS by_email, r.email AS resolved_by
+      FROM disputes d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN users r ON r.id = d.resolved_by
+      WHERE d.event_kind = $1 AND d.event_ref = $2 ORDER BY d.id`, [fileKind(ev), ev.ref]),
+  ]);
+  return {
+    event,
+    verdict: v ? {
+      kind: v.kind, ref: v.ref, relevant: v.relevant, category: v.category, tier: v.tier, points: v.points, rationale: v.rationale,
+      gateModel: v.gate_model, gateVersion: v.gate_version, gateAnswers: v.gate_answers, scoreModel: v.score_model, scoreVersion: v.score_version,
+      scorePending: v.score_pending, rulesVersion: v.rules_version, decidedAt: v.decided_at, evidence: evidenceOf(v),
+    } : null,
+    ledger: ledger.rows, overrides: overrides.rows, disputes: disputes.rows, tiers: IMPACT_TIERS,
+  };
+}
+
+// Sets an event's tier: the ledger gets the difference, the verdict the tier, and the change is recorded and audited.
+// source: 'override' | 'rescore' | 'dispute'. Returns { changed, delta }.
+export async function applyTier(db, id, { tier, reason, source = 'override', actor, now = new Date(), verdictUpdate = null }) {
+  const target = IMPACT_TIERS.find((t) => t.id === tier);
+  if (!target) throw new ValidationError({ tier: `must be one of ${IMPACT_TIERS.map((t) => t.id).join(', ')}` });
+  const why = typeof reason === 'string' ? reason.trim() : '';
+  if (!why || why.length > 1000) throw new ValidationError({ reason: 'say why, in at most 1000 characters' });
+  const { _ev: ev, _verdict: v, ...event } = await getEvent(db, id);
+  if (event.kind === 'attendance') throw new HttpError(409, 'conflict', 'Attendance is not scored by tier');
+  if (!event.player || !PLAYERS.some((p) => p.id === event.player)) throw new HttpError(409, 'conflict', 'This event has no player to score');
+  const delta = Math.round((target.points - event.points) * 100) / 100;
+  if (delta === 0 && event.tier === tier && !verdictUpdate) throw new HttpError(409, 'conflict', 'The event already has that tier');
+  const key = eventKey(ev.type, ev.kind, ev.ref);
+  const store = new Store(db, { now: () => now });
+  await store.tx(async (s) => {
+    const stamp = new Date(now).toISOString();
+    const ledgerRef = delta !== 0 ? `${key}@${source === 'override' ? 'admin' : source}@${stamp}` : null;
+    if (ledgerRef) {
+      await s.award({ player: event.player, eventAt: event.at, points: delta, kind: 'override', ref: ledgerRef, note: `${event.tierLabel ?? (event.size ? `size ${event.size}` : 'No tier')} → ${target.label}` });
+    }
+    if (v) {
+      if (verdictUpdate) {
+        const u = verdictUpdate;
+        await s.query(`UPDATE verdicts SET gate_model = $3, gate_version = $4, relevant = $5, category = $6, gate_answers = $7, score_model = $8, score_version = $9,
+          rationale = $10, score_pending = false, decided_at = $11 WHERE kind = $1 AND ref = $2`,
+        [v.kind, v.ref, u.gateModel, u.gateVersion, u.relevant, u.category ?? null, JSON.stringify(u.gateAnswers ?? {}), u.scoreModel ?? null, u.scoreVersion ?? null, u.rationale, now]);
+      }
+      await s.query('UPDATE verdicts SET tier = $3, points = $4 WHERE kind = $1 AND ref = $2', [v.kind, v.ref, tier, Math.round(target.points)]);
+    }
+    if (ev.type === 'l' && ev.kind === 'pr' && source !== 'rescore') {
+      await s.query(`UPDATE prs SET override_by = $2, override_reason = $3, override_at = $4 WHERE repo || '#' || number = $1`, [ev.ref, actor?.email ?? 'admin', why, now]);
+    }
+    await s.query(`INSERT INTO event_overrides (event_kind, event_ref, player, source, from_tier, to_tier, from_points, to_points, reason, ledger_ref, by_user, by_email, created_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [fileKind(ev), ev.ref, event.player, source, event.tier, tier, event.points, target.points, why, ledgerRef, actor?.id ?? null, actor?.email ?? null, now]);
+    if (source !== 'rescore') {
+      await s.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [v?.kind ?? ev.kind, v?.ref ?? ev.ref, event.tier ?? String(event.points), tier, why, actor?.email ?? 'admin', now]);
+    }
+    await audit(s, actor, `event.${source}`, key, { player: event.player, from: event.tier, to: tier, points: { from: event.points, to: target.points }, reason: why });
+  });
+  return { changed: delta !== 0 || event.tier !== tier, delta };
+}
+
+// Asks the judge again with the stored evidence. evaluate(evidence) -> a verdict (engine/relevance.js createEvaluator).
+export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }) {
+  const { _verdict: v, ...event } = await getEvent(db, id);
+  if (!v?.evidence) throw new HttpError(409, 'conflict', 'This event has no stored evidence to re-score');
+  const fresh = await evaluate(v.evidence);
+  if (!fresh || typeof fresh.tier !== 'string') throw new HttpError(502, 'judge_failed', 'The judge gave no verdict');
+  const result = await applyTier(db, id, {
+    tier: fresh.relevant ? fresh.tier : 'none', reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}`, source: 'rescore', actor, now, verdictUpdate: fresh,
+  });
+  return { ...result, from: event.tier, to: fresh.relevant ? fresh.tier : 'none', rationale: fresh.rationale };
+}
+
+// Disputes.
+export async function openDispute(db, id, { user, player, note }) {
+  const text = typeof note === 'string' ? note.trim() : '';
+  if (!text || text.length > 1000) throw new ValidationError({ note: 'say what is wrong, in at most 1000 characters' });
+  const { _ev: ev, ...event } = await getEvent(db, id);
+  if (!player || event.player !== player.id) throw new HttpError(403, 'not_yours', 'You can only dispute your own events');
+  if (event.dispute?.status === 'open') throw new HttpError(409, 'conflict', 'This event is already disputed');
+  await db.tx(async (t) => {
+    await t.query('INSERT INTO disputes (event_kind, event_ref, player, user_id, note, from_tier) VALUES ($1, $2, $3, $4, $5, $6)', [fileKind(ev), ev.ref, player.id, user.id, text, event.tier]);
+    await audit(t, user, 'dispute.open', eventKey(ev.type, ev.kind, ev.ref), { player: player.id });
+  });
+}
+
+export async function listDisputes(db, { status = 'open' } = {}) {
+  if (!['open', 'accepted', 'rejected', 'all'].includes(status)) throw new ValidationError({ status: 'must be open, accepted, rejected or all' });
+  const { rows } = await db.query(`SELECT d.id, d.event_kind, d.event_ref, d.player, d.note, d.status, d.reply, d.from_tier, d.to_tier, d.created_at, d.resolved_at,
+      u.email AS by_email, r.email AS resolved_by FROM disputes d LEFT JOIN users u ON u.id = d.user_id LEFT JOIN users r ON r.id = d.resolved_by
+     WHERE $1 = 'all' OR d.status = $1 ORDER BY d.id DESC LIMIT 200`, [status]);
+  return rows.map((r) => {
+    const verdictOnly = r.event_kind.startsWith('verdict:');
+    return {
+      id: r.id, eventId: eventId(verdictOnly ? 'v' : 'l', verdictOnly ? r.event_kind.slice(8) : r.event_kind, r.event_ref), kind: verdictOnly ? r.event_kind.slice(8) : r.event_kind,
+      ref: r.event_ref, player: r.player, playerName: playerName(r.player), note: r.note, status: r.status, reply: r.reply,
+      fromTier: r.from_tier, toTier: r.to_tier, by: r.by_email, at: r.created_at, resolvedAt: r.resolved_at, resolvedBy: r.resolved_by,
+    };
+  });
+}
+
+// action 'accept' (with a tier: the event gets it, as an audited override) or 'reject' (with a reply to the player).
+export async function resolveDispute(db, disputeId, { action, tier = null, reply = '' }, actor, now = new Date()) {
+  const d = (await db.query('SELECT * FROM disputes WHERE id = $1', [Number(disputeId)])).rows[0];
+  if (!d) throw new HttpError(404, 'not_found', 'No such dispute');
+  if (d.status !== 'open') throw new HttpError(409, 'conflict', 'This dispute is already resolved');
+  const text = typeof reply === 'string' ? reply.trim() : '';
+  if (text.length > 1000) throw new ValidationError({ reply: 'must be at most 1000 characters' });
+  if (!['accept', 'reject'].includes(action)) throw new ValidationError({ action: 'must be accept or reject' });
+  if (action === 'reject' && !text) throw new ValidationError({ reply: 'tell the player why' });
+  const verdictOnly = d.event_kind.startsWith('verdict:');
+  const id = eventId(verdictOnly ? 'v' : 'l', verdictOnly ? d.event_kind.slice(8) : d.event_kind, d.event_ref);
+  if (action === 'accept') {
+    const event = await getEvent(db, id);
+    if (event.tier !== tier || tier === null) await applyTier(db, id, { tier, reason: `Dispute accepted: ${text || d.note}`.slice(0, 1000), source: 'dispute', actor, now });
+  }
+  await db.tx(async (t) => {
+    const { rows } = await t.query(`UPDATE disputes SET status = $2, reply = $3, to_tier = $4, resolved_by = $5, resolved_at = $6 WHERE id = $1 AND status = 'open' RETURNING id`,
+      [d.id, action === 'accept' ? 'accepted' : 'rejected', text || null, action === 'accept' ? tier : null, actor?.id ?? null, now]);
+    if (!rows.length) throw new HttpError(409, 'conflict', 'This dispute is already resolved');
+    await audit(t, actor, `dispute.${action}`, String(d.id), { player: d.player, event: d.event_ref, tier: action === 'accept' ? tier : null });
+  });
+}
