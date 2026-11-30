@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { useSession } from '../session.jsx';
 import { Badge, Button, Card } from '../ui.jsx';
 import { BrandMark, useBranding } from '../branding.jsx';
+import MyEvents from './MyEvents.jsx';
 
 const CONNECTIONS = [
   { id: 'github', label: 'GitHub', reads: 'Merged pull requests in your company’s organisations' },
@@ -39,6 +40,7 @@ export default function Me() {
         </ul>
         <p className="muted small">Connectors are being built. Your admin turns them on in the admin dashboard.</p>
       </Card>
+      <MyEvents />
     </div>
   );
 }
