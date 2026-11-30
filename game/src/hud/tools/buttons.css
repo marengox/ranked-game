@@ -1,0 +1,24 @@
+/* OWNER: game-tools. The HUD's pixel icon buttons (src/assets/icons/ui.js): an icon over a short caption, in the season's
+   frame colours. Used by the player panel (Work / Home / Dress up), the home's bar (Back / Work) and the home's own
+   buttons (Guestbook / Edit home). Every one has a title (tooltip) and an aria-label; the icon itself is decorative. */
+.ib{--u:2px;appearance:none;display:inline-flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px;
+  min-width:58px;min-height:52px;padding:7px 8px 6px;margin:0;text-decoration:none;cursor:pointer;
+  font:var(--fs-xs)/1 var(--f-head);letter-spacing:.02em;color:var(--ink2);
+  background:color-mix(in srgb,var(--panel-solid) 82%,#000);border:2px solid var(--rule);box-shadow:inset 0 -3px 0 rgba(0,0,0,.28)}
+html[data-theme=light] .ib{background:color-mix(in srgb,var(--panel-solid) 94%,#fff);box-shadow:inset 0 -3px 0 rgba(0,0,0,.14)}
+@media (min-height:860px){.ib{--u:3px;min-height:60px;min-width:66px}}
+.ib:hover,.ib:focus-visible{color:var(--ink);border-color:var(--accent);outline:none}
+.ib:focus-visible{box-shadow:0 0 0 2px var(--accent),inset 0 -3px 0 rgba(0,0,0,.28)}
+.ib:active{transform:translateY(1px)}
+.ib:disabled,.ib[aria-disabled=true]{opacity:.45;cursor:not-allowed}
+.ib.on,.ib[aria-pressed=true]{color:var(--ink);border-color:var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--panel-solid))}
+.ib .ui-ic{display:block;flex:none;margin-top:auto}
+.ib .ui-ic .px{width:100%;height:100%}
+.ib>span:not(.ui-ic){display:block;white-space:nowrap}
+.ib .ib-n{position:absolute;right:3px;top:3px;font-style:normal;min-width:18px;padding:3px 4px;font:var(--fs-xs)/1 var(--f-head);text-align:center;background:var(--accent);color:var(--panel-solid);box-shadow:0 0 0 2px var(--panel-solid)}
+.ib{position:relative}
+/* a row of them */
+.ib-row{display:flex;flex-wrap:wrap;gap:8px;align-items:stretch;padding:2px 0}
+/* the ones in a bar (home): no caption row spacing, a little tighter */
+.ib.bar{min-height:46px;padding:5px 7px 5px}
+@media (prefers-reduced-motion:reduce){.ib:active{transform:none}}

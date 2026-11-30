@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Ranked game · home art</title>
+  <style>
+    html,body{margin:0;height:100%;overflow:hidden;background:#15121c;font:12px/1.4 ui-monospace,monospace;color:#fff}
+    canvas{display:block;width:100%;height:100%}
+    #bar{position:fixed;left:8px;top:8px;display:flex;flex-wrap:wrap;gap:6px;max-width:78vw;background:#000a;padding:6px;align-items:center}
+    #bar a,#bar button,#bar select{color:#fff;background:none;border:1px solid #fff4;padding:2px 6px;cursor:pointer;text-decoration:none;font:inherit}
+    #bar select option{color:#000}
+    #bar a.on{background:#fff3}
+    #info{position:fixed;left:8px;bottom:8px;background:#000a;padding:4px 6px;max-width:80vw;white-space:pre-wrap}
+    #labels{position:fixed;inset:0;pointer-events:none;overflow:hidden}
+    #labels a{position:absolute;transform:translate(-50%,0);white-space:nowrap;background:#000a;padding:0 4px;color:#fff;text-decoration:none;pointer-events:auto;font-size:11px}
+    #labels a.missing{color:#ff9a8a}
+    .light #labels a,.light #bar,.light #info{background:#fffc;color:#222}
+    .light #bar a,.light #bar button,.light #bar select{color:#222;border-color:#2224}
+  </style>
+</head>
+<body>
+  <div id="bar"></div>
+  <canvas id="c"></canvas>
+  <div id="labels"></div>
+  <div id="info"></div>
+  <script type="module" src="../src/home/art/preview.js"></script>
+</body>
+</html>

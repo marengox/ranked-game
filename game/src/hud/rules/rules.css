@@ -1,0 +1,213 @@
+/* The rule book (src/hud/rules/): an enchanted tome open over the dimmed stage. Everything is hand-made: parchment pages with a pixel-art
+   texture (paper.js draws the tiles, they arrive as --tx-* custom properties on .rb), a leather cover with tooled borders, brass corners
+   and a clasp, a stacked page block, ribbon bookmarks, a glow and drifting motes. The pages are fixed boxes: the text flows into CSS
+   columns (one per page) and a page is a window onto one column. The season sets the cover, the glow and the ink accent. */
+.rb{position:fixed;inset:0;z-index:100;display:grid;place-items:center;overflow:hidden;font-family:var(--f-body);
+  --rim:clamp(24px,4.2vh,40px);--rb-h:min(calc(100vh - 2 * var(--rim) - 14px),860px);--rb-fs:round(clamp(15px,calc(var(--rb-h) * .0229),21px),1px);--ps:round(calc(var(--rb-fs) / 5),1px);
+  font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0;--u:4px;
+  --rb-paper:#f3e6c4;--rb-paper2:#e6d4a6;--rb-edge:#c9ad6e;--rb-ink:#3a2a18;--rb-ink2:#6b5636;--rb-rule:#c4a868;--rb-gold:#c28a1e;
+  --rb-cover:#2e2250;--rb-cover2:#1c1438;--rb-stitch:#59f2a6;--rb-cap1:#4a2f86;--rb-cap2:#2a1c58;--rb-foil:#e8c868;--rb-accent:#5a2d86;--rb-glow:rgba(100,255,190,.6);--rb-mote:#9dffd0;
+  animation:rb-in .3s steps(6)}
+html[data-theme=dark] .rb{--rb-paper:#e2d2a8;--rb-paper2:#d2bd8a;--rb-edge:#b0945a}
+html[data-art=haunted] .rb{--rb-cover:#3d2b72;--rb-cover2:#21173f;--rb-stitch:#59f2a6;--rb-cap1:#5a3a9a;--rb-cap2:#2a1c58;--rb-foil:#e8c868;--rb-accent:#5a2d86;--rb-glow:rgba(100,255,190,.6);--rb-mote:#9dffd0}
+html[data-art=glacier] .rb{--rb-cover:#25509a;--rb-cover2:#112a55;--rb-stitch:#bff6ff;--rb-cap1:#2f78c8;--rb-cap2:#143a78;--rb-foil:#dff4ff;--rb-accent:#1b4a8a;--rb-glow:rgba(150,225,255,.62);--rb-mote:#d8f6ff}
+html[data-art=meadow] .rb{--rb-cover:#3a7038;--rb-cover2:#1c3b1b;--rb-stitch:#ffd070;--rb-cap1:#3f8a3a;--rb-cap2:#1f4a22;--rb-foil:#f0d070;--rb-accent:#256024;--rb-glow:rgba(255,225,120,.55);--rb-mote:#fff0a0}
+html[data-art=volcano] .rb{--rb-cover:#7a2a16;--rb-cover2:#3a120a;--rb-stitch:#ffb04a;--rb-cap1:#b8401a;--rb-cap2:#5a1a0c;--rb-foil:#ffc060;--rb-accent:#92290c;--rb-glow:rgba(255,130,50,.62);--rb-mote:#ffc070}
+@keyframes rb-in{from{opacity:0;transform:scale(.96) translateY(10px)}}
+@media (prefers-reduced-motion:reduce){.rb{animation:none}}
+.rb-dim{position:absolute;inset:0;background:rgba(8,5,16,.62)}
+
+/* the book. Its layers, bottom to top: the glow and the shadow, the motes, the ribbons, the cover, the page block, the pages, the metal */
+.rb-book{position:relative;isolation:isolate;margin-right:80px;width:min(calc(100vw - 270px),calc(var(--rb-h) * 1.75),1500px);height:var(--rb-h)}
+.rb-aura{position:absolute;inset:0;z-index:-4;pointer-events:none}
+.rb-aura::before{content:"";position:absolute;inset:calc(var(--rim) * -1);box-shadow:0 26px 70px rgba(0,0,0,.72)}
+.rb-aura::after{content:"";position:absolute;inset:-70px -90px;background:radial-gradient(ellipse at 50% 50%,var(--rb-glow) 0,var(--rb-glow) 48%,transparent 72%);animation:rb-breathe 6s ease-in-out infinite alternate}
+@keyframes rb-breathe{from{opacity:.55;transform:scale(1)}to{opacity:1;transform:scale(1.035)}}
+.rb-motes{position:absolute;inset:-14% -18%;z-index:-3;pointer-events:none}
+.rb-motes i{position:absolute;left:var(--x);top:var(--y);width:calc(var(--s) * 4px);height:calc(var(--s) * 4px);background:var(--rb-mote);opacity:var(--o);box-shadow:0 0 8px 3px var(--rb-glow),0 0 0 1px color-mix(in srgb,var(--rb-mote) 40%,transparent);animation:rb-mote var(--d) linear var(--dl) infinite}
+@keyframes rb-mote{0%{transform:translate(0,6px);opacity:0}20%{opacity:var(--o)}75%{opacity:var(--o)}100%{transform:translate(8px,-34px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.rb-aura::after,.rb-motes i{animation:none}.rb-aura::after{opacity:.85}}
+
+/* the cover: pebbled leather in the season's colour, a tooled gold-foil border, a row of thread stitches, the hinge at the top and foot of the spine */
+.rb-cover{position:absolute;inset:calc(var(--rim) * -1);z-index:-1;pointer-events:none;border:3px solid #0c0712;
+  background:var(--tx-leather) 0 0/192px 192px,
+    linear-gradient(90deg,rgba(0,0,0,.3),transparent 8%,transparent 92%,rgba(0,0,0,.3)),
+    linear-gradient(180deg,rgba(255,255,255,.1),transparent 14%,transparent 82%,rgba(0,0,0,.3)),
+    radial-gradient(ellipse at 50% 45%,var(--rb-cover),var(--rb-cover2) 120%);
+  image-rendering:pixelated;box-shadow:inset 0 3px 0 rgba(255,255,255,.14),inset 0 -4px 0 rgba(0,0,0,.4),inset 3px 0 0 rgba(255,255,255,.06),inset -3px 0 0 rgba(0,0,0,.3)}
+.rb-cover::before{content:"";position:absolute;inset:calc(var(--rim) * .16);border:2px solid var(--rb-foil);opacity:.8;box-shadow:1px 1px 0 rgba(0,0,0,.55),inset 1px 1px 0 rgba(0,0,0,.45)}
+.rb-cover::after{content:"";position:absolute;inset:calc(var(--rim) * .42);border:2px dashed color-mix(in srgb,var(--rb-stitch) 62%,transparent);opacity:.75}
+.rb-hinge{position:absolute;left:calc(50% - 14px);width:28px;height:calc(var(--rim) - 3px);background:linear-gradient(90deg,transparent,rgba(0,0,0,.45) 28%,rgba(0,0,0,.72) 50%,rgba(0,0,0,.45) 72%,transparent),repeating-linear-gradient(0deg,transparent 0 5px,rgba(255,255,255,.06) 5px 6px)}
+.rb-hinge.t{top:0}.rb-hinge.b{bottom:0}
+/* the clasp: a leather strap with a brass plate, lying over the cover's outer edge on the left */
+.rb-clasp{position:absolute;left:-36px;top:calc(50% - 11px);width:calc(36px + var(--rim) - 6px);height:22px;
+  background:linear-gradient(180deg,rgba(255,255,255,.18),transparent 30%,rgba(0,0,0,.35)),var(--tx-leather) 0 0/192px 192px,#5b3a22;
+  clip-path:polygon(0 50%,9px 0,100% 0,100% 100%,9px 100%);filter:drop-shadow(0 2px 0 rgba(0,0,0,.5))}
+.rb-clasp::before{content:"";position:absolute;left:14px;right:22px;top:4px;bottom:4px;border:2px dashed rgba(255,224,150,.45);border-left:0;border-right:0}
+.rb-clasp::after{content:"";position:absolute;right:0;top:-2px;width:calc(var(--rim) + 4px);height:26px;background:var(--tx-buckle) center/auto 100% no-repeat;image-rendering:pixelated}
+
+/* brass corner guards (the close button sits on the top right one) */
+.rb-corner{--cu:round(calc(var(--rim) / 12),1px);position:absolute;z-index:6;width:calc(14 * var(--cu));height:calc(14 * var(--cu));background:var(--tx-corner) 0 0/100% 100% no-repeat;image-rendering:pixelated;pointer-events:none;filter:drop-shadow(1px 2px 0 rgba(0,0,0,.45))}
+.rb-corner.tl{left:calc(var(--rim) * -1 - 2px);top:calc(var(--rim) * -1 - 2px)}
+.rb-corner.tr{right:calc(var(--rim) * -1 - 2px);top:calc(var(--rim) * -1 - 2px);transform:scaleX(-1)}
+.rb-corner.bl{left:calc(var(--rim) * -1 - 2px);bottom:calc(var(--rim) * -1 - 2px);transform:scaleY(-1)}
+.rb-corner.br{right:calc(var(--rim) * -1 - 2px);bottom:calc(var(--rim) * -1 - 2px);transform:scale(-1,-1)}
+
+/* the page block: the stacked edges of the leaves, showing at the two outer sides and the foot */
+.rb-block{--st:calc(var(--rim) * .3);position:absolute;inset:-3px calc(var(--st) * -1) calc(var(--st) * -1 - 1px);background:
+    repeating-linear-gradient(90deg,#f1e4bb 0 1px,#cbae72 1px 2px,#f7edc9 2px 3px,#b89a5e 3px 5px) left/var(--st) 100% no-repeat,
+    repeating-linear-gradient(90deg,#b89a5e 0 2px,#f7edc9 2px 3px,#cbae72 3px 4px,#f1e4bb 4px 5px) right/var(--st) 100% no-repeat,
+    repeating-linear-gradient(0deg,#f1e4bb 0 1px,#cbae72 1px 2px,#f7edc9 2px 3px,#b89a5e 3px 5px) bottom/100% var(--st) no-repeat,
+    #a98c52;
+  box-shadow:0 0 0 2px #1d1308,0 0 0 3px rgba(255,235,170,.15)}
+.rb-spread{position:absolute;inset:0;display:grid;grid-template-columns:1fr 1fr;perspective:2600px;background:var(--rb-paper2);box-shadow:0 0 0 1px #1d1308}
+/* the crease in the middle */
+.rb-spread::before{content:"";position:absolute;left:calc(50% - 5px);width:10px;top:0;bottom:0;z-index:3;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(30,16,2,.5) 38%,rgba(20,10,0,.78) 50%,rgba(30,16,2,.5) 62%,transparent)}
+.rb-slot{position:relative;min-width:0;min-height:0}
+.rb-m{position:absolute;left:0;top:0;width:50%;height:100%;visibility:hidden;pointer-events:none}
+
+/* a page: parchment (colour, fibres, mottling, a stain on some), then over it the aged edge, the shadow into the gutter and a soft vignette */
+.rb-page{position:absolute;inset:0;overflow:hidden;background-color:var(--rb-paper);image-rendering:pixelated;
+  background-image:var(--stain,linear-gradient(transparent,transparent)),var(--tx-mottle),var(--tx-fibre),linear-gradient(0deg,rgba(150,110,40,.12),transparent 30%);
+  background-size:132px 132px,384px 384px,192px 192px,auto;background-position:var(--sx,50%) var(--sy,70%),var(--mx,0) var(--my,0),var(--fx,0) var(--fy,0),0 0;background-repeat:no-repeat,repeat,repeat,no-repeat}
+.rb-page::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;border:32px solid transparent;border-image:var(--tx-edge) 16 / 32px round;image-rendering:pixelated;
+  background:radial-gradient(ellipse at 50% 46%,transparent 58%,rgba(110,70,16,.16));box-shadow:inset 0 0 0 1px rgba(90,56,12,.35)}
+.rb-l .rb-page::after,.rb-back .rb-page::after{background:linear-gradient(270deg,rgba(40,22,2,.62) 0,rgba(52,30,4,.34) 2.5%,rgba(80,50,10,.16) 9%,rgba(90,58,12,.05) 22%,transparent 32%),radial-gradient(ellipse at 60% 46%,transparent 58%,rgba(110,70,16,.16))}
+.rb-r .rb-page::after,.rb-front .rb-page::after{background:linear-gradient(90deg,rgba(40,22,2,.62) 0,rgba(52,30,4,.34) 2.5%,rgba(80,50,10,.16) 9%,rgba(90,58,12,.05) 22%,transparent 32%),radial-gradient(ellipse at 40% 46%,transparent 58%,rgba(110,70,16,.16))}
+.rb-view{position:absolute;inset:clamp(22px,3.6vh,40px) clamp(30px,4.4vw,70px) clamp(32px,5vh,52px);overflow:hidden;z-index:1}
+.rb-num{position:absolute;bottom:clamp(12px,2.2vh,22px);left:0;right:0;z-index:3;display:flex;justify-content:center;align-items:center;gap:.8em;font:var(--fs-xs)/1 var(--f-head);color:var(--rb-ink2);pointer-events:none}
+.rb-num::before,.rb-num::after{content:"";width:5px;height:5px;background:var(--rb-gold);transform:rotate(45deg);box-shadow:0 0 0 1px rgba(90,56,12,.6)}
+.rb-flow{width:var(--pw);height:var(--ph);column-width:var(--pw);column-gap:var(--gap);column-fill:auto;font-size:var(--rb-fs);line-height:1.32;color:var(--rb-ink);font-weight:500;will-change:transform}
+
+/* the text */
+.rb-flow p{margin:0 0 .65em}
+.rb-flow strong{font-weight:700;color:#2a1a08}
+.rb-flow em{font-style:italic}
+.rb-flow code{font:inherit;color:#7a3a10;background:rgba(150,100,40,.16);padding:0 .25em}
+.rb-flow a{color:#2a54b0;text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:2px;cursor:pointer}
+.rb-flow a:hover{color:#b8421f}
+
+/* a chapter's head: a small rubric, the title in the season's ink, a divider with a fleuron */
+.rb-head{margin:0 0 .7em;break-after:avoid}
+.rb-kicker{display:flex;align-items:center;gap:.6em;padding-top:2px;font:calc(var(--rb-fs) * .52)/1.2 var(--f-head);letter-spacing:.06em;color:var(--rb-gold);margin:0 0 .7em;text-transform:uppercase;filter:brightness(.82)}
+.rb-kicker::before{content:"";flex:none;width:.55em;height:.55em;background:currentColor;transform:rotate(45deg)}
+.rb-kicker::after{content:"";flex:1;height:2px;background:linear-gradient(90deg,currentColor,transparent);opacity:.7}
+.rb-head h1{margin:0;font:400 calc(var(--rb-fs) * 1.12)/1.3 var(--f-head);color:color-mix(in srgb,var(--rb-accent) 72%,#1a0f04);text-shadow:2px 2px 0 rgba(194,138,30,.34)}
+.rb-orn{display:block;height:calc(var(--ps) * 7);margin:.55em 0 0;image-rendering:pixelated;
+  background:var(--tx-fleuron) center/auto 100% no-repeat,linear-gradient(90deg,transparent,var(--rb-gold)) left center/calc(50% - var(--ps) * 18) 2px no-repeat,linear-gradient(270deg,transparent,var(--rb-gold)) right center/calc(50% - var(--ps) * 18) 2px no-repeat}
+.rb-h3{position:relative;margin:.75em 0 .35em;font:400 calc(var(--rb-fs) * .78)/1.3 var(--f-head);color:var(--rb-accent);break-after:avoid}
+.rb-h3::before{content:"";display:inline-block;width:.5em;height:.5em;margin-right:.6em;vertical-align:.05em;background:var(--rb-gold);transform:rotate(45deg);box-shadow:0 0 0 1px #5a3a10}
+.rb-flow ul,.rb-flow ol{margin:0 0 .7em;padding:0;list-style:none}
+.rb-flow li{position:relative;margin:0 0 .4em;padding-left:1.15em}
+.rb-flow ul li::before{content:"";position:absolute;left:.15em;top:.5em;width:.45em;height:.45em;background:var(--rb-gold);transform:rotate(45deg);box-shadow:0 0 0 1px #6a4a10}
+.rb-flow ol{counter-reset:rb}.rb-flow ol li{counter-increment:rb}.rb-flow ol li::before{content:counter(rb) ".";position:absolute;left:0;color:var(--rb-accent)}
+.rb-aside{position:relative;margin:.5em 0 .8em;padding:.55em .9em .55em 1.1em;background:linear-gradient(90deg,rgba(194,138,30,.26),rgba(194,138,30,.08));border:1px solid rgba(120,80,20,.5);border-left:6px double var(--rb-gold);font-style:italic;break-inside:avoid;box-shadow:inset 0 0 0 2px rgba(255,248,220,.3),1px 1px 0 rgba(90,56,12,.25)}
+.rb-flow table{width:100%;border-collapse:collapse;margin:.2em 0 .8em;line-height:1.25;break-inside:avoid}
+.rb-flow th{text-align:left;font:400 calc(var(--rb-fs) * .6)/1.3 var(--f-head);color:var(--rb-accent);padding:.2em .5em .45em 0;border-bottom:3px double var(--rb-rule)}
+.rb-flow td{padding:.38em .5em .38em 0;border-bottom:1px dotted var(--rb-rule);vertical-align:middle}
+.rb-flow td:last-child,.rb-flow th:last-child{padding-right:0}
+.rb-flow tr{break-inside:avoid}
+
+/* the illuminated first letter: gold leaf on a coloured ground (the season's), a lattice of fine gold lines, a double gold frame and corner studs */
+.rb-first{display:flow-root}
+.rb-first .rb-cap{float:left;position:relative;width:calc(var(--rb-fs) * 3.1);height:calc(var(--rb-fs) * 3.1);margin:.3em .75em .1em .2em;display:grid;place-items:center;
+  font:400 calc(var(--rb-fs) * 1.9)/1 var(--f-head);color:#f4c846;text-shadow:-1px -1px 0 #fff3b0,1px 1px 0 #b07a14,3px 3px 0 #1a0f04;
+  background:radial-gradient(circle at 30% 24%,rgba(255,255,255,.22),transparent 46%),
+    repeating-linear-gradient(45deg,transparent 0 5px,rgba(255,226,140,.15) 5px 6px),repeating-linear-gradient(-45deg,transparent 0 5px,rgba(255,226,140,.15) 5px 6px),
+    radial-gradient(circle at 50% 62%,var(--rb-cap1),var(--rb-cap2));
+  border:3px solid #1a0f04;box-shadow:inset 0 0 0 2px #f2c94c,inset 0 0 0 4px #1a0f04,inset 0 0 0 5px rgba(255,226,140,.55),0 0 0 2px #f2c94c,0 0 0 4px #1a0f04,5px 5px 0 4px rgba(58,42,24,.3)}
+.rb-first .rb-cap::before,.rb-first .rb-cap::after{content:"";position:absolute;width:calc(var(--ps) * 5);height:calc(var(--ps) * 5);background:var(--tx-diamond) 0 0/100% 100% no-repeat;image-rendering:pixelated}
+.rb-first .rb-cap::before{left:calc(var(--ps) * -4);top:calc(var(--ps) * -4)}.rb-first .rb-cap::after{right:calc(var(--ps) * -4);bottom:calc(var(--ps) * -4)}
+.rb-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* pictures: a row of them is an inked plate (a ruled frame, studs in the corners), each with a hand-lettered caption */
+.rb-figs{position:relative;display:flex;flex-wrap:wrap;justify-content:center;gap:.5em 1.1em;margin:.4em 0 .7em;padding:.55em .7em .35em;break-inside:avoid;
+  background:radial-gradient(ellipse at 50% 42%,rgba(255,250,228,.4),rgba(150,100,36,.12) 92%);
+  border:2px solid #4a3418;box-shadow:inset 0 0 0 3px var(--rb-paper),inset 0 0 0 4px rgba(74,52,24,.5),1px 1px 0 rgba(255,255,255,.3)}
+.rb-figs::before,.rb-figs::after{content:"";position:absolute;width:calc(var(--ps) * 4);height:calc(var(--ps) * 4);background:var(--tx-diamond) 0 0/100% 100% no-repeat;image-rendering:pixelated}
+.rb-figs::before{left:calc(var(--ps) * -2);top:calc(var(--ps) * -2)}.rb-figs::after{right:calc(var(--ps) * -2);bottom:calc(var(--ps) * -2)}
+.rb-fig{margin:0;display:flex;flex-direction:column;align-items:center;gap:.3em;text-align:center}
+.rb-fig.rb-item{max-width:5.2em;gap:.2em}.rb-fig.rb-item figcaption{line-height:1.1;letter-spacing:0}.rb-fig.rb-item figcaption::before{display:none}.rb-figs:has(.rb-item){padding:.5em .6em .25em;gap:.3em 1em}
+.rb-fig figcaption{font:500 .74em/1.15 var(--f-body);font-style:italic;letter-spacing:.05em;color:var(--rb-ink2);max-width:9em}
+.rb-fig figcaption::before{content:"";display:block;width:1.6em;height:2px;margin:.1em auto .3em;background:var(--rb-gold);opacity:.8}
+.rb-pic{display:block}
+.rb-sp{display:block;width:calc(var(--w) * var(--u));height:calc(var(--h) * var(--u))}
+.rb-sp .px{width:100%;height:100%}
+.rb-ic{display:inline-block;vertical-align:middle;line-height:0}
+.rb-ic .rb-sp{--u:2px}
+.rb-ic.rb-gem{margin:-4px 5px -4px 0}
+.rb-ic.rb-item{--sz:calc(var(--rb-fs) * 2.2);width:var(--sz);height:var(--sz);margin:.15em .2em .15em .15em;vertical-align:middle}
+.rb-item img,.rb-ic.rb-item img{display:block;width:100%;height:100%;image-rendering:pixelated}
+.rb-fig.rb-item .rb-pic{width:calc(var(--rb-fs) * 2.9);height:calc(var(--rb-fs) * 2.9);padding:3px;background:color-mix(in srgb,var(--rar) 14%,var(--rb-paper2));box-shadow:0 0 0 3px var(--rar),0 0 0 5px #1a0f04}
+.rb-ic.rb-item img{background:color-mix(in srgb,var(--rar) 18%,var(--rb-paper2));box-shadow:0 0 0 2px var(--rar),0 0 0 3px #1a0f04;padding:1px}
+.rb-boss .rb-pic,.rb-player .rb-pic{width:calc(var(--rb-fs) * 6.4);height:calc(var(--rb-fs) * 6.4);background:radial-gradient(circle at 50% 70%,var(--rb-cap1),var(--rb-cap2));box-shadow:0 0 0 3px #1a0f04,0 0 0 5px var(--rb-gold),0 0 0 7px #1a0f04;overflow:hidden}
+.rb-player .rb-pic{width:calc(var(--rb-fs) * 4.6);height:calc(var(--rb-fs) * 4.6)}
+.rb-boss .rb-pic img,.rb-player .rb-pic img{image-rendering:auto!important}
+.rb-tile{display:grid;place-items:center;width:100%;height:100%;font:var(--fs-md)/1 var(--f-head);color:#ffe9a0}
+.rb-fig.rb-gem{--u:3px}.rb-figs:has(.rb-gem){gap:.4em .55em;padding-left:.4em;padding-right:.4em}
+.rb-scene .rb-sp{--u:calc(var(--rb-fs) * .27)}
+.rb-rarity{display:inline-block;padding:.25em .5em .2em;margin:0 .1em;font:var(--fs-xs)/1 var(--f-head);color:var(--rar);background:#1c1530;box-shadow:0 0 0 2px #1a0f04;white-space:nowrap}
+
+/* what fills the rest of a page: a plate with the chapter's emblem (the end of a chapter, or a whole blank page) and a tailpiece */
+.rb-tail{position:absolute;left:0;right:0;z-index:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.rb-tailpiece{display:block;width:calc(var(--ps) * 35);height:calc(var(--ps) * 7);max-width:100%;background:var(--tx-fleuron) center/100% 100% no-repeat;image-rendering:pixelated;opacity:.9}
+.rb-plate{position:relative;margin:0;max-height:100%;display:flex;flex-direction:column;align-items:center;gap:.55em;padding:1em 1.4em .7em;
+  background:radial-gradient(ellipse at 50% 42%,rgba(255,250,228,.5),rgba(150,100,36,.16) 95%);
+  border:2px solid #4a3418;box-shadow:inset 0 0 0 4px var(--rb-paper),inset 0 0 0 5px rgba(74,52,24,.55),1px 1px 0 rgba(255,255,255,.3)}
+.rb-plate::before,.rb-plate::after{content:"";position:absolute;width:calc(var(--ps) * 4);height:calc(var(--ps) * 4);background:var(--tx-diamond) 0 0/100% 100% no-repeat;image-rendering:pixelated}
+.rb-plate::before{left:calc(var(--ps) * -2);top:calc(var(--ps) * -2)}.rb-plate::after{right:calc(var(--ps) * -2);bottom:calc(var(--ps) * -2)}
+.rb-plate .rb-sp{filter:drop-shadow(2px 3px 0 rgba(58,42,24,.28))}
+.rb-plate figcaption{font:500 .8em/1.2 var(--f-body);font-style:italic;letter-spacing:.06em;color:var(--rb-ink2)}
+.rb-plate figcaption::before{content:"";display:block;width:2.4em;height:2px;margin:0 auto .45em;background:var(--rb-gold)}
+.rb-plate.full{width:100%;height:100%;justify-content:center;gap:1.1em}
+.rb-plate.full::before{top:calc(var(--ps) * -2)}
+.rb-plate.full figcaption::after{content:"";display:block;height:calc(var(--ps) * 7);margin:.9em auto 0;width:calc(var(--ps) * 35);max-width:100%;background:var(--tx-fleuron) center/100% 100% no-repeat;image-rendering:pixelated;opacity:.85}
+
+/* ribbon bookmarks: they come out from under the cover at the page edge, with a swallowtail end and a stitched edge */
+.rb-tabs{--tw:calc(var(--rim) + 14px + var(--fs-xs) * 13.5);position:absolute;left:calc(100% - 6px);top:clamp(14px,3vh,34px);bottom:clamp(14px,3vh,34px);display:flex;flex-direction:column;justify-content:space-between;gap:4px;z-index:-2}
+.rb-tab{--tc:#b8421f;appearance:none;position:relative;flex:1 1 0;max-height:62px;min-height:30px;display:block;width:var(--tw);margin:0;padding:0;border:0;background:none;text-align:left;cursor:pointer;color:#fff;font:var(--fs-xs)/1 var(--f-head);
+  filter:drop-shadow(1px 0 0 #140c1c) drop-shadow(-1px 0 0 #140c1c) drop-shadow(0 1px 0 #140c1c) drop-shadow(0 -1px 0 #140c1c) drop-shadow(0 3px 2px rgba(0,0,0,.4));transition:width .12s steps(2)}
+.rb-rib{position:absolute;inset:0;display:flex;align-items:center;gap:7px;padding:0 16px 0 calc(var(--rim) + 14px);text-shadow:1px 1px 0 rgba(0,0,0,.6);
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.08) 0 2px,transparent 2px 4px),linear-gradient(180deg,rgba(255,255,255,.3),transparent 20%,transparent 78%,rgba(0,0,0,.32)),var(--tc);
+  clip-path:polygon(0 0,100% 0,calc(100% - 10px) 50%,100% 100%,0 100%)}
+.rb-rib::before{content:"";position:absolute;left:calc(var(--rim) + 6px);right:14px;top:3px;bottom:3px;border:1px dashed rgba(255,236,170,.55);border-left:0;border-right:0;pointer-events:none}
+.rb-tab b{font-weight:400;color:#ffe9a0;flex:none}
+.rb-tab span{white-space:nowrap;overflow:hidden}
+.rb-tab:hover,.rb-tab:focus-visible{width:calc(var(--tw) + 6px);outline:none}
+.rb-tab:focus-visible{filter:drop-shadow(2px 0 0 #fff) drop-shadow(-2px 0 0 #fff) drop-shadow(0 2px 0 #fff) drop-shadow(0 -2px 0 #fff)}
+.rb-tab.on{width:calc(var(--tw) + 16px);filter:drop-shadow(2px 0 0 var(--rb-foil)) drop-shadow(-1px 0 0 #140c1c) drop-shadow(0 2px 0 var(--rb-foil)) drop-shadow(0 -2px 0 var(--rb-foil)) drop-shadow(0 0 7px var(--rb-glow))}
+.rb-tab.on .rb-rib{background:repeating-linear-gradient(90deg,rgba(255,255,255,.1) 0 2px,transparent 2px 4px),linear-gradient(180deg,rgba(255,255,255,.4),transparent 24%,transparent 76%,rgba(0,0,0,.28)),var(--tc)}
+.rb-tab.on .rb-rib::after{content:"";position:absolute;left:calc(var(--rim) + 2px);top:50%;width:7px;height:7px;margin-top:-4px;background:#ffe9a0;transform:rotate(45deg);box-shadow:0 0 0 1px #140c1c}
+
+/* close (a wax seal on the top right corner) and the page arrows (brass) */
+.rb-x{position:absolute;right:calc(var(--rim) * -1 + 1px);top:calc(var(--rim) * -1 + 1px);z-index:7;width:calc(var(--rim) * 1.2);height:calc(var(--rim) * 1.2);min-width:34px;min-height:34px;padding:0;cursor:pointer;font:var(--fs-md)/1 var(--f-head);color:#ffe9c0;text-shadow:1px 1px 0 #3a0808;
+  background:radial-gradient(circle at 34% 28%,#ec6a42,#b0361f 58%,#6a1a10);border:3px solid #140c1c;box-shadow:inset 0 0 0 2px #e8b840,inset 0 -4px 0 rgba(0,0,0,.28),0 3px 0 rgba(0,0,0,.45)}
+.rb-x:hover,.rb-x:focus-visible{background:radial-gradient(circle at 34% 28%,#ff8a5e,#d04a2e 58%,#7a2014);outline:none}
+.rb-x:focus-visible,.rb-arrow:focus-visible{box-shadow:0 0 0 3px #fff}
+.rb-arrow{--u:3px;position:absolute;bottom:clamp(6px,1.4vh,14px);z-index:4;width:44px;height:36px;padding:0;display:grid;place-items:center;cursor:pointer;
+  background:linear-gradient(180deg,#f8e08c,#dcae3e 55%,#ab7c1c);border:3px solid #1a0f04;box-shadow:inset 0 2px 0 rgba(255,255,255,.55),inset 0 -3px 0 rgba(90,56,8,.5),0 2px 0 rgba(0,0,0,.4)}
+.rb-arrow .ui-ic{display:block}
+.rb-arrow .px path,.rb-arrow rect{filter:none}
+.rb-prev{left:clamp(14px,2.4vw,40px)}.rb-next{right:clamp(14px,2.4vw,40px)}
+.rb-arrow:hover:not(:disabled){background:linear-gradient(180deg,#fff0b0,#f0c456 55%,#c08a24)}
+.rb-arrow:disabled{opacity:.35;cursor:default}
+.rb-live{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);margin:0}
+
+/* the page turn: a leaf flips over the spine, one page wide */
+.rb-leaf{position:absolute;top:0;bottom:0;width:50%;z-index:5;transform-style:preserve-3d}
+.rb-leaf[hidden]{display:none}
+.rb-leaf.fwd{left:50%;transform-origin:left center}
+.rb-leaf.back{left:0;transform-origin:right center}
+.rb-face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;overflow:hidden;background:var(--rb-paper)}
+.rb-face .rb-page{inset:0}
+.rb-back{transform:rotateY(180deg)}
+.rb-shade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(40,24,4,.55),rgba(40,24,4,0) 70%);opacity:0;backface-visibility:hidden}
+.rb-leaf.fwd.go{animation:rb-fwd .56s cubic-bezier(.5,.05,.4,1) forwards}
+.rb-leaf.back.go{animation:rb-bwd .56s cubic-bezier(.5,.05,.4,1) forwards}
+.rb-leaf.go .rb-shade{animation:rb-shade .56s ease-in-out}
+@keyframes rb-fwd{to{transform:rotateY(-180deg)}}
+@keyframes rb-bwd{to{transform:rotateY(180deg)}}
+@keyframes rb-shade{50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.rb-leaf.go,.rb-leaf.go .rb-shade{animation:none}.rb-tab{transition:none}}
+.rb-pb{height:0;break-after:column}

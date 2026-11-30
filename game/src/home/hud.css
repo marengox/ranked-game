@@ -1,0 +1,10 @@
+/* OWNER: game-tools. The home HUD's icon buttons: bigger and clearer than home.css had them (that file
+   is the home-world worker's; this one loads after it). Themed by the HUD's variables. */
+.hw-bar{gap:8px}
+.hw-bar .ib{font:var(--fs-xs)/1 var(--f-head);display:inline-flex;gap:5px;padding:5px 8px;color:var(--ink2);background:color-mix(in srgb,var(--panel-solid) 82%,#000);border:2px solid var(--rule)}
+html[data-theme=light] .hw-bar .ib{background:color-mix(in srgb,var(--panel-solid) 94%,#fff)}
+.hw-bar .ib:hover,.hw-bar .ib:focus-visible{color:var(--ink);border-color:var(--accent);text-decoration:none}
+/* the label beside the pointer over a seat, the lectern, a stand or a trophy */
+.hw-tag{position:absolute;left:0;top:0;z-index:2;display:flex;flex-direction:column;gap:4px;padding:6px 10px 7px;pointer-events:none!important;white-space:nowrap;max-width:min(320px,60vw)}
+.hw-tag b{font:var(--fs-xs)/1.1 var(--f-head);font-weight:400;color:var(--ink);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis}
+.hw-tag small{font:500 clamp(12px,1.6vh,15px)/1.15 var(--f-body);color:var(--ink2);overflow:hidden;text-overflow:ellipsis}
