@@ -12,10 +12,14 @@ import { createJudge } from './judge.js';
 import { createEvaluator } from './relevance.js';
 import { loadJudges } from './judge-runner.js';
 import { readSettings } from '../core/settings.js';
+import { judgeContext } from '../context/index.js';
 import { createGame, createDemoGame, launchWeekFrom, PgGameStore } from '../game/index.js';
 import { demoBoard } from '../demo/demo.js';
 import { createJob, scheduleJob } from '../jobs/scheduler.js';
 import { createConnectorHost } from '../connectors/host.js';
+
+// Judge context (brief, customers, documents, pages, MCP): { context, contextText } for the evaluator. Never throws.
+const judgeContextFields = (deps) => { const { context, contextText } = judgeContext(deps); return { context, contextText }; };
 
 // connectors: extra source adapters ({ id, sources(ctx), reconcile(ctx) }) on top of the enabled connectors of the
 // registry (connectors/host.js). judge: a judge to use instead of the configured AI providers (tests).
@@ -57,7 +61,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     if (!judges) return null;
     const settings = await readSettings(db);
     const ai = await judges.runner.settings?.().catch(() => null);
-    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, enrich: host.enrich, history: (q) => store.prospectHistory(q), log });
+    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, enrich: host.enrich, history: (q) => store.prospectHistory(q), log, ...judgeContextFields({ db, keys, fetch, log }) });
     return createJudge({ runner: judges.runner, prompts: judges.prompts, evaluator });
   }
 

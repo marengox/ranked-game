@@ -17,6 +17,7 @@ import Branding from './pages/admin/Branding.jsx';
 import AI from './pages/admin/AI.jsx';
 import Prompts from './pages/admin/Prompts.jsx';
 import Connectors from './pages/admin/Connectors.jsx';
+import Context from './pages/admin/Context.jsx';
 
 function Home() {
   const { user } = useSession();
@@ -67,6 +68,7 @@ export default function App() {
         <Route path="ai" element={<AI />} />
         <Route path="prompts" element={<Prompts />} />
         <Route path="connectors" element={<Connectors />} />
+        <Route path="context" element={<Context />} />
         <Route path="audit" element={<Audit />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
