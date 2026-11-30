@@ -9,6 +9,7 @@ import { createKeys } from './core/crypto.js';
 import { isSetupComplete, issueSetupToken, setupUrl } from './core/setup.js';
 import { pruneExpired } from './core/sessions.js';
 import { createApp } from './app.js';
+import { engineFor } from './engine/service.js';
 import { startContextScheduler } from './context/scheduler.js';
 
 const log = createLog();
@@ -35,6 +36,9 @@ if (!(await isSetupComplete(db))) {
 }
 
 const server = http.createServer(createApp({ db, config, keys, log }));
+// The engine's background work: source jobs, publication (grants), live updates, periodic reconcile passes.
+const engine = engineFor({ db, keys, log, fetch: globalThis.fetch });
+await engine.start().catch((error) => log('engine_start_failed', { error: error.stack || error.message }));
 server.listen(config.port, config.host, () => log('listening', { url: config.appUrl, port: config.port, database: db.kind, dev_login: config.devLogin }));
 
 const prune = setInterval(() => pruneExpired(db).catch((error) => log('prune_failed', { error: error.message })), 60 * 60 * 1000);
@@ -44,6 +48,7 @@ startContextScheduler({ db, keys, log });
 
 const shutdown = (signal) => {
   log('shutting_down', { signal });
+  engine.close();
   server.close(async () => {
     await db.close().catch(() => {});
     process.exit(0);

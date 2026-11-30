@@ -1,0 +1,146 @@
+// F + MMR on the board: what the ledger turns into (src/ranked/view.js and the replay tool), over a real database.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { testStore } from './helpers.js';
+import { readBoard, readAgentSummary, publicRules, RECENT_EVENTS } from '../../src/engine/view.js';
+import { replay, parseArgs, rulesFrom } from '../../scripts/lp-replay.js';
+import { RULES } from '../../src/engine/rules.js';
+
+const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'cleo-northwind', title: 'PR ' + number, url: 'https://x/' + number, mergedAt: at, isRevert: false, reverts: null, ...extra });
+const ruling = (size) => ({ size, summary: 'Does a thing.', reason: 'Because.', promptVersion: 'v1', model: 'm' });
+const rule = async (store, number, at, size) => { await store.upsertPr(merged(number, at)); await store.applyRuling('northwind/bundle', number, ruling(size)); };
+const player = async (store, now, id) => (await readBoard(store, now)).players.find((p) => p.id === id);
+const r2 = (x) => Math.round(x * 100) / 100;
+
+test('LP moves the moment an event is scored, and the board shows it as of the request', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-17T18:00:00Z'); // Tue 10:00 Pacific
+  assert.equal((await player(store, clock.at, 'cleo')).rating, 0);
+  await rule(store, 1, '2026-11-17T17:00:00Z', 'L');
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(r2(cleo.rating), 8.55); // 20 × ln(1 + 8 ÷ 15) at form 1 (LP 0): the first L of the day, and nothing slips (an MMR of 0)
+  assert.equal(cleo.today.day, '2026-11-17');
+  assert.equal(cleo.today.open, true);
+  assert.equal(cleo.today.gain, 8.55);
+  assert.equal(cleo.placing, true); // placement starts at a player's first event, even mid-season
+  await rule(store, 2, '2026-11-17T17:30:00Z', 'L');
+  // the second L of the day pays less (+6.0 on the curve), at form 1 while placing
+  assert.equal(r2((await player(store, clock.at, 'cleo')).rating), r2(20 * Math.log(1 + 16 / 15)));
+});
+
+test('the first days of a season are placement: no slip, and the board says so', async (t) => {
+  const { store, clock } = await testStore(t, '2026-10-14T18:00:00Z');
+  await rule(store, 1, '2026-10-14T17:00:00Z', 'M');
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(cleo.placing, true);
+  assert.equal(cleo.today.placing, true);
+  assert.equal(cleo.today.slip, 0);
+});
+
+test('a PR judged late lands on the game day it merged, not the day it was scored', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-17T12:00:00Z');
+  await store.upsertPr(merged(1, '2026-11-12T20:00:00Z')); // Thu 12:00 Pacific
+  await store.applyRuling('northwind/bundle', 1, ruling('M')); // judged on Tuesday
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(cleo.days.find((d) => d.day === '2026-11-12').gain, 3.65); // 20 × ln(1 + 3 ÷ 15)
+  assert.equal(cleo.days.find((d) => d.day === '2026-11-17').gain, 0);
+  assert.equal(cleo.events[0].at, '2026-11-12T20:00:00.000Z');
+});
+
+test('the board carries each player\'s recent events, newest first, with no points anywhere', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  await rule(store, 1, '2026-11-16T18:00:00Z', 'S');
+  await rule(store, 2, '2026-11-17T18:00:00Z', 'L');
+  await rule(store, 3, '2026-11-17T19:00:00Z', 'none'); // pays nothing, so it is not listed
+  await store.recordAutomatic({ prospect: 'acme.com', stage: 'meeting', at: '2026-11-17T20:00:00Z', source: 'calendar', ref: 'm1', title: 'Intro' });
+  const board = await readBoard(store, clock.at);
+  const cleo = board.players.find((p) => p.id === 'cleo'), ada = board.players.find((p) => p.id === 'ada');
+  assert.deepEqual(cleo.events.map((e) => [e.kind, e.ref, e.title, e.size, e.lp]), [['pr', 'northwind/bundle#2', 'PR 2', 'L', 8.55], ['pr', 'northwind/bundle#1', 'PR 1', 'S', 1.29]]); // the L pays 20 × ln(1 + 8 ÷ 15) at form 1: cleo is placing (his first event was the day before)
+  assert.deepEqual(ada.events.map((e) => [e.kind, e.title, e.stage, e.lp]), [['outreach', 'acme.com', 'meeting', 5.75]]); // a meeting is 5 points: 20 × ln(1 + 5 ÷ 15), on the one par
+  assert.ok(cleo.events.every((e, i, all) => !i || e.at <= all[i - 1].at));
+  const payload = JSON.stringify(board.players.map((p) => ({ days: p.days, events: p.events, today: p.today })));
+  assert.doesNotMatch(payload, /"(points|usual|r|excused)":/);
+  assert.ok(board.players.every((p) => !('calibrating' in p) && !('excusedWeek' in p)));
+});
+
+test('the recent events are the last ' + RECENT_EVENTS + ' of the season', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  for (let n = 1; n <= RECENT_EVENTS + 5; n++) await rule(store, n, new Date(Date.parse('2026-10-20T18:00:00Z') + n * 3_600_000 * 8).toISOString(), 'S');
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(cleo.events.length, RECENT_EVENTS);
+  assert.equal(cleo.events[0].ref, 'northwind/bundle#' + (RECENT_EVENTS + 5));
+});
+
+test('a week\'s change is the sum of its days\' net change, and its gain is what events paid', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  for (const [n, day] of [[1, '2026-11-09'], [2, '2026-11-10'], [3, '2026-11-12']]) { clock.at = new Date(day + 'T19:00:00Z'); await rule(store, n, day + 'T18:00:00Z', 'M'); }
+  clock.at = new Date('2026-11-18T12:00:00Z');
+  const cleo = await player(store, clock.at, 'cleo');
+  const week = cleo.weeks.find((w) => w.week === '2026-11-13');
+  const days = cleo.days.filter((d) => d.day >= '2026-11-07' && d.day <= '2026-11-13');
+  assert.equal(days.length, 7);
+  // the week's figures are rounded from the exact sums, the days' each on their own: they agree to a cent or so
+  assert.ok(Math.abs(week.delta - days.reduce((s, d) => s + d.delta, 0)) <= 0.015);
+  assert.ok(Math.abs(week.gain - days.reduce((s, d) => s + d.gain, 0)) <= 0.015);
+  assert.equal(week.gain, r2(3 * 20 * Math.log(1 + 3 / 15)), 'three first-M days at form 1: cleo is placing from his first event');
+  assert.equal(week.score, 9); // the week's points stay: they are the week's score, and the raid bosses count good weeks
+  assert.equal(week.lp, cleo.days.find((d) => d.day === '2026-11-13').lp);
+});
+
+test('the agent summary keeps its shape: standings with LP, weekly change and points', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  await rule(store, 1, '2026-11-17T18:00:00Z', 'L');
+  clock.at = new Date('2026-11-21T12:00:00Z');
+  const summary = await readAgentSummary(store, clock.at);
+  assert.deepEqual(Object.keys(summary.standings[0]).sort(), ['excused', 'lp', 'name', 'place', 'rank', 'weekChange', 'weekPoints']);
+  const cleo = summary.standings.find((s) => s.name === 'Cleo');
+  assert.equal(cleo.weekPoints, 8);
+  assert.equal(typeof cleo.weekChange, 'number');
+  assert.equal(cleo.excused, false);
+  assert.equal(cleo.place, 1);
+});
+
+test('the public rules carry the F + MMR parameters players may see, and nothing hidden or of the old model', () => {
+  const rules = publicRules();
+  assert.deepEqual([rules.scale, rules.margin, rules.placement], [20, 0.85, 14]);
+  for (const gone of ['blocks', 'cap', 'earlyDays', 'earlyFactor', 'window', 'par', 'mmrHalfLife', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in rules), gone);
+});
+
+test('the board never carries the MMR, the rank target or the form, nor the points, on a player or a day', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  for (let n = 1; n <= 20; n++) await rule(store, n, new Date(Date.parse('2026-10-12T18:00:00Z') + n * 86_400_000).toISOString(), 'M');
+  const board = await readBoard(store, clock.at);
+  assert.doesNotMatch(JSON.stringify({ rules: board.rules, players: board.players }), /mmr|"form"|formMin|formMax|"par"|"points"|"usual"|rankTarget/i);
+  assert.deepEqual(Object.keys(board.players[0].days.at(-1)).sort(), ['band', 'day', 'delta', 'gain', 'lp', 'open', 'penalty', 'placing', 'raid', 'season', 'slip']);
+});
+
+test('the board serves outreach stages for any player who has some, not by lane', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
+  await store.recordAutomatic({ prospect: 'acme.com', stage: 'meeting', at: '2026-11-17T20:00:00Z', source: 'calendar', ref: 'm1', title: 'Intro', player: 'ben' });
+  const board = await readBoard(store, clock.at);
+  const [ben, cleo, ada] = ['ben', 'cleo', 'ada'].map((id) => board.players.find((p) => p.id === id));
+  assert.equal(Object.values(ben.stages).flatMap((w) => Object.keys(w)).join(), 'meeting');
+  assert.ok(!('stages' in cleo) && !('stages' in ada), 'players with no outreach carry none');
+  assert.equal(ben.events[0].kind, 'outreach', 'and the LP went to Ben');
+});
+
+// ---- the replay tool ----
+test('the replay prints each player\'s LP and a per-day table under chosen parameters', async (t) => {
+  const { store } = await testStore(t, '2026-11-18T12:00:00Z');
+  for (let n = 1; n <= 20; n++) await rule(store, n, new Date(Date.parse('2026-10-12T18:00:00Z') + n * 86_400_000).toISOString(), 'M');
+  const lines = [];
+  const now = new Date('2026-11-05T20:00:00Z');
+  const base = await replay({ store, now, rules: RULES, days: true, log: (l) => lines.push(l) });
+  assert.match(lines[0], /Season 1 as of 2026-11-05T20:00:00.000Z; scale 20, margin 0.85, par 15, mmr half-life 14, target scale 160, form 0.5-2 over 80, placement 14/);
+  assert.match(lines[1], /^1\. Cleo\s+\d/);
+  assert.ok(lines.some((l) => /^ {2}2026-10-13 .*placing/.test(l)));
+  assert.ok(lines.some((l) => /\* the open day/.test(l)));
+  const half = await replay({ store, now, rules: rulesFrom({ scale: 10, targetScale: 80, formSpan: 40 }), log: () => {} }); // the form is unchanged when the target and its span halve too
+  assert.equal(r2(half.find((p) => p.id === 'cleo').lp), r2(base.find((p) => p.id === 'cleo').lp / 2));
+  // an easier slip keeps more: margin 0 means no slip at all
+  const noSlip = await replay({ store, now, rules: rulesFrom({ margin: 0 }), log: () => {} });
+  assert.ok(noSlip.find((p) => p.id === 'cleo').lp > base.find((p) => p.id === 'cleo').lp);
+  assert.deepEqual(parseArgs(['--scale', '10', '--par', '30', '--days', '--player', 'ben', '--now', '2026-11-08T23:00:00Z']), { now: '2026-11-08T23:00:00Z', days: true, player: 'ben', set: { scale: 10, par: 30 } });
+  assert.throws(() => parseArgs(['--bogus']), /Unknown argument/);
+  assert.equal(rulesFrom({ par: 30 }).par, 30);
+  assert.equal(RULES.par, 15, 'the rules themselves are not changed');
+});

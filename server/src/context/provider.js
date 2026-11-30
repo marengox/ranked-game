@@ -291,3 +291,10 @@ export function engineContext(provider, options = {}) {
     return { customers: r.customers, memory: r.excerpts.map((e) => ({ title: e.source, type: e.kind, text: clip(e.text, 500) })), text: r.companyContext };
   };
 }
+
+// What the engine's evaluator takes (engine/relevance.js createEvaluator): `context` for its per-party lookup and
+// `contextText` for the prompts' {{context}} variable, from one provider. Neither throws.
+export function judgeContext({ db, keys, fetch = globalThis.fetch, log = () => {} }) {
+  const provider = createContextProvider({ db, keys, fetch, log });
+  return { provider, context: engineContext(provider), contextText: async (event) => (await provider.forEvent(event)).companyContext };
+}
