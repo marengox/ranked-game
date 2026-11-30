@@ -1,0 +1,157 @@
+# Google connector
+
+Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
+
+| What | Becomes | Needs |
+| --- | --- | --- |
+| Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), one per thread | Gmail read |
+| A meeting that ended, which the player and an outside person attended (or did not decline) | an `outreach` event (stage `meeting`) | Calendar read |
+| A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a deal signal, classified by the judge (`qualified` or `deal`) | Gmail read |
+| A new item in the customers folder | a deal signal | Drive metadata read, a folder id |
+| A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
+
+Every event goes through the judge (relevance gate, then impact scorer), and stage points are capped by the rules.
+The connector only reads: it never sends mail, edits events or writes to Drive.
+
+Turn it on in **Admin > Connectors > Google**.
+
+## Choose how Ranked reads Google
+
+### Per-user OAuth (default)
+
+Each player connects their own Google account from their dashboard (**Me > Connected accounts > Google**). Ranked
+uses the company's own Google Cloud OAuth client, so nothing goes through a third party.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create (or pick) a project.
+2. Enable the APIs you use: **Gmail API**, **Google Calendar API**, and if needed **Google Meet REST API** (standup
+   attendance) and **Google Drive API** (customers folder).
+3. **APIs & Services > OAuth consent screen**: choose **Internal** if your company uses Google Workspace (see below),
+   otherwise External.
+4. **Credentials > Create credentials > OAuth client ID**, type **Web application**. Authorized redirect URI:
+   `${APP_URL}/connect/google/callback` (the exact URL is shown on the admin page).
+5. Paste the client ID and client secret into the connector form. If you leave them empty, the Google sign-in client
+   (Admin > Sign-in) is used; then add the redirect URI above to that client too.
+
+Scopes each player grants (read-only):
+
+| Scope | Why | When |
+| --- | --- | --- |
+| `openid`, `email`, `profile` | who connected: the mailbox address, and the Google account id Meet reports | always |
+| `gmail.readonly` | outreach, replies, signed notices | always |
+| `calendar.readonly` | meetings, standup RSVPs | always |
+| `meetings.space.readonly` | who joined the standup and when | a standup series is set |
+| `drive.metadata.readonly` | new items in the customers folder (names and dates only) | a customers folder is set |
+
+Changing the standup or customers settings changes the scopes; players reconnect once to grant the new ones.
+
+#### The "Internal" consent screen avoids Google verification
+
+`gmail.readonly` is a restricted scope. An External app asking for it must pass Google's verification and a
+third-party security assessment before anyone outside your test users can connect. A Google Workspace company avoids
+all of that: set the consent screen's user type to **Internal**. Internal apps can only be used by accounts in your
+Workspace organization, need no verification, and show no "unverified app" warning. Companies on personal Gmail
+accounts cannot use Internal apps: either add every player as a test user of an External app in testing mode (tokens
+then expire every 7 days, so players reconnect weekly) or go through verification, or use the service account below
+(Workspace only).
+
+### Service account with domain-wide delegation (advanced)
+
+A Workspace super admin lets one service account read every player's mailbox and calendar. No player has to connect
+anything; it is also how Ranked's original deployment ran.
+
+1. In your Cloud project, create a service account and a JSON key.
+2. In the Workspace admin console, **Security > Access and data control > API controls > Domain-wide delegation**,
+   add the service account's client ID with the scopes above (comma separated, full URLs, e.g.
+   `https://www.googleapis.com/auth/gmail.readonly`).
+3. In the connector form choose **Service account with domain-wide delegation** and paste the JSON key.
+
+Every active player with an email is read as themselves. A player whose Google mailbox differs from their Ranked
+email sets `identities.google` (Admin > Players); for standup attendance set `identities.googleUserId` to their
+numeric Google account id.
+
+## Polling and push
+
+By default every mailbox and calendar is read on the engine's sync interval (every 5 minutes): a reconcile pass
+requests `gmail:<player>` and `calendar:<player>` for each connected player, plus `claims`, `drive` and `attendance`.
+Gmail is read incrementally (the history API from a stored cursor), so a quiet mailbox costs one request.
+
+Push makes changes show up within seconds. It is used only when `APP_URL` is a public `https` address and **Push
+notifications** is on:
+
+- **Calendar**: Ranked creates a notification channel per calendar (renewed every few days) pointing at
+  `${APP_URL}/hooks/google/calendar`. Each request must carry the random channel token Ranked set and a channel id it
+  knows. A meeting ending in the next day also schedules its calendar's pass a minute after it ends.
+- **Gmail**: Gmail publishes to a Pub/Sub topic you own; a push subscription calls `${APP_URL}/hooks/google/gmail`
+  with a Google-signed OIDC token. Ranked verifies the signature against Google's keys, the issuer, the audience (the
+  hook URL) and the email (the push service account) before requesting the mailbox's pass. A notification is only a
+  hint: the pass reads Gmail's history from its own cursor, so a lost or forged notification can never skip mail.
+
+Set up Gmail push with the script (dry run first; `--apply` runs the `gcloud` commands, safe to re-run):
+
+```sh
+PROJECT=northwind-ranked APP_URL=https://ranked.northwind.example sh server/scripts/google-pubsub.sh
+PROJECT=northwind-ranked APP_URL=https://ranked.northwind.example sh server/scripts/google-pubsub.sh --apply
+```
+
+`PROJECT` must be the project of the OAuth client (or of the service account): Gmail only publishes to a topic in the
+project of the client that calls `users.watch`. The script prints the topic and push service account to paste into
+the connector form.
+
+## Standup attendance
+
+Set **Standup organizer** (the calendar that owns the series) and **Standup series**: either the recurring event's id,
+or its exact title (resolved once to the recurring series). For each occurrence after attendance was turned on:
+
+- Ranked records every player's RSVP shortly before the start; a player who declined or was not invited is exempt.
+- After the end, Google Meet's conference records show when each player's Google account first joined. More than
+  `graceMinutes` (default 3) after the start is late (`-late` LP, default 3); no join is absent (`-absent`, default 10).
+- Identity is the Google account id only (the OpenID subject of the player's connection, or `identities.googleUserId`),
+  never a name or email. Guests, phone dial-ins and note-takers are ignored.
+- Anything unverifiable (changed schedule, missing records, an RSVP that changed in between) stays pending and is
+  retried, never guessed. A cancelled occurrence is exempt.
+
+The organizer must be connected (OAuth) with the Meet scope, or be in the delegated domain.
+
+## Drive deals: the customers folder
+
+Many companies keep one Drive folder per customer. Set **Customers folder** to the parent folder's id (the last part of
+its URL) and pick a layout:
+
+| Layout | A deal is | Named after |
+| --- | --- | --- |
+| One subfolder per customer (default) | a subfolder created since the last pass | the folder |
+| One file per deal | a file created in the folder (a signed order form, a contract) | the file, without its extension |
+
+Names matching **Names to ignore** (`_*`, `Template*`, `Demos` by default; `*` matches anything) are skipped. A deal is
+credited to every player whose mailbox saw the counterparty; when none did, to **Player credited for a folder deal**
+(default: the first player in the outreach lane). Deals with the same counterparty within `dealCooldownDays` (30) count
+once. The folder is read as one account: **Whose account reads the customers folder**, else the deal owner, else the
+first connected player.
+
+**Customer aliases** (one per line, `Contoso = contoso.example, Contoso Ltd`) merge names that the judge or the folder
+spell differently.
+
+## Company profiles (optional)
+
+With an [Exa](https://exa.ai) API key in **Exa API key**, the judge also sees a short profile of each outside company
+(looked up by email domain, or by name for signed notices), cached for 90 days (misses for 7). Unset means no lookup.
+A failed lookup never blocks judging.
+
+## Privacy
+
+- Ranked stores, per thread, the headers and the player's own new text of each message (quoted history removed) as
+  evidence for the judge; meeting titles, descriptions and attendees; signed-notice subjects and bodies.
+- Tokens are encrypted with `APP_SECRET`; disconnecting deletes them. Revoke access at
+  [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
+- Error messages never include Google's free-form text (it may quote mail): only the status, endpoint and reason.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| Test says "No player has connected Google yet" | Players connect from their dashboard; or switch to the service account |
+| `HTTP 403; ...; insufficientPermissions` | The player connected before a scope was added: reconnect. Service account: add the scope to domain-wide delegation |
+| `HTTP 403; ...; accessNotConfigured` | Enable that API in the Cloud project |
+| Gmail watch fails with `Invalid topicName does not match projects/<p>/topics/*` | Create the topic in project `<p>` (the OAuth client's project) |
+| Push requests answer 401 | The push subscription's audience must be exactly `${APP_URL}/hooks/google/gmail` and its service account must match the form |
+| Attendance stays pending | See the connector's recent errors: usually the organizer lacks the Meet scope or a player has no Google account id |
