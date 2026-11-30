@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { testStore } from './helpers.js';
 import { readBoard, readPlayerWeek, readAgentSummary } from '../../src/engine/view.js';
 
-const ZENO = 'cleo@northwind.example', GAD = 'ben@northwind.example', EMIL = 'ada@northwind.example';
-const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'zenodea', title: `PR ${number}`, url: `https://x/${number}`, mergedAt: at, isRevert: false, reverts: null, ...extra });
+const CLEO = 'cleo@northwind.example', BEN = 'ben@northwind.example', ADA = 'ada@northwind.example';
+const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'cleo-northwind', title: `PR ${number}`, url: `https://x/${number}`, mergedAt: at, isRevert: false, reverts: null, ...extra });
 const ruling = (size) => ({ size, summary: 'Does a thing.', reason: 'Because.', promptVersion: 'v1', model: 'm' });
 const scoreOf = async (store, player, week) => (await store.weeklyScores()).find((s) => s.player === player && s.week === week)?.score ?? 0;
 
@@ -30,9 +30,9 @@ test('only a teammate can override, with a reason, and the change is logged', as
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('S'));
-  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'x', by: ZENO }), { status: 403 });
-  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: ' ', by: GAD }), { status: 400 });
-  await store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'Bigger than it looks', by: GAD });
+  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'x', by: CLEO }), { status: 403 });
+  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: ' ', by: BEN }), { status: 400 });
+  await store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'Bigger than it looks', by: BEN });
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 8);
   const pr = await store.getPr('northwind/bundle', 1);
   assert.equal(pr.size, 'L');
@@ -47,7 +47,7 @@ test('overriding after the week closed lands in the open week, and the closed we
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('S'));
   clock.at = new Date('2026-11-24T12:00:00Z');
-  await store.overridePr('northwind/bundle', 1, { size: 'M', reason: 'Bigger', by: GAD });
+  await store.overridePr('northwind/bundle', 1, { size: 'M', reason: 'Bigger', by: BEN });
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 1);
   assert.equal(await scoreOf(store, 'cleo', '2026-11-27'), 2);
 });
@@ -56,12 +56,12 @@ test('shipped: the author claims, a teammate confirms, and the points double', a
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('M'));
-  await assert.rejects(store.claimShipped('northwind/bundle', 1, GAD), { status: 409 });
-  await assert.rejects(store.confirmShipped('northwind/bundle', 1, GAD), { status: 409 });
-  await store.claimShipped('northwind/bundle', 1, ZENO);
-  await assert.rejects(store.confirmShipped('northwind/bundle', 1, ZENO), { status: 403 });
-  await store.confirmShipped('northwind/bundle', 1, GAD);
-  await assert.rejects(store.confirmShipped('northwind/bundle', 1, EMIL), { status: 409 });
+  await assert.rejects(store.claimShipped('northwind/bundle', 1, BEN), { status: 409 });
+  await assert.rejects(store.confirmShipped('northwind/bundle', 1, BEN), { status: 409 });
+  await store.claimShipped('northwind/bundle', 1, CLEO);
+  await assert.rejects(store.confirmShipped('northwind/bundle', 1, CLEO), { status: 403 });
+  await store.confirmShipped('northwind/bundle', 1, BEN);
+  await assert.rejects(store.confirmShipped('northwind/bundle', 1, ADA), { status: 409 });
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 6);
 });
 
@@ -69,16 +69,16 @@ test('a no-score PR cannot be claimed as shipped', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('none'));
-  await assert.rejects(store.claimShipped('northwind/bundle', 1, ZENO), { status: 409 });
+  await assert.rejects(store.claimShipped('northwind/bundle', 1, CLEO), { status: 409 });
 });
 
 test('override on a shipped PR moves the bonus too', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('M'));
-  await store.claimShipped('northwind/bundle', 1, ZENO);
-  await store.confirmShipped('northwind/bundle', 1, GAD);
-  await store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'Bigger', by: EMIL });
+  await store.claimShipped('northwind/bundle', 1, CLEO);
+  await store.confirmShipped('northwind/bundle', 1, BEN);
+  await store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'Bigger', by: ADA });
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 16);
 });
 
@@ -86,15 +86,15 @@ test('a revert takes back everything the PR earned, in the revert week, once', a
   const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('L'));
-  await store.claimShipped('northwind/bundle', 1, ZENO);
-  await store.confirmShipped('northwind/bundle', 1, GAD);
+  await store.claimShipped('northwind/bundle', 1, CLEO);
+  await store.confirmShipped('northwind/bundle', 1, BEN);
   clock.at = new Date('2026-11-24T12:00:00Z');
   const revert = { repo: 'northwind/bundle', number: 2, mergedAt: '2026-11-24T10:00:00Z' };
   assert.equal(await store.applyRevert('northwind/bundle#1', revert), true);
   assert.equal(await store.applyRevert('northwind/bundle#1', revert), false);
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 16);
   assert.equal(await scoreOf(store, 'cleo', '2026-11-27'), -16);
-  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'S', reason: 'x', by: GAD }), { status: 409 });
+  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'S', reason: 'x', by: BEN }), { status: 409 });
 });
 
 test('a PR reverted before it was judged is never judged and costs nothing', async (t) => {
@@ -116,29 +116,29 @@ test('a prospect scores each stage once, whichever source saw it first', async (
 
 test('claims: Ada submits, the judge rules, a rejected claim can be resubmitted', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
-  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ZENO }), { status: 403 });
-  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'reply', by: EMIL }), { status: 400 });
-  await store.submitClaim({ prospect: 'ACME.com', stage: 'deal', note: 'Signed', by: EMIL });
-  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: EMIL }), { status: 409 });
+  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: CLEO }), { status: 403 });
+  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'reply', by: ADA }), { status: 400 });
+  await store.submitClaim({ prospect: 'ACME.com', stage: 'deal', note: 'Signed', by: ADA });
+  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ADA }), { status: 409 });
   const verdict = { reason: 'Why', promptVersion: 'v', model: 'm' };
   await store.ruleClaim('acme.com', 'deal', { ...verdict, verdict: 'not_met' });
   assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 0);
-  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', note: 'Now signed', by: EMIL });
+  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', note: 'Now signed', by: ADA });
   assert.equal((await store.pendingClaims()).length, 1);
   await store.ruleClaim('acme.com', 'deal', { ...verdict, verdict: 'met' });
   assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 50);
-  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: EMIL }), { status: 409 });
+  await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ADA }), { status: 409 });
 });
 
 test('a teammate can overrule the judge on a claim, both ways', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
-  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: EMIL });
+  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ADA });
   await store.ruleClaim('acme.com', 'deal', { verdict: 'not_met', reason: 'No', promptVersion: 'v', model: 'm' });
-  await assert.rejects(store.overrideClaim('acme.com', 'deal', { status: 'counted', reason: 'x', by: EMIL }), { status: 403 });
-  await store.overrideClaim('acme.com', 'deal', { status: 'counted', reason: 'I saw the LOI', by: GAD });
+  await assert.rejects(store.overrideClaim('acme.com', 'deal', { status: 'counted', reason: 'x', by: ADA }), { status: 403 });
+  await store.overrideClaim('acme.com', 'deal', { status: 'counted', reason: 'I saw the LOI', by: BEN });
   assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 50);
   store.now = () => new Date('2026-11-18T13:00:00Z');
-  await store.overrideClaim('acme.com', 'deal', { status: 'rejected', reason: 'Fell through', by: ZENO });
+  await store.overrideClaim('acme.com', 'deal', { status: 'rejected', reason: 'Fell through', by: CLEO });
   assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 0);
   assert.equal((await store.listFeedback()).length, 2);
 });
@@ -209,7 +209,7 @@ test('the agent summary names the week that closed, with highlights', async (t) 
   const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
   await store.upsertPr(merged(1, '2026-11-17T12:00:00Z'));
   await store.applyRuling('northwind/bundle', 1, ruling('L'));
-  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: EMIL });
+  await store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ADA });
   await store.ruleClaim('acme.com', 'deal', { verdict: 'met', reason: 'Signed', promptVersion: 'v', model: 'm' });
   clock.at = new Date('2026-11-21T12:00:00Z');
   const summary = await readAgentSummary(store, clock.at);
@@ -225,7 +225,7 @@ test('a failed correction rolls back completely', async (t) => {
   await store.applyRuling('northwind/bundle', 1, ruling('S'));
   const real = store.pool.tx;
   store.pool.tx = (work) => real((t) => work({ ...t, query: (text, args) => (/INSERT INTO ledger/.test(text) ? Promise.reject(new Error('disk full')) : t.query(text, args)) }));
-  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'x', by: GAD }), /disk full/);
+  await assert.rejects(store.overridePr('northwind/bundle', 1, { size: 'L', reason: 'x', by: BEN }), /disk full/);
   store.pool.tx = real;
   assert.equal((await store.getPr('northwind/bundle', 1)).size, 'S');
   assert.equal((await store.listFeedback()).length, 0);
@@ -238,23 +238,23 @@ test('excluding a prospect takes back its points in the weeks they were earned, 
   await store.recordAutomatic({ prospect: 'real.com', stage: 'meeting', at: '2026-10-20T12:00:00Z', source: 'calendar', ref: 'e', title: 'Demo' });
   assert.equal(await scoreOf(store, 'ada', '2026-10-23'), 11);
   clock.at = new Date('2026-11-05T12:00:00Z');
-  await store.addExcluded('Investor.VC', 'Investor', ZENO);
+  await store.addExcluded('Investor.VC', 'Investor', CLEO);
   assert.equal(await scoreOf(store, 'ada', '2026-10-23'), 5);
   assert.deepEqual((await readPlayerWeek(store, 'ada', '2026-10-23')).items.map((i) => i.prospect), ['real.com']);
   assert.equal(await store.recordAutomatic({ prospect: 'investor.vc', stage: 'meeting', at: '2026-10-21T12:00:00Z', source: 'calendar', ref: 'e2', title: 'Again' }), false);
   await store.removeExcluded('investor.vc');
   assert.equal(await scoreOf(store, 'ada', '2026-10-23'), 11);
   clock.at = new Date('2026-11-05T13:00:00Z');
-  await store.addExcluded('investor.vc', 'Investor', ZENO);
+  await store.addExcluded('investor.vc', 'Investor', CLEO);
   assert.equal(await scoreOf(store, 'ada', '2026-10-23'), 5);
 });
 
 test('an excused week (retired): the store still holds it, one per season, and scoring ignores it', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-16T12:00:00Z');
-  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-11-27', by: EMIL }), (e) => e.status === 400);
-  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-11-19', by: EMIL }), (e) => e.status === 400);
-  await store.excuseWeek({ player: 'ada', week: '2026-10-23', reason: 'Holiday', by: EMIL });
-  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-10-30', by: EMIL }), (e) => e.status === 409);
+  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-11-27', by: ADA }), (e) => e.status === 400);
+  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-11-19', by: ADA }), (e) => e.status === 400);
+  await store.excuseWeek({ player: 'ada', week: '2026-10-23', reason: 'Holiday', by: ADA });
+  await assert.rejects(store.excuseWeek({ player: 'ada', week: '2026-10-30', by: ADA }), (e) => e.status === 409);
   // Excusing is retired: an excused week stays in the data but scores as a quiet week like any other.
   const board = await readBoard(store, clock.at);
   const ada = board.players.find((p) => p.id === 'ada');

@@ -1,4 +1,4 @@
-// Seasons, art themes and the twelve monthly raid bosses (see docs/ranked-game.md).
+// Seasons, art themes and the twelve monthly raid bosses (see the design notes).
 // One art theme per season (calendar quarter), one boss per calendar month, each drawn in its season's theme.
 // Each boss is the face of its calendar month: what it fights is that month's goals (engine/raids.js on the
 // server; HP from progress on them in src/game/raid.js). Its own art and drop never change; the goals do.

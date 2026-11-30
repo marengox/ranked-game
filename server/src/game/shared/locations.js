@@ -1,4 +1,4 @@
-// Where the players are, for the stage (docs/ranked-game.md "Combat stage"): the heroes stand on a ring round the boss at the angle of
+// Where the players are, for the stage (the design notes "Combat stage"): the heroes stand on a ring round the boss at the angle of
 // their longitude. Pure and shared (the server validates with it, the browser posts and places with it); imports nothing.
 //
 // Privacy-light on purpose: only a coordinate rounded to one decimal (about 10 km) is ever sent or stored, with where it came from

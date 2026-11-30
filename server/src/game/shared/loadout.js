@@ -1,5 +1,5 @@
 // Loadouts, pure: what a player wears given what they own and what they chose. Shared by the game (inventory.js) and
-// the server (internal/app/src/ranked/game/), so both resolve a loadout the same way. Imports only catalog.js.
+// the server (server/src/game/), so both resolve a loadout the same way. Imports only catalog.js.
 //
 // A player's stored choices are explicit only: { [slot]: itemId | null } for the slots they set (null = nothing worn).
 // Every other slot, and a choice they no longer own, shows their best owned item, so a new reward shows up at once.

@@ -6,7 +6,7 @@ import { readBoard, readAgentSummary, publicRules, RECENT_EVENTS } from '../../s
 import { replay, parseArgs, rulesFrom } from '../../scripts/lp-replay.js';
 import { RULES } from '../../src/engine/rules.js';
 
-const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'zenodea', title: 'PR ' + number, url: 'https://x/' + number, mergedAt: at, isRevert: false, reverts: null, ...extra });
+const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'cleo-northwind', title: 'PR ' + number, url: 'https://x/' + number, mergedAt: at, isRevert: false, reverts: null, ...extra });
 const ruling = (size) => ({ size, summary: 'Does a thing.', reason: 'Because.', promptVersion: 'v1', model: 'm' });
 const rule = async (store, number, at, size) => { await store.upsertPr(merged(number, at)); await store.applyRuling('northwind/bundle', number, ruling(size)); };
 const player = async (store, now, id) => (await readBoard(store, now)).players.find((p) => p.id === id);

@@ -10,15 +10,15 @@ test('address headers are read as people, quoted names with commas included', ()
 });
 
 test('a thread lists every outside party with what it did, the ones who wrote first', () => {
-  const parties = partiesOf({ kind: 'outreach', source: 'gmail', stage: 'reply', prospect: 'ycombinator.com#t1', messages: [
-    { from: 'Ana Lee via YC <investors@ycombinator.com>', to: 'Ada <ada@northwind.example>, ben@northwind.example', cc: 'Ana Lee <ana@fund.vc>', subject: 'Connecting Ana Lee <> Marengo', text: 'Ana is interested.' },
+  const parties = partiesOf({ kind: 'outreach', source: 'gmail', stage: 'reply', prospect: 'accelerator.example#t1', messages: [
+    { from: 'Ana Lee via Accelerator <investors@accelerator.example>', to: 'Ada <ada@northwind.example>, ben@northwind.example', cc: 'Ana Lee <ana@fund.vc>', subject: 'Connecting Ana Lee <> Northwind', text: 'Ana is interested.' },
     { from: 'Ada <ada@northwind.example>', to: 'Ana Lee <ana@fund.vc>', cc: 'ben@northwind.example, no-reply@calendly.com', subject: 'Re: Connecting', text: 'Book here.' },
     { from: 'Ana Lee <ana@fund.vc>', to: 'ada@northwind.example', cc: '', subject: 'Re: Connecting', text: 'Booked.' },
     { from: 'Ana Lee <ana@fund.vc>', to: 'ada@northwind.example', cc: 'Zed <zed@gmail.com>', subject: 'Re: Connecting', text: 'Adding Zed.' },
   ] });
   assert.deepEqual(parties, [
     { party: 'fund.vc', people: ['Ana Lee <ana@fund.vc>'], role: 'wrote 2 of 4 messages' },
-    { party: 'ycombinator.com', people: ['Ana Lee via YC <investors@ycombinator.com>'], role: 'started the thread, wrote 1 of 4 messages' },
+    { party: 'accelerator.example', people: ['Ana Lee via Accelerator <investors@accelerator.example>'], role: 'started the thread, wrote 1 of 4 messages' },
     { party: 'zed@gmail.com', people: ['Zed <zed@gmail.com>'], role: 'only addressed, never wrote' },
   ], 'teammates and automated senders are not parties; free mail is a person, not a company');
 });

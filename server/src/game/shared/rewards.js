@@ -1,21 +1,21 @@
 // Rewards from the board: which catalog items each player has earned. Pure and deterministic, so the
-// browser and the server run the very same file (docs/ranked-game-backend.md).
+// browser and the server run the very same file (the design notes).
 //
-// Input is the GET /ranked/api/board payload (see src/ranked/view.js readBoard). What it reads:
+// Input is the GET /play/api/board payload (see engine/view.js readBoard). What it reads:
 //   board.players[].days       days of the CURRENT season, the open one last: { day, season, lp, band, gain, slip, ... }. LP
 //                              starts each season at 0 (F + MMR: events pay LP at once times a hidden form, the slip runs through the day;
-//                              docs/ranked.md); band + lp rebuild the rank day by day (rank items).
+//                              the design notes); band + lp rebuild the rank day by day (rank items).
 //   board.players[].weeks      closed weeks of the current season: { week, season, label, score, gain, delta, lp, band }.
 //                              The most LP at the week's close (lp) picks the weekly 1st place.
 //   board.seasons[]            { number, name, start, end, live, players: [{ id, rank, rating }] }. A finished season's
 //                              rating is the LP at its last close: the highest wins the season legendary.
 //                              Finished seasons also carry players[].days / weeks and bosses (same shapes), so rewards of a
 //                              finished season, its last week included, stay visible after the rollover.
-//   board.bosses[]             { month, state, goals } for the months of the current season (src/ranked/raids.js). The
+//   board.bosses[]             { month, state, goals } for the months of the current season (engine/raids.js). The
 //                              month's boss (src/game/world.js) is beaten when all its goals are (src/game/raid.js).
 //   board.rules                { ranks, bands }
 //   board.season, board.openWeek / lastClosed, board.demo
-// The server runs this same file (internal/app/src/ranked/game/) and stores what it grants.
+// The server runs this same file (server/src/game/) and stores what it grants.
 import { ITEMS, DEFAULT_ITEMS } from './catalog.js';
 import { themeOfDate, bossOfMonth } from './world.js';
 import { bossHealth, bossWinWeek } from './raid.js';
@@ -55,7 +55,7 @@ const bandIndex = (lp, bands) => {
   const index = bands.findIndex((upper) => lp < upper);
   return index >= 0 ? index : bands.length;
 };
-// Same as src/ranked/scoring.js rankIndex: the top band is Challenger only for the player in 1st place.
+// Same as engine/scoring.js rankIndex: the top band is Challenger only for the player in 1st place.
 const rankIndex = (band, isFirst, bands) => (band >= bands.length && !isFirst ? bands.length - 1 : Math.min(band, bands.length));
 
 // The board with every season's days, weeks and bosses folded into players[].days / weeks and bosses[], each day and
@@ -84,7 +84,7 @@ function withHistory(board) {
   return { ...board, players, bosses: [...byMonth.values()].sort(byKey('month')) };
 }
 
-// The rank (0 Wood .. 7 Challenger) every player held at the end of each day (now, for the open one), rebuilt the way src/ranked/scoring.js
+// The rank (0 Wood .. 7 Challenger) every player held at the end of each day (now, for the open one), rebuilt the way engine/scoring.js
 // standings does it: place by LP, then the season's best week so far (by points), then name; the top band is Challenger only for 1st.
 // LP starts each season at 0, so each season starts in Wood.
 // Returns { [playerId]: [{ day, week, season, rank, prev }] }: prev is the rank the day before (Wood on a season's first

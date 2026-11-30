@@ -1,9 +1,9 @@
-// The game's HTTP API, under /ranked/api/game (auth, same-site and body parsing come from server.js):
+// The game's HTTP API, under /play/api/game (auth, same-origin and body parsing come from api/play.js):
 //   GET  api/game                -> { launchWeek, version, me, inventory, loadouts, appearances, portraits, locations, seen }; ETag, 304 on If-None-Match
 //   GET  api/game/events?since=N -> { version, events }: the event log after version N (at most 500)
 //   POST api/game/actions        { type, v, key, baseVersion, payload } -> { ok, version, duplicate, noop, event, game }
 //   GET  api/home/<player>       -> { home, version, guestbook, earned, me, gameVersion }: anyone may read any home; ETag, 304
-//   GET  api/portraits/<player>.png -> the player's portrait (image/png), any signed-in internal user (the Dashboard reads it); ETag, 304;
+//   GET  api/portraits/<player>.png -> the player's portrait (image/png), any signed-in user; ETag, 304;
 //                                  404 until the player's game has posted one; demo data serves a placeholder
 //   PUT  api/game/loadout        { slot, item, baseVersion? } -> { ok, loadout, version, game }   (= the equip action)
 // Home actions (home.set, guestbook.sign, guestbook.delete) also answer with `home`: the payload of the home they are about

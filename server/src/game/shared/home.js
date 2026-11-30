@@ -1,5 +1,5 @@
 // Player homes: the document format, validation, the default home and automatic trophy placement. Pure, shared by
-// the game (home scene, edit mode) and the server (validation of home actions). Read docs/ranked-game-home.md.
+// the game (home scene, edit mode) and the server (validation of home actions). Read the design notes.
 // OWNER (after the foundation): game-state-ext worker (keep the format; extend it compatibly).
 //
 // home = {

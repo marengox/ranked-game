@@ -35,7 +35,7 @@ test('attendance does not distort subsequent daily diminishing returns or reward
 
 test('real ledger: attendance is visible with evidence but excluded from weekly work scores', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-17T20:00:00Z');
-  await store.award({ player: 'cleo', eventAt: at, points: 50, kind: 'social', ref: 'post', note: JSON.stringify({ title: 'Marengo launch', url: 'https://x.com/cleo/status/1', reason: 'Product demo', source: 'x' }) });
+  await store.award({ player: 'cleo', eventAt: at, points: 50, kind: 'social', ref: 'post', note: JSON.stringify({ title: 'Northwind launch', url: 'https://x.com/cleo/status/1', reason: 'Product demo', source: 'x' }) });
   await store.award({ player: 'cleo', eventAt: '2026-11-17T19:00:00Z', points: -3, kind: 'attendance', ref: 'standup', note: JSON.stringify({ title: 'Daily standup', outcome: 'late', reason: 'Joined 5 minutes late', url: 'https://calendar.google.com/' }) });
   const board = await readBoard(store, clock.at);
   const cleo = board.players.find((p) => p.id === 'cleo');

@@ -1,5 +1,5 @@
 // Pure scoring (F + MMR): a player's scored events in, LP and ranks out. No I/O here. The rules are in rules.js and
-// explained in docs/ranked.md.
+// explained in the design notes.
 import { RULES } from './rules.js';
 import { addDays, closeInstant, dayOf, daysBetween } from './weeks.js';
 
@@ -27,7 +27,7 @@ export const nextMmr = (mmr, points, rules = RULES) => mmr + (1 - Math.exp(-Math
 
 // events: [{ at, points, ...anything }] one player's scored events across seasons (a Date, a timestamp or an ISO string
 // for `at`; any order). points is what the item is worth: hidden, an input only. Everyone is scored the same, whatever
-// the kind of work. A game day runs from 16:00 Pacific to 16:00 Pacific, named by the date it closes on, weekends
+// the kind of work. A game day runs from the week-close time to the same time the next day, named by the date it closes on, weekends
 // included. An event counts toward the game day of its `at`.
 // Options:
 //   seasonOf  (day) => season number, or null for a day outside every season (its events do nothing)

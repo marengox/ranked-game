@@ -1,8 +1,8 @@
-// The raid boss's health, from the month's Dashboard goals. One pure function, used by derive (the HUD and the scene),
+// The raid boss's health, from the month's goals. One pure function, used by derive (the HUD and the scene),
 // the rewards (the boss drop, browser and server alike) and the boss panel, so the mechanic lives in one place and is
-// easy to replace (docs/ranked-game.md "Raid boss mechanics: later").
+// easy to replace (the design notes "Raid boss mechanics: later").
 //
-// Each calendar month has one themed boss (src/game/world.js). That month's Dashboard goals are what it fights:
+// Each calendar month has one themed boss (src/game/world.js). That month's goals are what it fights:
 //   - a goal is beaten when the server says so (state 'beaten': its number got there, an "at most" goal held once the
 //     month is over, or someone marked it hit), or, client-side, when its status is 'hit' or it carries a hitWeek;
 //   - a measured "at least" goal's progress is value / target, clamped to 0..1;
@@ -37,7 +37,7 @@ export function goalProgress(goal, { over = false } = {}) {
 export const heartsLeft = (hp, { beaten = false, idle = false } = {}) => (beaten ? 0 : idle || hp === null ? 3 : hp > STATE_THRESHOLDS[0] ? 3 : hp > STATE_THRESHOLDS[1] ? 2 : 1);
 
 // bossHealth(goals, { over }) -> { idle, hp, progress, beaten, done, total, remaining, goals: [{ ...goal, progress, beaten, measured }] }
-//   goals: a month's goals as the board sends them (src/ranked/raids.js monthGoals). over: the month has ended.
+//   goals: a month's goals as the board sends them (engine/raids.js monthGoals). over: the month has ended.
 export function bossHealth(goals = [], { over = false } = {}) {
   const list = (goals ?? []).map((g) => ({ ...g, ...goalProgress(g, { over }) }));
   const total = list.length;

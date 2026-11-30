@@ -1,5 +1,5 @@
 // Portraits: the head of a player's voxel character, rendered once by the game in the player's own browser and kept on
-// the server so the Dashboard can show it as a plain image (GET api/portraits/<player>.png, see http.js). This file is
+// the server so the dashboards can show it as a plain image (GET api/portraits/<player>.png, see http.js). This file is
 // the server's check of what the client posts (the 'portrait' action, actions.js) and the neutral placeholder.
 //
 //   parsePortrait(base64) -> { png, sha, bytes, width, height }   throws fail(400, ..., code 'bad_portrait') for anything that is not a small PNG

@@ -40,7 +40,7 @@ export const rarityOf = (id) => RARITIES.find((r) => r.id === id);
 //   weekly   placing 1st in a closed week (most LP at its close; ties all win) during a
 //            season of source.theme: the n-th win that season grants the piece with order n (1..4); more wins
 //            grant nothing new
-//   boss     the team beats source.boss, the month's raid boss (all of that month's Dashboard goals beaten): every player gets it
+//   boss     the team beats source.boss, the month's raid boss (all of that month's goals beaten): every player gets it
 //   season   highest LP at the last close of a season of source.theme (ties all win)
 const item = (id, name, slot, rarity, source, flavor, extra = {}) => ({ id, name, slot, rarity, source, flavor, stats: { ...rarityOf(rarity).stats }, ...extra });
 const set = (theme, setName, pieces) => pieces.map(([id, name, slot, flavor], i) => item(id, name, slot, 'rare', { kind: 'weekly', theme, order: i + 1 }, flavor, { set: setName }));

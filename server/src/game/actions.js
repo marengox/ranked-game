@@ -124,7 +124,7 @@ export const ACTIONS = new Map([
     },
     apply: (db, e) => db.setAppearance({ player: e.player, appearance: e.payload.appearance, version: e.version, at: e.at }),
   }],
-  // Your portrait: the PNG of your character's head that your game rendered (src/scene/portrait.js), for the Dashboard's
+  // Your portrait: the PNG of your character's head that your game rendered (src/scene/portrait.js), for the dashboards'
   // Ranked row (GET api/portraits/<player>.png). { look, png }: look is the client's key for what the picture shows (gear and
   // appearance), png is base64. Own player only, PNG only, small (portrait.js). Posting the picture the server already has
   // changes nothing. The event keeps the picture, so replay() rebuilds the table; GET api/game/events leaves it out.
@@ -145,7 +145,7 @@ export const ACTIONS = new Map([
   }],
   // Where you are: { lat, lon, source }, the coordinates rounded to one decimal (about 10 km), source 'geo' (the browser's position) or
   // 'zone' (a city for its time zone). Own player only, the latest one wins, the same place again changes nothing (no event). It places your
-  // hero on the stage and gives the viewer's weather; it is never shown as text (docs/ranked-game-backend.md "Locations").
+  // hero on the stage and gives the viewer's weather; it is never shown as text (the design notes "Locations").
   ['location', {
     type: 'location', versions: [1], by: 'player', perWeek: LOCATIONS_PER_WEEK,
     parse(p, { actor }) {

@@ -1,5 +1,5 @@
 // Turns the ledger into what the pages and the agent read. LP is a pure recompute from the append-only ledger (F + MMR:
-// every event pays LP at its own time, and LP slips continuously through the day; docs/ranked.md), so the board shows
+// every event pays LP at its own time, and LP slips continuously through the day; the design notes), so the board shows
 // LP as of the request and nothing is stored. MMR, the rank target and the form are internal to scoring.js: nothing here
 // passes them on.
 import { RULES, PLAYERS, IMPACT_TIERS } from './rules.js';
@@ -194,7 +194,7 @@ export async function readBoard(store, now = new Date()) {
 
 // A finished season is won on LP at its last close, and whoever finished last buys dinner. A finished
 // season also carries its days and weeks (players[].days / weeks, the publicPlayer shapes) and its raid
-// months, so the game's rewards (ranked-game/src/game/rewards.js) still see them after the board has
+// months, so the game's rewards (game/shared/rewards.js) still see them after the board has
 // moved on to the next season.
 export function readSeasons(all, currentSeason, { goals = [], current = null } = {}) {
   const list = [];
