@@ -73,6 +73,10 @@ export default {
     scopes: [...SCOPES.posts],
     scopesFor: (ctx) => SCOPES[modeOf(ctx)],
     scopeSeparator: ' ',
+    // LinkedIn's web authorization-code flow takes the client secret and documents no PKCE (that is its native-app
+    // flow); the framework's signed state cookie still guards the callback. Credentials go in the POST body.
+    pkce: false,
+    tokenAuth: 'body',
     async profile(ctx, tokens) {
       const accessToken = tokens?.access_token ?? tokens?.accessToken;
       return memberOf(ctx.fetch, accessToken, { mode: modeOf(ctx), timeoutMs: ctx.settings.timeoutMs ?? 15_000 });
