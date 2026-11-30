@@ -42,7 +42,8 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
     };
     try {
       const method = req.method === 'HEAD' ? 'GET' : req.method;
-      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/branding/') || url.pathname.startsWith(`${GAME_PREFIX}api/`);
+      const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/branding/') || url.pathname.startsWith(`${GAME_PREFIX}api/`)
+        || url.pathname.startsWith('/hooks/') || url.pathname.startsWith('/connect/');
       if (!isApi && (url.pathname === '/play' || url.pathname.startsWith(GAME_PREFIX))) {
         if (method !== 'GET') send(404, { error: { code: 'not_found', message: 'Not found' } });
         else if (url.pathname === '/play') { res.writeHead(301, { ...SECURITY_HEADERS, Location: GAME_PREFIX + url.search, 'Cache-Control': 'no-cache' }); res.end(); }
@@ -62,7 +63,7 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
         return true;
       });
       if (!route) throw new HttpError(404, 'not_found', 'Not found');
-      if (method !== 'GET' && !sameOrigin(req, config.appUrl)) throw new HttpError(403, 'cross_origin', 'Cross-origin request refused');
+      if (method !== 'GET' && !route.crossSite && !sameOrigin(req, config.appUrl)) throw new HttpError(403, 'cross_origin', 'Cross-origin request refused');
 
       const parsedCookies = parseCookies(req.headers.cookie);
       const user = route.auth === 'none' ? null : await readSession(db, parsedCookies[SESSION_COOKIE]);

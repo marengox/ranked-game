@@ -12,9 +12,10 @@ const NAV = [
   { to: '/admin/ai', label: 'AI providers' },
   { to: '/admin/prompts', label: 'Prompts' },
   { to: '/admin/context', label: 'Judge context' },
+  { to: '/admin/connectors', label: 'Connectors' },
   { to: '/admin/audit', label: 'Audit log' },
 ];
-const SOON = ['Players', 'Seasons & goals', 'Rules', 'Connectors', 'Events'];
+const SOON = ['Players', 'Seasons & goals', 'Rules', 'Events'];
 
 export default function AdminLayout() {
   const { user, signOut } = useSession();
