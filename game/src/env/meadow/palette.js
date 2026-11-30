@@ -1,0 +1,33 @@
+// Meadow palettes: day and the same route at night. Ramps are [highlight, base, mid, shadow, outline] like the pixel engine's.
+export const PAL = {
+  day: {
+    sky: ['#4fa8ea', '#69b9f0', '#84c8f4', '#a0d6f7', '#bde3fa', '#d6eefb', '#e8f6fb'],
+    fog: 0xe8f6fb, hill1: ['#b4e8c4', '#9bd9b0', '#86c9a0'], hill2: ['#92d9a0', '#74c78c', '#5eb47a'],
+    leaf: ['#b8f0a0', '#5cba6b', '#3f9a55', '#2a7447', '#1f5a3a'], pine: ['#7ed08a', '#46a064', '#2f8650', '#215f3c', '#143a26'],
+    trunk: ['#b07c44', '#8c5c30', '#6a4220', '#4a2c14', '#2e1a0c'],
+    ground: ['#8fd870', '#82d068', '#76c862', '#6abe5c', '#5eb454'], tuft: ['#2f8f3c', '#4cb454', '#82d46c'],
+    path: ['#e8cf96', '#d9b878', '#c29c5e', '#a98146', '#7a5a2c'],
+    flower: ['#ffffff', '#ffd34d', '#ff9ec4', '#ff6a5a', '#9ab4ff'],
+    pad: { g0: '#d2f592', g1: '#aee46e', g2: '#84c850', g3: '#4c9c3c', d0: '#c28a52', d1: '#a06a3a', d2: '#7c4e2a', d3: '#5a3820', ol: '#2c1b10' },
+    water: ['#b8ecfa', '#6cc8f0', '#4aa6dc', '#2a78b0', '#1c2a3a'], lily: ['#8ede5e', '#58b058', '#2f7a3c'],
+    stone: ['#e0d8c8', '#bcb29e', '#948a78', '#6a6050', '#2e2820'], slab: ['#fff4d8', '#f0dcae', '#d0b886', '#94804e', '#3a2e1a'], moss: ['#c8ee9a', '#7aba54', '#58983c', '#3a6c28'],
+    wood: ['#d2a468', '#a87a44', '#6a4426', '#3c2414'], roof: ['#e8745a', '#c8553d', '#a03c2c', '#6e2418'], wall: ['#fffaf0', '#f4e8c8', '#d8c69e', '#b09c74'],
+    glass: ['#e8fdff', '#8fe0ee', '#52b6d2'], cloud: ['#ffffff', '#f2f9fe', '#c9def0'], lamp: '#3c3c46', lampOn: '#fff3c0',
+    hemi: [0xdff2ff, 0x9ad28a, 2.5], sun: [0xfff0cc, 1.25], sunPos: [-5, 9, 7], rim: 0, fogRange: [17, 62], haze: 0.5,
+  },
+  night: {
+    sky: ['#040a1e', '#071130', '#0b1a42', '#12295a', '#1c4472', '#2a5f78', '#2f6a78'],
+    fog: 0x2f6a78, hill1: ['#4aa0ae', '#123646', '#0f2e3e'], hill2: ['#3a8e98', '#0d2c3a', '#0a2430'],
+    leaf: ['#a8f0d8', '#27685c', '#174640', '#0e322e', '#06201e'], pine: ['#7ad4bc', '#256a5e', '#123a36', '#0a2826', '#041412'],
+    trunk: ['#4a3a38', '#2a1e1e', '#201616', '#160e0e', '#0a0606'],
+    ground: ['#35836a', '#317d65', '#2d775f', '#297159', '#256b54'], tuft: ['#15513f', '#217a58', '#3ea878'],
+    path: ['#7e8a7c', '#6a766c', '#58645c', '#44504a', '#2a342f'],
+    flower: ['#dfe9ff', '#ffe08a', '#c9a0ff', '#ff9ec4', '#8ab4ff'],
+    pad: { g0: '#7fcca0', g1: '#4aa282', g2: '#2f7e66', g3: '#1d5a4a', d0: '#6a5a58', d1: '#4e4040', d2: '#3a2f32', d3: '#2a2226', ol: '#0a0f14' },
+    water: ['#5a96c8', '#386aa0', '#28527f', '#183a5e', '#060c14'], lily: ['#3f9a6a', '#2f7a62', '#1c4a44'],
+    stone: ['#9a98a4', '#757482', '#555462', '#3a3a48', '#12121c'], slab: ['#cdd2e0', '#a6adc2', '#808899', '#5a6278', '#1c1e2c'], moss: ['#4fa07a', '#2f8062', '#1f6150', '#16463c'],
+    wood: ['#a08a74', '#6e5646', '#4a3a30', '#2a1e1a'], roof: ['#b0607a', '#8a4a62', '#683648', '#40202c'], wall: ['#c4cce0', '#a2aec8', '#7f8aa8', '#5c6682'],
+    glass: ['#fff3c0', '#ffe27a', '#e8a838'], cloud: ['#5d78a8', '#34487c', '#1f2d54'], lamp: '#14161c', lampOn: '#ffe27a',
+    hemi: [0x8fb0e4, 0x2c5668, 3.4], sun: [0xa8c4ff, 0.9], sunPos: [-4, 9, 6], rim: 1.1, fogRange: [17, 62], haze: 0.45,
+  },
+};

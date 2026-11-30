@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-art="haunted" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ranked game · home UI (dev)</title>
+  <!-- DEV ONLY: edit mode and the home panels on a stand-in world. ?owner=cleo&me=cleo|ben  &theme=haunted|glacier|meadow|volcano  &scheme=dark|light
+       &edit=1 starts edit mode, &book=1 opens the guestbook, &reset=1 clears the saved dev home. Not shipped. -->
+  <script>
+    (function () {
+      var q = new URLSearchParams(location.search);
+      var s = q.get('scheme'); document.documentElement.dataset.theme = s === 'light' ? 'light' : 'dark';
+      var art = q.get('theme'); if (['haunted', 'glacier', 'meadow', 'volcano'].indexOf(art) >= 0) document.documentElement.dataset.art = art;
+      window.__errors = [];
+      addEventListener('error', function (e) { window.__errors.push(String(e.message)); });
+      addEventListener('unhandledrejection', function (e) { window.__errors.push('rejected: ' + String(e.reason && e.reason.message || e.reason)); });
+    })();
+  </script>
+  <link rel="stylesheet" href="../../fonts/fonts.css">
+  <style>html,body{margin:0;height:100%;overflow:hidden;background:var(--page,#15121c)}#stage{position:fixed;inset:0}#ui{position:fixed;inset:0;pointer-events:none}
+    #who{position:absolute;left:12px;top:12px;pointer-events:auto;padding:8px 12px;font:11px/1 var(--f-head)}</style>
+</head>
+<body>
+  <div id="stage"></div>
+  <div id="ui"><div id="who" class="box"></div></div>
+  <script type="module" src="./dev-main.js"></script>
+</body>
+</html>

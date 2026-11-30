@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Prototype: WORK button on the player cards</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="../src/fonts/fonts.css">
+<style>
+/* THROWAWAY PROTOTYPE. Not wired to the game: static cards that imitate the HUD's bottom row. */
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{font-family:'Pixelify Sans',monospace;background:#4a4a5a linear-gradient(135deg,#55556a,#3c3c4c);color:#2a2540;padding:24px}
+:root{--f-head:'Press Start 2P',monospace;--f-num:'VT323',monospace;--ink:#2a2540;--ink2:#5a5470;--up:#b3261e;--dn:#b3261e;--accent:#4a58d0;
+  --fs-xs:10px;--fs-md:14px;--panel:#f4f1fa;--rule:#8c84b0}
+.bar{display:flex;gap:10px;align-items:center;margin:0 0 18px;color:#fff;font:12px/1.4 var(--f-head);flex-wrap:wrap}
+.bar button{font:10px var(--f-head);padding:8px 10px;background:#f4f1fa;border:2px solid #2a2540;cursor:pointer;color:#2a2540}
+.bar button[aria-pressed=true]{background:#4a58d0;color:#fff}
+.note{font:500 15px/1.4 'Pixelify Sans',monospace;color:#e8e4f6;max-width:900px;margin:0 0 20px}
+.variant{margin:0 0 26px}
+.variant h3{font:10px/1.5 var(--f-head);color:#ffd34d;margin:0 0 8px}
+.row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;max-width:1300px}
+
+/* ---- the card (as in hud.css) ---- */
+.card{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 9px;align-content:center;height:140px;padding:12px 14px;
+  background:var(--panel);border:4px solid #3a3358;box-shadow:inset 0 0 0 2px #cfc8e6,0 3px 0 rgba(0,0,0,.35);cursor:pointer;text-align:left}
+.card.sel{outline:3px solid #2e8b57;outline-offset:3px}
+.card .face{width:70px;aspect-ratio:1;align-self:center;background:#4a3fa0;box-shadow:0 0 0 2px #1f1a3a;position:relative;overflow:hidden}
+.card .face i{position:absolute;inset:14px 12px 0;background:var(--sk);border-radius:2px}
+.card .face i::before{content:'';position:absolute;left:0;right:0;top:-10px;height:16px;background:var(--hair)}
+.body{min-width:0}
+.hud-top{display:flex;justify-content:space-between;align-items:center;gap:6px;font:var(--fs-md)/1 var(--f-head)}
+.hud-top .nm{color:var(--pc);white-space:nowrap}
+.hud-top .nm small{font-size:.8em;color:var(--ink2)}
+.hud-top .lv{display:flex;align-items:center;gap:5px;font:var(--fs-xs)/1 var(--f-head);color:var(--ink2)}
+.gem{width:20px;height:18px;display:block;background:var(--gem);clip-path:polygon(20% 0,80% 0,100% 35%,50% 100%,0 35%)}
+.mid{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:8px;margin-top:4px}
+.mid b{font:400 34px/.8 var(--f-num)}
+.mid small{font:var(--fs-xs) var(--f-head);margin-left:4px;color:var(--ink2)}
+.spark{height:20px;background:linear-gradient(var(--pc),var(--pc)) 0 70%/100% 2px no-repeat;opacity:.8}
+.exp{display:flex;align-items:center;gap:9px;margin-top:5px}
+.exp .tag{font:var(--fs-xs)/1 var(--f-head);color:#ffe9a8;background:#6b4a14;padding:3px 4px}
+.exp .trk{flex:1;height:12px;background:#4a4868;position:relative;overflow:hidden}
+.exp .trk i{position:absolute;inset:0 auto 0 0;width:var(--w);background:linear-gradient(180deg,#a5d4ff 0 32%,#4aa8f8 32% 70%,#2b78c4 70%)}
+.exp .to{font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);white-space:nowrap}
+.stats{display:flex;justify-content:space-between;gap:8px;margin-top:6px;font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink2);white-space:nowrap}
+.stats b{font-weight:400}.up{color:#2a7a3a}.dn{color:#b3261e}
+
+/* ---- the new WORK button ---- */
+.wk{--u:1.5px;appearance:none;display:inline-flex;align-items:center;gap:5px;margin:0;cursor:pointer;text-decoration:none;
+  font:var(--fs-xs)/1 var(--f-head);letter-spacing:.02em;color:var(--ink);
+  background:#e4def5;border:2px solid var(--rule);box-shadow:inset 0 -3px 0 rgba(0,0,0,.14);padding:3px 6px 4px 4px;z-index:2}
+.wk svg{width:calc(13*var(--u));height:calc(12*var(--u));display:block;flex:none;shape-rendering:crispEdges;image-rendering:pixelated}
+.wk:hover,.wk:focus-visible{border-color:var(--accent);outline:none;background:#fff}
+.wk:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.wk:active{transform:translateY(1px)}
+.card.me .wk{background:var(--accent);color:#fff;border-color:#2b3590}
+.card.me .wk:hover{background:#5d6be0}
+
+/* A: a chip in the card's top row, between the name and the rank */
+.hud-top .wk{margin-left:auto;margin-right:6px}
+/* B: a small tab under the portrait, in the gap below the face */
+.vB .card .face-col{display:flex;flex-direction:column;align-items:center;gap:5px;align-self:center}
+.vB .wk{width:100%;justify-content:center;padding:3px 2px 4px}
+/* C: a floating tab on the card's top edge, to the right of centre */
+.vC .card{overflow:visible}
+.vC .wk{position:absolute;top:-14px;right:50px}
+.toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#2a2540;color:#fff;font:11px var(--f-head);padding:10px 14px;border:2px solid #ffd34d;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:1}
+</style></head>
+<body>
+<div class="bar"><span>WORK BUTTON PROTOTYPE</span>
+  <button data-show="all" aria-pressed="true">ALL</button><button data-show="A" aria-pressed="false">A</button><button data-show="B" aria-pressed="false">B</button><button data-show="C" aria-pressed="false">C</button>
+  <button id="every" aria-pressed="true">WORK ON EVERY CARD</button></div>
+<p class="note">Click a card to select it (as today). Click WORK to open <code>#work/&lt;player&gt;</code> directly, without selecting first. Your own card gets the filled button. Hover / Tab to see the focus states.</p>
+<div id="out"></div>
+<div class="toast" id="toast"></div>
+<script>
+// The real clipboard sprite from src/assets/icons/ui.js (rows + palette), outlined the same way, drawn as crisp rects.
+const rows=['...mMMMm...','.BBBMMMBBB.','.BPPPPPPPB.','.BPgPnnnPB.','.BPPPPPPPB.','.BPgPnnnPB.','.BPPPPPPPB.','.BPgPnnPPB.','.BPPPPPPPb.','.bBBBBBBBb.'];
+const pal={B:'#c58a4c',b:'#85552a',P:'#f8eed6',M:'#d6dbe6',m:'#8793aa',g:'#3aa862',n:'#7a6a56'};
+function icon(){const w=rows[0].length+2,h=rows.length+2,g=[];for(let y=0;y<h;y++){g.push([]);for(let x=0;x<w;x++){const r=rows[y-1]?.[x-1];g[y].push(r&&r!=='.'?pal[r]:null)}}
+  let s='<svg viewBox="0 0 '+w+' '+h+'" aria-hidden="true">';
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const c=g[y][x];const nb=[[0,-1],[-1,0],[1,0],[0,1]].some(([dx,dy])=>g[y+dy]?.[x+dx]);
+    if(c)s+='<rect x="'+x+'" y="'+y+'" width="1" height="1" fill="'+c+'"/>';else if(nb)s+='<rect x="'+x+'" y="'+y+'" width="1" height="1" fill="#2a2540"/>'}
+  return s+'</svg>'}
+const P=[
+ {id:'ada',name:'ADA',c:'#2e8b57',sk:'#d9a066',hair:'#c9e4ff',gem:'#e8a838',rk:'GOLD',lp:128,sp:'PLAT 12.2',xp:55,td:'▼9.9',tdc:'dn',wk:'▼37',wkc:'dn',sel:true},
+ {id:'ben',name:'BEN',c:'#b5481f',sk:'#d9a066',hair:'#6a4a2a',gem:'#e8a838',rk:'GOLD',lp:120,sp:'PLAT 20.1',xp:33,td:'▲13',tdc:'up',wk:'▲13',wkc:'up',me:true},
+ {id:'cleo',name:'CLEO',c:'#5a3fd0',sk:'#e0b088',hair:'#5a3a22',gem:'#c9803a',rk:'BRON',lp:68,sp:'SILV 21.5',xp:0,td:'▼0.7',tdc:'dn',wk:'▼6.2',wkc:'dn'},
+];
+const btn=(p)=>'<a class="wk" href="#work/'+p.id+'" data-work="'+p.id+'" title="'+(p.me?'Your work: daily LP, match history, what scored':p.name[0]+p.name.slice(1).toLowerCase()+"'s work and match history")+'" aria-label="'+(p.me?'Your work':p.name+"'s work")+'">'+icon()+'<span>WORK</span></a>';
+const card=(p,v)=>'<div class="card'+(p.me?' me':'')+(p.sel?' sel':'')+'" role="button" tabindex="0" style="--pc:'+p.c+';--sk:'+p.sk+';--hair:'+p.hair+';--gem:'+p.gem+'" data-card="'+p.id+'">'
+ +'<div class="face-col"><div class="face"><i></i></div>'+(v==='B'?btn(p):'')+'</div>'
+ +'<div class="body"><div class="hud-top"><span class="nm">'+p.name+(p.me?' <small>(you)</small>':'')+'</span>'+(v==='A'?btn(p):'')+'<span class="lv"><span class="gem"></span>'+p.rk+'</span></div>'
+ +'<div class="mid"><span><b>'+p.lp+'</b><small>LP</small></span><span class="spark"></span></div>'
+ +'<div class="exp"><span class="tag">EXP</span><span class="trk"><i style="--w:'+p.xp+'%"></i></span><span class="to">'+p.sp+'</span></div>'
+ +'<div class="stats"><span>TODAY <b class="'+p.tdc+'">'+p.td+'</b></span><span>THIS WK <b class="'+p.wkc+'">'+p.wk+'</b></span></div></div>'
+ +(v==='C'?btn(p):'')+'</div>';
+const T={A:'A: chip in the top row (recommended): reads with the name, nothing moves',B:'B: tab under the portrait: uses the empty space below the face',C:'C: tab hanging off the top edge: most visible, sits over the scene'};
+document.getElementById('out').innerHTML=['A','B','C'].map(v=>'<section class="variant v'+v+'" data-v="'+v+'"><h3>'+T[v]+'</h3><div class="row">'+P.map(p=>card(p,v)).join('')+'</div></section>').join('');
+const toast=document.getElementById('toast');let tt;const say=(m)=>{toast.textContent=m;toast.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>toast.classList.remove('on'),1600)};
+document.addEventListener('click',(e)=>{const w=e.target.closest('[data-work]');if(w){e.preventDefault();e.stopPropagation();say('→ opens #work/'+w.dataset.work+' (no card selection)');return}
+  const c=e.target.closest('[data-card]');if(c)say('card selected → player panel for '+c.dataset.card)});
+document.querySelectorAll('[data-show]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-show]').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  document.querySelectorAll('.variant').forEach(s=>s.hidden=b.dataset.show!=='all'&&s.dataset.v!==b.dataset.show)});
+const ev=document.getElementById('every');ev.onclick=()=>{const on=ev.getAttribute('aria-pressed')!=='true';ev.setAttribute('aria-pressed',on);
+  document.querySelectorAll('.card:not(.me) .wk').forEach(w=>w.style.display=on?'':'none')};
+</script></body></html>

@@ -1,0 +1,33 @@
+:root { color-scheme: dark; --bg: #1c1b24; --panel: #25242f; --ink: #e9e6f2; --dim: #9a96ad; --line: #3a3849; --acc: #ffb454; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+a { color: var(--acc); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+#bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 8px 16px; background: #14131bee; border-bottom: 1px solid var(--line); backdrop-filter: blur(6px); }
+#bar b { font-size: 14px; margin-right: 6px; }
+#bar nav, #bar .ctl { display: flex; gap: 10px; align-items: center; }
+#bar .ctl > span { color: var(--dim); }
+#bar button { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 3px; padding: 1px 8px; cursor: pointer; }
+#bar button[aria-pressed="true"] { border-color: var(--acc); color: var(--acc); }
+
+main { padding: 8px 16px 64px; }
+section { margin-top: 24px; }
+section > h2 { margin: 0 0 4px; font-size: 16px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+section > h2 small { color: var(--dim); font-weight: normal; margin-left: 8px; }
+h3 { margin: 18px 0 6px; font-size: 13px; color: var(--dim); font-weight: normal; text-transform: uppercase; letter-spacing: .06em; }
+
+.grid { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px 10px; }
+
+/* neutral checkerboard behind every icon */
+.stage { position: relative; display: inline-block; vertical-align: top; line-height: 0; }
+.checker .stage { background: conic-gradient(#8a8a92 25%, #75757d 0 50%, #8a8a92 0 75%, #75757d 0) 0 0 / 16px 16px; }
+.dark .stage { background: #0c0b12; }
+.light .stage { background: #e9e6ee; }
+.stage canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.tile { text-align: center; }
+.tile .name { color: var(--dim); font-size: 11px; margin-top: 3px; }
+.rar { border-width: 2px; }
+.empty { width: 96px; height: 96px; display: grid; place-items: center; text-align: center; color: var(--dim); font-size: 11px; background: repeating-linear-gradient(45deg, #2d2b3a 0 6px, #25242f 6px 12px); line-height: 1.2; padding: 6px; }
+.err { color: #ff7a7a; white-space: pre-wrap; }

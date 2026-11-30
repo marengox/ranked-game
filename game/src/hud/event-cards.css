@@ -1,0 +1,21 @@
+/* Event cards (src/hud/event-cards.js): a stack at the top of the stage's free middle, over the 3D canvas, outside the HUD root. */
+#event-cards{position:fixed;z-index:4;left:calc(var(--edge) + clamp(250px,20.5vw,340px) + var(--gap));right:calc(var(--side) + var(--edge) * 2);top:calc(var(--edge) + 4px);
+  display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+#event-cards:empty{display:none}
+.ec{pointer-events:auto;cursor:pointer;appearance:none;text-align:left;font:inherit;color:var(--ink);background:var(--panel-solid,var(--panel));border:3px solid var(--pc,var(--rule));
+  box-shadow:4px 4px 0 rgba(0,0,0,.4);display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"who kind lp" "title title lp";gap:4px 10px;align-items:center;
+  min-width:min(340px,100%);max-width:min(440px,100%);padding:8px 12px 9px;animation:ec-in .22s steps(4)}
+.ec:hover,.ec:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.ec.out{opacity:0;transform:translateY(-8px);transition:opacity .2s steps(3),transform .2s steps(3)}
+.ec-who{grid-area:who;font:clamp(9px,1.3vh,12px)/1 var(--f-head);color:var(--pc)}
+.ec-kind{grid-area:kind;justify-self:start;font:clamp(9px,1.3vh,12px)/1 var(--f-head);color:var(--panel-solid,#000);background:var(--pc);padding:4px 6px}
+.ec-title{grid-area:title;font:500 clamp(15px,2.1vh,19px)/1.2 var(--f-body);color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ec-lp{grid-area:lp;font:400 clamp(30px,4.6vh,44px)/.85 var(--f-num);color:var(--up);white-space:nowrap}
+.ec-lp small{font:clamp(9px,1.2vh,11px) var(--f-head);color:var(--ink2);margin-left:4px}
+.ec.mate{min-width:min(280px,100%);max-width:min(340px,100%);padding:5px 9px 6px;gap:2px 8px;border-width:2px;opacity:.94}
+.ec.mate .ec-who,.ec.mate .ec-kind{font-size:clamp(8px,1.1vh,10px)}
+.ec.mate .ec-title{font-size:clamp(14px,1.8vh,16px)}
+.ec.mate .ec-lp{font-size:clamp(22px,3.4vh,32px)}
+.ec-more{margin:0;font:clamp(8px,1.1vh,10px)/1 var(--f-head);color:var(--ink2);background:var(--panel-solid,var(--panel));padding:6px 8px}
+@keyframes ec-in{from{opacity:0;transform:translateY(-14px)}}
+@media (prefers-reduced-motion:reduce){.ec{animation:none}.ec.out{transition:none}}

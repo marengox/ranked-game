@@ -1,0 +1,227 @@
+/* The HUD: structure and behaviour shared by every season. Each season's look (frames, palette, tracks, pills) is
+   a set of variables plus a few rules in themes/<theme>.css, selected by <html data-art="haunted|glacier|meadow|volcano">
+   and <html data-theme="dark|light">. The 3D canvas fills the viewport; panels sit on the edges and leave the
+   middle of the stage free. The page never scrolls; only .scroll lists do. */
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-font-smoothing:none}
+:root{
+  --f-head:'Press Start 2P',ui-monospace,monospace;--f-num:'VT323',ui-monospace,monospace;--f-body:'Pixelify Sans',ui-monospace,monospace;
+  --s:3px;--gap:10px;--edge:12px;--side:clamp(264px,21.5vw,370px);--cards-h:clamp(112px,15.6vh,150px);
+  --fs-xs:clamp(8px,1.1vh,11px);--fs-sm:clamp(9px,1.25vh,12px);--fs-md:clamp(10px,1.5vh,14px);
+  --frame-slice:4;--frame-fill:stretch;
+}
+@media (min-height:860px){:root{--s:4px}}
+#scene{position:fixed;inset:0;width:100%;height:100%;display:block;outline:none}
+#scene.pick{cursor:pointer}
+.hud{position:fixed;inset:0;pointer-events:none;z-index:2}
+.hud>*{pointer-events:none}
+.hud .box,.hud a,.hud button,.hud .scroll{pointer-events:auto}
+.px{display:block;width:100%;height:100%;image-rendering:pixelated}
+.scroll{overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:var(--rule) transparent}
+.pface{display:block;width:100%;height:100%}
+.count{font-variant-numeric:tabular-nums}
+[hidden]{display:none!important}
+
+/* panel */
+.box{position:relative;color:var(--ink);background:var(--panel);background-clip:padding-box;border:var(--bw) solid transparent;
+  border-image:var(--frame) var(--frame-slice) / var(--bw) var(--frame-fill);image-rendering:pixelated;box-shadow:var(--box-shadow,none);padding:var(--pad-y,5px) var(--pad-x,8px);min-height:0;overflow:hidden}
+.mh{display:flex;justify-content:space-between;gap:8px;font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);margin:2px 0 clamp(4px,.9vh,8px)}
+
+/* the leader header: season on the left, the week and when it closes on the right; the right side wraps into two lines (never mid-phrase) when a theme's thick frame or the closing time leaves too little room */
+.c-lead .mh{flex-wrap:wrap;gap:3px 8px;line-height:1.15}
+.c-lead .mh>span{white-space:nowrap}
+.c-lead .mh .wk{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:3px 8px;margin-left:auto}
+
+/* layout */
+.h-left{position:absolute;left:var(--edge);top:var(--edge);bottom:calc(var(--cards-h) + var(--edge) * 2);width:clamp(250px,20.5vw,340px);display:flex;flex-direction:column;gap:var(--gap);min-height:0}
+.h-boss{flex:none;cursor:pointer;text-align:left;font:inherit;color:inherit;appearance:none;display:block}
+.h-sel{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:hud-in .18s steps(3)}
+.h-players{position:absolute;left:var(--edge);right:calc(var(--side) + var(--edge) * 2);bottom:var(--edge);height:var(--cards-h);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--gap)} /* one column per player */
+.h-side{position:absolute;right:var(--edge);top:var(--edge);bottom:var(--edge);width:var(--side);display:grid;grid-template-rows:auto minmax(0,1.15fr) minmax(0,1fr);gap:var(--gap);min-height:0}
+.h-msg{position:absolute;left:var(--edge);right:calc(var(--side) + var(--edge) * 2);bottom:calc(var(--cards-h) + var(--edge) * 2);display:flex;justify-content:center}
+.h-msg .box{max-width:min(720px,100%);font:500 clamp(15px,2.4vh,24px)/1.35 var(--f-body);padding:clamp(6px,1.2vh,12px) 22px}
+.h-msg p{margin:0}
+@keyframes hud-in{from{opacity:0;transform:translateX(-12px)}}
+
+/* the nav: the top of the left column, above the boss plate, at its width */
+.h-nav{flex:none;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 6px;padding:3px 6px;font:var(--fs-xs)/1 var(--f-head)}
+.h-nav a,.h-nav button{font:inherit;color:var(--ink);background:none;border:0;padding:8px 8px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.h-nav a:hover,.h-nav button:hover,.h-nav a:focus-visible,.h-nav button:focus-visible{color:var(--accent);outline:none;text-decoration:underline}
+.h-nav .brand{color:var(--ink2);flex:1 1 auto;justify-content:center}
+.h-nav .h-info{--u:2px;flex:none;padding:4px 6px;margin-left:auto;line-height:0;border:2px solid transparent}
+.h-nav .h-info:hover,.h-nav .h-info:focus-visible{border-color:var(--accent);text-decoration:none}
+.h-nav .h-info .ui-ic{display:block}
+.h-nav::before{content:"";flex:none;width:40px} /* as wide as the rule-book button, so the name stays centred */
+.h-nav .h-info .px{width:100%;height:100%}.h-nav .brand b{color:var(--ink);font-weight:400}
+.h-nav .brand .logo{width:16px;height:16px;object-fit:contain;image-rendering:auto}
+.h-nav .brand .mark{width:10px;height:10px;background:var(--brand,var(--accent));transform:rotate(45deg)}
+.h-nav .demo{color:var(--accent);white-space:nowrap}
+.h-nav .sep{width:2px;height:14px;background:var(--rule);opacity:.7}
+
+/* boss plate */
+.h-boss{width:100%}
+.hud-top{display:flex;justify-content:space-between;align-items:center;gap:6px;font:var(--fs-md)/1 var(--f-head)}
+.hud-top .lv{display:flex;align-items:center;gap:5px;font:var(--fs-xs)/1 var(--f-head);color:var(--ink2)}
+.gem{width:20px;height:22px;flex:none;display:block}
+.gem .px{width:100%;height:100%}
+.hp{display:flex;align-items:center;gap:6px;margin-top:clamp(3px,.7vh,7px)}
+.hp .tag{font:var(--fs-xs)/1 var(--f-head);color:var(--tag-ink);background:var(--tag-bg);padding:3px 4px;box-shadow:var(--tag-shadow)}
+.hp .trk{flex:1;position:relative;height:clamp(8px,1.2vh,12px);background:var(--trk-bg);box-shadow:var(--trk-ring);overflow:hidden}
+.hp .trk::after{content:'';position:absolute;inset:0;background:var(--trk-cells);pointer-events:none}
+.hp .trk i{position:absolute;inset:0 auto 0 0;width:0;background:linear-gradient(180deg,color-mix(in srgb,var(--hpc) 45%,#fff) 0 32%,var(--hpc) 32% 70%,color-mix(in srgb,var(--hpc) 70%,#000) 70%);transition:width 1.4s steps(24) .2s}
+.ready .hp .trk i{width:var(--w)}
+/* the boss's HP: a heart for every hero still to strike */
+.hearts{display:inline-flex;gap:3px;flex:none}
+.hearts .heart{width:clamp(18px,2.9vh,26px);height:clamp(16px,2.6vh,24px)}
+.hp .state{font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink)}
+.st-beaten .hp .state{color:var(--up)}.st-lost .hp .state{color:var(--dn)}
+.st-beaten .hearts,.st-lost .hearts{opacity:.9}
+.hud-sub{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:3px 10px;margin-top:5px;font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink2)}
+.hud-sub>*{white-space:nowrap}
+.hud-sub b{font-weight:400;color:var(--up)}
+.goal{margin:6px 0 0;font:500 clamp(12px,1.7vh,16px)/1.2 var(--f-body);color:var(--ink);overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2} /* wraps to two lines; the full goal is the tooltip */
+
+/* player cards */
+.h-card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 9px;align-content:center;cursor:pointer;text-align:left;font:inherit;color:inherit;appearance:none;width:100%}
+.h-card:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.h-card .fcol{grid-row:1;align-self:center;display:flex;flex-direction:column;align-items:stretch;gap:clamp(3px,.6vh,6px);width:clamp(44px,8.2vh,70px)}
+.h-card .face{width:100%;aspect-ratio:1;position:relative;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
+/* WORK: a link under the portrait that opens #work/<player> straight away; the player's own card has it filled */
+.h-work{--u:1px;display:flex;align-items:center;justify-content:center;gap:4px;padding:3px 2px 4px;text-decoration:none;cursor:pointer;
+  font:var(--fs-xs)/1 var(--f-head);color:var(--ink);background:color-mix(in srgb,var(--panel-solid) 88%,#000);border:2px solid var(--rule);box-shadow:inset 0 -2px 0 rgba(0,0,0,.2)}
+html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 94%,#fff);box-shadow:inset 0 -2px 0 rgba(0,0,0,.14)}
+.h-work .ui-ic{display:block;flex:none}.h-work .ui-ic .px{width:100%;height:100%}
+.h-work>span:not(.ui-ic){white-space:nowrap}
+.h-work:hover,.h-work:focus-visible{border-color:var(--accent);outline:none}
+.h-work:focus-visible{box-shadow:0 0 0 2px var(--accent)}
+.h-work:active{transform:translateY(1px)}
+.h-card.me .h-work{color:var(--panel-solid);background:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,#000)}
+.h-card .body{min-width:0}
+.h-card .hud-top>span:first-child{color:var(--pc)}
+.hud-mid{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:8px;margin-top:clamp(2px,.5vh,5px)}
+.hud-mid b{font:400 clamp(22px,3.5vh,34px)/.8 var(--f-num)}
+.hud-mid small{font:var(--fs-xs) var(--f-head);margin-left:4px;color:var(--ink2)}
+.hud-mid .pspark{height:clamp(14px,2.3vh,22px);--chart-px:2;--spark:var(--pc)}
+.hp.exp{gap:9px;margin-top:clamp(3px,.6vh,6px)}
+.hp.exp .to{font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);white-space:nowrap}
+.hud-stats{display:flex;justify-content:space-between;gap:8px;margin:clamp(3px,.6vh,6px) 0 0;font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink2);white-space:nowrap}
+.hud-stats b{font-weight:400;color:var(--ink)}
+.hud-stats .placing{color:var(--accent)}
+.hud-stats b.up,.up{color:var(--up)}.hud-stats b.dn,.dn{color:var(--dn)}
+.h-card:hover,.h-card.hover,.h-card.on,.h-boss:hover,.h-boss.hover,.h-boss.on{filter:brightness(1.08)}
+.h-card.on,.h-boss.on{outline:3px solid var(--accent);outline-offset:2px}
+.h-card.me .hud-top>span:first-child::after{content:' (you)';font-size:.8em;color:var(--ink2)}
+.face-tile{width:100%;height:100%;display:flex;align-items:center;justify-content:center;font:clamp(14px,2.6vh,24px)/1 var(--f-head);color:#fff;background:var(--pc);box-shadow:inset 0 0 0 2px rgba(0,0,0,.45),inset 0 3px 0 rgba(255,255,255,.25)}
+
+/* leader */
+.lead-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center}
+.lead-face{height:clamp(40px,7.4vh,64px);aspect-ratio:1;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
+.lead-name{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2)}
+.lead-lp{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;font:var(--fs-xs)/1 var(--f-head)}
+/* the rank wraps under the LP as a whole when a long name (CHALLENGER) and a three-digit LP don't fit */
+.lead-rank{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.lead-lp b{font:400 clamp(28px,4.8vh,46px)/.8 var(--f-num);align-self:baseline}
+.lead-vs{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px;font:var(--fs-xs)/1.3 var(--f-head)}
+.lead-vs b{font-weight:400;color:var(--up)}
+
+/* chart: the season LP chart (src/hud/charts.js). VT323 like the tools panel's chart: narrow, so the labels stay legible at this size */
+.c-chart{display:flex;flex-direction:column}
+.c-chart .pchart{--chart-px:2;flex:1;font:clamp(14px,2.1vh,20px)/1 var(--f-num);padding:2px 2px 0;color:var(--ink2)}
+.pc-plot{box-shadow:var(--plot-ring,none)}
+.pc-x span.open{opacity:.55}
+.pc-hair{color:var(--accent);opacity:.7}
+.pc-tip{background:var(--tip-bg,var(--panel-solid));color:var(--ink);border:2px solid var(--tip-edge,var(--rule));padding:3px 7px 4px;font:clamp(14px,2vh,19px)/1.2 var(--f-num);box-shadow:4px 4px 0 rgba(0,0,0,.35)}
+.pc-tip b{display:block;font-weight:400;margin-bottom:2px;color:var(--ink)}
+.pc-tip b em{font-style:normal;color:var(--ink2)}
+.pc-tip i{font-style:normal;min-width:3em;text-align:right;color:var(--ink2)}
+.pc-tip i.up{color:var(--up)}.pc-tip i.dn{color:var(--dn)}
+.pchart{position:relative;display:grid;grid-template-columns:var(--gem-w,12px) minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;column-gap:4px;row-gap:5px;min-height:0}
+/* the rank gems left of the plot: whole-pixel scale (--gem-w = 12 sprite px x 1 or 2), tops set in px by charts.js */
+.pc-y{position:relative}
+.pc-y span{position:absolute;right:0;width:var(--gem-w,12px);line-height:0}
+.pc-y .px{display:block;width:100%;height:auto;aspect-ratio:12/11}
+/* the colour key in the panel's header row: a tiny square in the line colour + the name */
+.c-chart .mh{white-space:nowrap;gap:6px}
+.pc-key{display:flex;gap:6px;align-items:center;white-space:nowrap}
+.pc-key>span{display:inline-flex;align-items:center;gap:2px;color:var(--ink2)}
+.pc-key i{display:block;width:5px;height:5px;flex:none}
+.pc-plot{position:relative;min-width:0;min-height:0;cursor:crosshair}
+.pc-svg{position:absolute;inset:0}.pc-svg svg{display:block}
+.pc-x{position:relative;height:1.1em}
+.pc-x span{position:absolute;transform:translateX(-50%);white-space:nowrap;top:0}
+.pc-hair{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;visibility:hidden;pointer-events:none;background:currentColor}
+.pc-hair.on{visibility:visible}
+.pc-dots{position:absolute;inset:0;pointer-events:none}
+.pc-dots span{position:absolute;width:8px;height:8px;margin:-4px 0 0 -4px;box-shadow:0 0 0 2px var(--chart-bg)}
+.pc-tip{position:absolute;visibility:hidden;pointer-events:none;z-index:5;white-space:nowrap}
+.pc-tip.on{visibility:visible}
+.pc-tip div{display:flex;justify-content:space-between;gap:8px}
+.pspark{position:relative;min-width:0}.pspark svg{display:block}
+
+/* this week's items */
+.c-moves{display:flex;flex-direction:column}
+.c-moves ul{list-style:none;margin:0;padding:0 6px 0 0;flex:1;scroll-snap-type:y mandatory} /* whole rows only: hud.js sizes the list to a whole number of rows */
+.c-moves li{scroll-snap-align:start}
+.c-moves li{display:grid;grid-template-columns:8px minmax(0,1fr) auto 3.7em;grid-template-areas:"cur who pill pp" ". title title title";gap:1px 5px;align-items:center;padding:3px 0 4px;font:500 clamp(13px,1.9vh,17px)/1.1 var(--f-body);border-bottom:var(--row-line)}
+.c-moves li .cur{grid-area:cur;visibility:hidden;color:var(--accent);font-size:10px}
+.c-moves li:first-child .cur{visibility:visible;animation:blink .8s steps(2) infinite}
+.c-moves .who{grid-area:who;font:var(--fs-xs)/1 var(--f-head);color:var(--pc);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-moves .t{grid-area:title;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.c-moves .pill{grid-area:pill;padding:3px 0}
+.c-moves .pp{grid-area:pp;font:var(--fs-sm) var(--f-head);text-align:right;white-space:nowrap}
+.c-moves .none{padding:10px 0;color:var(--ink2);font:var(--fs-xs)/1.5 var(--f-head)}
+.pill{width:5.3em;text-align:center;font:var(--fs-xs)/1 var(--f-head);color:var(--tx,#fff);text-shadow:1px 1px 0 rgba(0,0,0,.45);background:var(--tc);padding:5px 0;box-shadow:var(--pill-shadow);
+  clip-path:polygon(var(--s) 0,calc(100% - var(--s)) 0,calc(100% - var(--s)) var(--s),100% var(--s),100% calc(100% - var(--s)),calc(100% - var(--s)) calc(100% - var(--s)),calc(100% - var(--s)) 100%,var(--s) 100%,var(--s) calc(100% - var(--s)),0 calc(100% - var(--s)),0 var(--s),var(--s) var(--s))}
+@keyframes blink{50%{opacity:0}}
+
+/* selection panels (src/hud/player-panel.js, boss-panel.js) */
+.sel{overflow:hidden;display:flex;flex-direction:column;gap:8px}
+.sel .head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
+.sel .face{width:clamp(44px,8vh,64px);aspect-ratio:1}
+.sel h2{margin:0;font:var(--fs-md)/1.2 var(--f-head);color:var(--pc,var(--ink))}
+.sel .sub{margin:4px 0 0;font:var(--fs-xs)/1.3 var(--f-head);color:var(--ink2)}
+.sel .close{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2);background:none;border:0;cursor:pointer;padding:6px}
+.sel .close:hover,.sel .close:focus-visible{color:var(--accent);outline:none}
+.sel .head-btns{display:flex;align-items:center}
+.sel .head-btns .close{padding:6px 5px}
+.sel dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;margin:0;font:var(--fs-xs)/1.2 var(--f-head)}
+.sel dt{color:var(--ink2)}.sel dd{margin:0;text-align:right}
+.sel .scroll{flex:1;display:flex;flex-direction:column;gap:10px;padding-right:4px}
+.sel .link{display:inline-block;font:var(--fs-xs)/1.3 var(--f-head);color:var(--accent);text-decoration:none;padding:6px 0}
+.sel .link:hover,.sel .link:focus-visible{text-decoration:underline;outline:none}
+.sel .goal{display:block}
+.heroes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:7px}
+.heroes li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;font:var(--fs-xs)/1.2 var(--f-head)}
+.heroes li>span:first-child{color:var(--pc)}
+.heroes .bar{grid-column:1 / -1;height:7px;background:var(--trk-bg);box-shadow:var(--trk-ring);position:relative}
+.heroes .bar i{position:absolute;inset:0 auto 0 0;background:var(--pc)}
+.heroes .bar s{position:absolute;top:-2px;bottom:-2px;width:2px;background:var(--ink)}
+.heroes .tick{color:var(--up)}
+.goals li{--pc:var(--ink)}
+.goals .g-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.goals .bar i{background:var(--accent,#e2484a)}
+.goals li.won .bar i{background:var(--up)}
+.goals small{grid-column:1 / -1;color:var(--ink2);font:var(--fs-xs)/1.25 var(--f-head);opacity:.9}
+.st-idle .hp .state{color:var(--ink2)}
+.mount{border:2px dashed var(--rule);padding:10px;color:var(--ink2);font:var(--fs-xs)/1.5 var(--f-head);text-align:center}
+.boss-art{width:clamp(48px,9vh,72px);aspect-ratio:1}
+
+/* name tags that follow the 3D characters (labels.js) */
+#tags{position:fixed;inset:0;pointer-events:none;z-index:1;overflow:hidden}
+/* Readable against the scene in every theme: big pixel type in the plain ink colour on the solid panel colour, the player's colour as a thick bar on the left, a hard dark edge and a drop shadow to lift the tag off the stage. */
+.h-tag{position:absolute;left:0;top:0;display:flex;align-items:center;gap:6px;padding:6px 9px 6px 7px;white-space:nowrap;font:var(--fs-md)/1 var(--f-head);letter-spacing:.04em;color:var(--ink);background:var(--panel-solid);border-left:5px solid var(--pc);box-shadow:0 0 0 2px var(--tag-edge,#0a0810),0 0 0 4px var(--ink),4px 6px 0 4px rgba(0,0,0,.5);will-change:transform}
+.h-tag .gem{width:18px;height:20px}
+.h-tag.boss{padding:7px 11px;border-left-color:var(--ink)}
+.h-tag.on{box-shadow:0 0 0 2px var(--tag-edge,#0a0810),0 0 0 5px var(--accent),4px 6px 0 5px rgba(0,0,0,.5)}
+
+/* states */
+.h-state{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.h-state .box{pointer-events:auto;max-width:440px;text-align:center;padding:18px 22px}
+.h-state h1{margin:0 0 10px;font:var(--fs-md)/1.4 var(--f-head)}
+.h-state p{margin:0 0 12px;font:500 17px/1.4 var(--f-body)}
+.h-state a{color:var(--accent)}
+.loading{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:var(--fs-sm)/1 var(--f-head);color:var(--ink2);background:var(--page)}
+.loading::after{content:'';display:inline-block;width:1.4em;text-align:left;animation:dots 1s steps(4) infinite}
+@keyframes dots{0%{content:''}25%{content:'.'}50%{content:'..'}75%{content:'...'}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.ready .hp .trk i{width:var(--w)}}
