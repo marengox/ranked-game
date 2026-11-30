@@ -13,7 +13,8 @@ Framework files (ask in the project channel before changing them): `registry.js`
 
 ## Discovery and enabling
 
-- `registry.js` imports every subfolder that has an `index.js` (there is no list to edit). Order: github, google, x,
+- `registry.js` imports every subfolder that has an `index.js` (there is no list to edit; a shared folder without
+  `index.js`, like `social/`, is skipped). Order: github, google, x,
   linkedin, slack, then the rest alphabetically.
 - Each connector gets a boolean setting `connectors.<id>.enabled` (default `false`). A disabled connector registers no
   sources, jobs, feed, enrich or webhook (`/hooks/<id>` answers 404) and is hidden from the user dashboard. Its
@@ -48,13 +49,14 @@ export default {
   user: null,
   // OAuth2 authorization code + PKCE, per user. The client is the connector's `clientId` setting and `clientSecret`
   // secret, unless client(ctx) -> { clientId, clientSecret } says otherwise.
-  //   { kind: 'oauth', provider: 'Google', authorizeUrl, tokenUrl, scopes: ['openid', 'email', ...],
+  //   { kind: 'oauth', provider: 'Google', authorizeUrl, tokenUrl, scopes: ['openid', 'email', ...],   // or scopes(ctx) -> []
   //     extraParams: { access_type: 'offline', prompt: 'consent' }, scopeSeparator: ' ',
   //     client(ctx) { ... },                                       // optional
   //     async profile(ctx, tokens) { return { externalId, label, email, name }; } }   // optional, after the exchange
   // A handle the player declares (e.g. a GitHub login), matched by the connector:
   //   { kind: 'identity', field: 'github', label: 'GitHub login', placeholder: 'ada-l',
   //     validate(value) { return null; },                          // optional: problem text or null
+  //     privacy: 'What Ranked reads with it',                      // optional, shown on the user dashboard
   //     fromSignIn: 'github',                                      // optional: offer "use my GitHub sign-in"
   //     async resolve(ctx, { subject, email }) { return 'ada-l'; } }   // sign-in identity -> handle
 
@@ -62,7 +64,7 @@ export default {
 
   // engine/sources.js registry: key prefix -> handler(payload, { key }) returning {} when done, or
   // { retryAt } / { waitingCount } / { failed } to be retried. Prefixes are global: github, direct (GitHub);
-  // gmail, calendar, claims, drive, attendance (Google); social (X, LinkedIn).
+  // gmail, calendar, claims, drive, attendance (Google); x (X); linkedin (LinkedIn).
   sources(ctx) { return { github: async (payload) => ({}) }; },
   reconcile(ctx) { return [['github:scan', {}]]; },   // what a full reconcile pass requests: [[key, payload]]
 
@@ -114,7 +116,7 @@ The framework builds one context per enabled connector (rebuilt when an admin ch
 | `company` | `{ name, description, timezone, domains }` |
 | `store`, `judge` | the engine's Store, and its judge (null without AI keys or outside the engine loop) |
 | `players()` | active players `[{ id, name, email, lane, userId, identities }]` |
-| `identities(field)` | `Map` lowercase handle -> player id, from `players.identities[field]` and identity connections |
+| `identities(field)` | async: `Map` lowercase handle -> player id, from `players.identities[field]` and identity connections |
 | `connections()` | this connector's connections `[{ userId, playerId, externalId, label, email, profile, scopes, status, lastSyncAt, lastError }]` (no tokens) |
 | `connection(userId)` | the same row plus `{ accessToken, tokens }`, refreshed first when it expires within a minute; null when not connected. A failed refresh marks it `error` and throws |
 | `markConnection(userId, { error, syncedAt })` | record a per-user sync result (shown on the user's dashboard); no error clears the last one |

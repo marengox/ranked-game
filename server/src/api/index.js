@@ -6,5 +6,6 @@ import { adminRoutes } from './admin.js';
 import { brandingRoutes } from './branding.js';
 import { aiRoutes } from './ai.js';
 import { playRoutes } from './play.js';
+import { connectorRoutes } from './connectors.js';
 
-export const routeModules = [setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes];
+export const routeModules = [setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, connectorRoutes];
