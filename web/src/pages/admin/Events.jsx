@@ -5,7 +5,7 @@ import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast }
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-');
 const pts = (n) => (n > 0 ? `+${n}` : String(n));
 
-function Detail({ id, tiers, onChanged }) {
+function Detail({ id, tiers, onChanged, onClose }) {
   const { data, error, loading, set, reload } = useResource(`/api/admin/events/${id}`);
   const toast = useToast();
   const [tier, setTier] = useState('');
@@ -33,7 +33,7 @@ function Detail({ id, tiers, onChanged }) {
   const f = actError?.fields ?? {};
   return (
     <Card title={e.title} description={`${e.playerName ?? 'Unknown player'} · ${e.kind}${e.stage ? ` (${e.stage})` : ''} · ${when(e.at)} · week ${e.week}`}
-      actions={<Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={reload}>Refresh</Button>}>
+      actions={<div className="row"><Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={reload}>Refresh</Button><Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={onClose}>Close</Button></div>}>
       <div className="stack">
         <div className="row">
           <Badge tone="accent">{e.tierLabel ?? 'no tier'}</Badge> <strong>{pts(e.points)} points</strong>
@@ -204,6 +204,7 @@ export default function Events() {
               </Field>
             </div>
           </Card>
+          {selected && <Detail id={selected} tiers={tiers} onChanged={() => { reload(); disputes.reload(); }} onClose={() => setSelected(null)} />}
           {error ? <ErrorNote error={error} /> : loading && !data ? <Loading /> : (
             <Card title={filters.view === 'scored' ? 'Scored events' : 'Not scored'}>
               {data.events.length === 0 ? <p className="muted">No events match.</p> : (
@@ -211,12 +212,12 @@ export default function Events() {
                   <thead><tr><th>When</th><th>Player</th><th>Kind</th><th>Event</th><th>Tier</th><th className="right">Points</th></tr></thead>
                   <tbody>
                     {data.events.map((e) => (
-                      <tr key={e.id} onClick={() => setSelected(e.id)} style={{ cursor: 'pointer' }} className={selected === e.id ? 'selected' : ''}>
+                      <tr key={e.id} onClick={() => { setSelected(e.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }} style={{ cursor: 'pointer' }} className={selected === e.id ? 'selected' : ''}>
                         <td className="nowrap small">{when(e.at)}</td>
                         <td>{e.playerName ?? '-'}</td>
                         <td>{e.kind}{e.stage ? ` · ${e.stage}` : ''}</td>
                         <td>{e.title} {e.overridden && <Badge tone="warn">changed</Badge>} {e.dispute?.status === 'open' && <Badge tone="warn">disputed</Badge>}</td>
-                        <td>{e.tierLabel ?? '-'}</td>
+                        <td>{e.tierLabel ?? (e.size ? `size ${e.size}` : '-')}</td>
                         <td className="right">{pts(e.points)}</td>
                       </tr>
                     ))}
@@ -229,7 +230,6 @@ export default function Events() {
               </div>
             </Card>
           )}
-          {selected && <Detail id={selected} tiers={tiers} onChanged={() => { reload(); disputes.reload(); }} />}
         </>
       )}
     </div>

@@ -28,7 +28,7 @@ async function evaluatorFor(ctx) {
 // What a player sees of their own event: no gate answers or evidence, just what scored and why.
 const mine = (e) => ({
   id: e.id, kind: e.kind, title: e.title, url: e.url, at: e.at, week: e.week, points: e.points, tier: e.tier, tierLabel: e.tierLabel,
-  rationale: e.rationale, stage: e.stage, overridden: e.overridden, reverted: e.reverted, dispute: e.dispute,
+  rationale: e.rationale, stage: e.stage, size: e.size, overridden: e.overridden, reverted: e.reverted, dispute: e.dispute,
 });
 
 export const eventRoutes = [

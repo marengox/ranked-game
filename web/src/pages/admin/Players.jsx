@@ -8,7 +8,7 @@ const label = (m) => (m.name ? `${m.name} (${m.email})` : m.email);
 function Identities({ identities }) {
   const entries = Object.entries(identities ?? {}).filter(([, v]) => v !== null && v !== '' && !(Array.isArray(v) && !v.length));
   if (!entries.length) return <span className="muted small">none yet</span>;
-  return <span className="row">{entries.map(([k, v]) => <Badge key={k}>{k}: {Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v)}</Badge>)}</span>;
+  return <div className="small">{entries.map(([k, v]) => <div key={k}><span className="muted">{k}</span> {Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v)}</div>)}</div>;
 }
 
 function EditRow({ player, members, lanes, onSave, onCancel }) {
@@ -129,7 +129,7 @@ export default function Players() {
                     <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</Button>
                     <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" disabled={i === data.players.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</Button>
                   </td>
-                  <td><strong>{p.name}</strong> {!p.active && <Badge tone="warn">inactive</Badge>}<div className="muted small">{p.id} · {p.events} ledger entries</div></td>
+                  <td><strong>{p.name}</strong> {!p.active && <Badge tone="warn">inactive</Badge>}<div className="muted small" title={`${p.events} ledger entries`}>{p.id}</div></td>
                   <td>{p.email ?? <span className="muted small">not linked</span>}</td>
                   <td>{p.lane}</td>
                   <td className="small">{p.activeFrom || p.activeUntil ? `${p.activeFrom ?? '…'} to ${p.activeUntil ?? '…'}` : <span className="muted">always</span>}</td>

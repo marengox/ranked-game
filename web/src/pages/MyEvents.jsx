@@ -28,7 +28,7 @@ function Event({ event, onDisputed }) {
       <div className="stack" style={{ flex: 1 }}>
         <div>
           <strong>{event.url ? <a href={event.url} target="_blank" rel="noreferrer">{event.title}</a> : event.title}</strong>
-          {' '}<Badge tone="accent">{event.tierLabel ?? event.kind}</Badge> <span className="muted small">{pts(event.points)} points · {event.kind} · {when(event.at)}</span>
+          {' '}<Badge tone="accent">{event.tierLabel ?? (event.size ? `size ${event.size}` : event.kind)}</Badge> <span className="muted small">{pts(event.points)} points · {event.kind} · {when(event.at)}</span>
           {event.overridden && <> <Badge>changed by an admin</Badge></>}
         </div>
         {event.rationale && <div className="small">{event.rationale}</div>}

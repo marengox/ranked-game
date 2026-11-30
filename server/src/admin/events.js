@@ -203,7 +203,7 @@ export async function applyTier(db, id, { tier, reason, source = 'override', act
     const stamp = new Date(now).toISOString();
     const ledgerRef = delta !== 0 ? `${key}@${source === 'override' ? 'admin' : source}@${stamp}` : null;
     if (ledgerRef) {
-      await s.award({ player: event.player, eventAt: event.at, points: delta, kind: 'override', ref: ledgerRef, note: `${event.tierLabel ?? 'Unscored'} → ${target.label}` });
+      await s.award({ player: event.player, eventAt: event.at, points: delta, kind: 'override', ref: ledgerRef, note: `${event.tierLabel ?? (event.size ? `size ${event.size}` : 'No tier')} → ${target.label}` });
     }
     if (v) {
       if (verdictUpdate) {

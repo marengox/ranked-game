@@ -41,10 +41,12 @@ function Tokens() {
         )}
         <form className="stack" onSubmit={create}>
           <Field label="Name" hint="What uses it" error={f.name}><input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Team chat bot" /></Field>
-          <div className="field">
+          <div className="stack">
             <span className="field-label">Scopes</span>
             {Object.entries(data.scopes).map(([s, text]) => (
-              <label key={s} className="choice-row"><input type="checkbox" checked={form.scopes.includes(s)} onChange={() => toggle(s)} /> <code>{s}</code> <span className="muted small">{text}</span></label>
+              <label key={s} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 'normal' }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={form.scopes.includes(s)} onChange={() => toggle(s)} /> <code>{s}</code> <span className="muted small">{text}</span>
+              </label>
             ))}
             {f.scopes && <span className="field-error">{f.scopes}</span>}
           </div>
