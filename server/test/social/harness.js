@@ -33,8 +33,8 @@ export function connectorCtx(connector, { store, fetch, judge, clock, settings =
     secrets: Object.fromEntries(Object.keys(connector.company.secrets).map((k) => [k, secrets[k] ?? null])),
     company: { name: 'Northwind Labs', description: 'Developer tools.', timezone: 'America/Los_Angeles', domains: ['northwind.example'] },
     players,
-    identities: (field) => new Map(Object.entries(links[field] ?? {}).map(([player, handle]) => [handle.toLowerCase(), player])),
-    connections: () => (connector.id === 'x'
+    identities: async (field) => new Map(Object.entries(links[field] ?? {}).map(([player, handle]) => [handle.toLowerCase(), player])),
+    connections: async () => (connector.id === 'x'
       ? Object.entries(links.x).map(([player, handle]) => ({ userId: userOf(player), playerId: player, externalId: handle, status: 'connected' }))
       : Object.entries(links.linkedin).map(([player, externalId]) => ({ userId: userOf(player), playerId: player, externalId, status: 'connected' }))),
     async connection(userId) {

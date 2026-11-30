@@ -15,7 +15,7 @@ export async function linkedinPass(ctx) {
   const mode = modeOf(ctx);
   const timeoutMs = ctx.settings.timeoutMs ?? 15_000;
   const active = new Set(ctx.players().map((p) => p.id));
-  const connections = ctx.connections().filter((c) => c.playerId && active.has(c.playerId));
+  const connections = (await ctx.connections()).filter((c) => c.playerId && active.has(c.playerId));
   const linked = new Set(connections.map((c) => c.playerId));
   const unlinked = [...active].filter((id) => !linked.has(id));
   const accounts = connections.map((c) => {
@@ -88,7 +88,7 @@ export default {
     const missing = [!ctx.settings.clientId && 'client ID', !ctx.secrets.clientSecret && 'client secret',
       mode === 'posts' && !ctx.settings.apiVersion && 'Posts API version'].filter(Boolean);
     if (missing.length) return { ok: false, detail: `Set the ${missing.join(', ')}.` };
-    const connections = ctx.connections();
+    const connections = await ctx.connections();
     const failing = connections.filter((c) => c.status === 'error' || c.lastError);
     const detail = `${mode === 'posts' ? 'Posts API (r_member_social, approved apps only)' : 'Member Data Portability (EEA members)'}; `
       + `${connections.length} player(s) connected${failing.length ? `, ${failing.length} with errors: ${failing[0].lastError ?? 'reconnect needed'}` : ''}.`;

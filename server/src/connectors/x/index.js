@@ -7,13 +7,13 @@ const HANDLE_TTL_MS = 7 * 24 * 3_600_000;
 const timeout = (v) => (Number.isInteger(v) && v >= 1000 && v <= 120_000 ? null : 'must be a whole number of milliseconds from 1000 to 120000');
 
 // The players with a handle: [{ player, handle, userId }]; and the active players without one.
-function links(ctx) {
+async function links(ctx) {
   const byPlayer = new Map();
-  for (const [handle, player] of ctx.identities('x')) {
+  for (const [handle, player] of await ctx.identities('x')) {
     const h = normalizeHandle(handle);
     if (h && !byPlayer.has(player)) byPlayer.set(player, h);
   }
-  const users = new Map(ctx.connections().map((c) => [c.playerId, c.userId]));
+  const users = new Map((await ctx.connections()).map((c) => [c.playerId, c.userId]));
   const linked = [...byPlayer].map(([player, handle]) => ({ player, handle, userId: users.get(player) ?? null }));
   const unlinked = ctx.players().map((p) => p.id).filter((id) => !byPlayer.has(id));
   return { linked, unlinked };
@@ -42,7 +42,7 @@ async function resolver(ctx, token, timeoutMs) {
 export async function xPass(ctx) {
   const token = ctx.secrets.bearerToken?.trim() || null;
   const timeoutMs = ctx.settings.timeoutMs ?? 15_000;
-  const { linked, unlinked } = links(ctx);
+  const { linked, unlinked } = await links(ctx);
   const ids = await resolver(ctx, token, timeoutMs);
   const accounts = [];
   for (const { player, handle } of linked) {
@@ -98,7 +98,7 @@ export default {
   async health(ctx) {
     const token = ctx.secrets.bearerToken?.trim();
     if (!token) return { ok: false, detail: 'Set the app bearer token. X\'s read API is paid.' };
-    const { linked } = links(ctx);
+    const { linked } = await links(ctx);
     const handle = linked[0]?.handle ?? 'xdevelopers';
     try {
       await resolveHandle(ctx.fetch, handle, { token, timeoutMs: ctx.settings.timeoutMs ?? 15_000 });
