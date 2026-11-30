@@ -42,7 +42,8 @@ const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}
 
 export const LOGIN_PROVIDERS = ['google', 'github'];
 
-export const SETTINGS = Object.freeze({
+// The registry. Feature modules add their keys with registerSettings() at import time.
+export const SETTINGS = {
   'company.name': { default: '', validate: text(120, { required: true }), label: 'Company name' },
   'company.description': { default: '', validate: text(4000), label: 'What the company does (given to the judges)' },
   'company.timezone': { default: 'UTC', validate: timezone, label: 'Time zone' },
@@ -52,7 +53,20 @@ export const SETTINGS = Object.freeze({
   'auth.github.clientId': { default: '', validate: text(300), label: 'GitHub OAuth client ID' },
   'access.allowedDomains': { default: [], validate: listOf((d) => typeof d === 'string' && DOMAIN.test(d), 50), label: 'Domains anyone can sign in from' },
   'access.defaultRole': { default: 'member', validate: oneOf(['member', 'admin']), label: 'Role for people who join by domain' },
-});
+};
+
+// Adds settings keys owned by a feature module: { key: { default, validate(value) -> null | problem, label } }.
+export function registerSettings(defs) {
+  for (const [key, def] of Object.entries(defs)) {
+    if (SETTINGS[key]) throw new Error(`setting ${key} is already registered`);
+    if (typeof def.validate !== 'function' || !('default' in def)) throw new Error(`setting ${key} needs default and validate`);
+    if (def.validate(def.default)) throw new Error(`setting ${key}: default fails its own validator`);
+    SETTINGS[key] = def;
+  }
+}
+
+// Validators for feature modules.
+export const validators = { text, oneOf, timezone, listOf };
 
 export function validateSettings(patch) {
   const errors = {};

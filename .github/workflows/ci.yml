@@ -13,6 +13,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: sh scripts/check-clean.sh
       - run: npm test
       - run: npm run build
   docker:

@@ -97,5 +97,6 @@ export function ErrorNote({ error }) {
 }
 
 export const TIMEZONES = (() => {
-  try { return Intl.supportedValuesOf('timeZone'); } catch { return ['UTC']; }
+  // Browsers leave UTC out of this list; keep it so a UTC setting shows as UTC, not the first zone.
+  try { const zones = Intl.supportedValuesOf('timeZone'); return zones.includes('UTC') ? zones : ['UTC', ...zones]; } catch { return ['UTC']; }
 })();
