@@ -14,6 +14,8 @@ import Access from './pages/admin/Access.jsx';
 import Members from './pages/admin/Members.jsx';
 import Audit from './pages/admin/Audit.jsx';
 import Branding from './pages/admin/Branding.jsx';
+import AI from './pages/admin/AI.jsx';
+import Prompts from './pages/admin/Prompts.jsx';
 
 function Home() {
   const { user } = useSession();
@@ -61,6 +63,8 @@ export default function App() {
         <Route path="branding" element={<Branding />} />
         <Route path="access" element={<Access />} />
         <Route path="members" element={<Members />} />
+        <Route path="ai" element={<AI />} />
+        <Route path="prompts" element={<Prompts />} />
         <Route path="audit" element={<Audit />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
