@@ -99,24 +99,45 @@ test('GitHub end to end: admin setup, player links, signed webhook, judged and o
   assert.deepEqual([r.data.ok, /1 repository of northwind-labs/.test(r.data.detail)], [true, true]);
   assert.equal(github.calls.find((c) => c.path === '/orgs/northwind-labs/repos').headers.Authorization, 'Bearer ghp_fake_token');
 
-  // Players link their GitHub login; one login per player; ben uses his GitHub sign-in.
+  // The manifest POST used by startFlow is permitted by the web document's actual CSP.
+  const flow = (await admin.get('/api/admin/connectors/github/setup')).data;
+  assert.equal(flow.method, 'POST');
+  assert.equal(new URL(flow.url).origin, 'https://github.com');
+  const policy = async (path) => (await fetch(app.base + path)).headers.get('content-security-policy');
+  const policyBase = await policy('/api/health');
+  for (const path of ['/', '/admin/connectors']) {
+    const csp = await policy(path);
+    assert.equal(csp, policyBase.replace("form-action 'self'", `form-action 'self' ${new URL(flow.url).origin}`));
+    assert.match(csp, /default-src 'self';/);
+    assert.match(csp, /frame-ancestors 'none';/);
+    assert.match(csp, /form-action 'self' https:\/\/github\.com$/);
+  }
+
   r = await cleo.get('/api/me/connections');
-  assert.deepEqual(r.data.connections.map((c) => [c.id, c.kind, c.connection]), [['github', 'identity', null]]);
-  assert.equal((await cleo.post('/api/me/connections/github', { value: 'not/valid' })).status, 400);
-  r = await cleo.post('/api/me/connections/github', { value: 'cleo-n' });
-  assert.equal(r.status, 200);
-  assert.equal(r.data.connections[0].connection.label, 'cleo-n');
-  assert.equal((await app.db.query("SELECT identities->>'github' AS login FROM players WHERE id = 'cleo'")).rows[0].login, 'cleo-n');
-  assert.equal((await ben.post('/api/me/connections/github', { value: 'CLEO-N' })).status, 409);
-  assert.equal((await ben.post('/api/me/connections/github', { fromSignIn: true })).status, 400); // ben signed in with the dev login
+  assert.deepEqual(r.data.connections.map((c) => [c.id, c.manualLink, c.fromSignIn]), [['github', false, null]]);
+  assert.equal((await cleo.post('/api/me/connections/github', { value: 'cleo-n' })).status, 403);
+  assert.equal((await cleo.post('/api/admin/connectors/github/players/cleo', { value: 'cleo-n' })).status, 403);
+  assert.equal((await admin.get('/api/me/connections')).data.connections[0].manualLink, true);
+  assert.equal((await admin.post('/api/me/connections/github', { value: 'not/valid' })).status, 400);
+  assert.equal((await admin.post('/api/me/connections/github', { value: 'ada-l' })).status, 200);
+  assert.equal((await admin.post('/api/admin/connectors/github/players/cleo', { value: 'cleo-n' })).status, 200);
+  assert.equal((await cleo.get('/api/me/connections')).data.connections[0].connection.label, 'cleo-n');
+  assert.equal((await admin.post('/api/me/connections/github', { value: 'CLEO-N' })).status, 409);
+  assert.equal((await ben.post('/api/me/connections/github', { fromSignIn: true })).status, 400);
   const benId = (await app.db.query("SELECT user_id FROM players WHERE id = 'ben'")).rows[0].user_id;
   await app.db.query("INSERT INTO identities (provider, subject, user_id, email) VALUES ('github', '4242', $1, 'ben@northwind.example')", [benId]);
-  r = await ben.post('/api/me/connections/github', { fromSignIn: true });
+  assert.equal((await ben.get('/api/me/connections')).data.connections[0].fromSignIn, 'github');
+  r = await ben.post('/api/me/connections/github', { fromSignIn: true, value: 'arbitrary' });
   assert.equal(r.status, 200);
   assert.equal(r.data.connections[0].connection.externalId, 'benb');
   r = await ben.del('/api/me/connections/github');
   assert.equal(r.data.connections[0].connection, null);
   assert.equal((await app.db.query("SELECT identities ? 'github' AS has FROM players WHERE id = 'ben'")).rows[0].has, false);
+
+  await admin.patch('/api/admin/connectors/x', { enabled: true });
+  assert.equal((await ben.post('/api/me/connections/x', { value: 'unverified' })).status, 403);
+  assert.equal((await ben.post('/api/me/connections/x', { fromSignIn: true })).status, 400);
+  await admin.patch('/api/admin/connectors/x', { enabled: false });
 
   // The engine runs with a fake judge runner.
   const engine = engineFor({ db: app.db });

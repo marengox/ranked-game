@@ -163,7 +163,14 @@ export function createGitHubIntake({ store, github, org, logins, integrationPrs 
 
   async function recordPr(pr) {
     if (pr.bot) return { skipped: true, isRevert: false, isIntegration: false, counted: false };
-    const target = revertTarget(pr.title, pr.body, pr.repo);
+    let target = null;
+    const candidate = revertTarget(pr.title, pr.body, pr.repo);
+    if (candidate) {
+      const [repo, id] = candidate.split('#');
+      const number = Number(id);
+      if (repo.toLowerCase() === pr.repo.toLowerCase() && Number.isSafeInteger(number) && number > 0 && number !== pr.number
+          && await github.verifiesRevert(pr.repo, pr.number, number)) target = `${pr.repo}#${number}`;
+    }
     const player = logins.get((pr.author ?? '').toLowerCase());
     if (isIntegrationPr(pr.repo, pr.number) && !target) {
       if (player) {
