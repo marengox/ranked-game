@@ -1,5 +1,6 @@
 // All engine SQL. Points only ever enter through award(), which writes to the append-only ledger.
 // pool is the database interface from core/db.js ({ query, tx }); inside tx() the Store wraps the transaction.
+import * as events from './event-index.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
 import { ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
@@ -75,14 +76,7 @@ export class Store {
     return (await this.query('SELECT id, player, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger ORDER BY event_at, id')).rows;
   }
   // The names a ledger row's ref points at, for the event lists: every PR's title and size, every outreach step's prospect.
-  async eventLabels() {
-    const [prs, outreach, verdicts] = await Promise.all([
-      this.query("SELECT repo || '#' || number AS ref, title, size FROM prs"),
-      this.query("SELECT DISTINCT entry_key || ':' || stage AS ref, prospect FROM outreach"),
-      this.query(`SELECT v.tier, CASE WHEN v.kind IN ('pr', 'direct') THEN 'pr:' || v.ref WHEN v.kind = 'social' THEN 'social:' || v.ref ELSE 'outreach:' || o.entry_key || ':' || o.stage END AS key FROM verdicts v LEFT JOIN outreach o ON v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref`),
-    ]);
-    return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.prospect])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
-  }
+  eventLabels() { return events.eventLabels(this); }
   async weeklyScores() {
     const { rows } = await this.query("SELECT player, week::text AS week, sum(CASE WHEN kind = 'attendance' THEN 0 ELSE points END)::float8 AS score FROM ledger GROUP BY player, week");
     return rows;
@@ -254,20 +248,7 @@ export class Store {
   // Outreach
   // What the funnel already counted for these prospect keys before a moment, leaving out one thread (`ref`: "<source>:<thread id>").
   // The gate and the scorer read it as each outside party's history (relevance.js).
-  async prospectHistory({ parties = [], before = null, ref = '' }) {
-    if (!parties.length) return {};
-    const thread = String(ref).split(':')[1] ?? '';
-    const { rows } = await this.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title,
-        (SELECT l.player FROM ledger l WHERE l.kind = 'outreach' AND l.ref = o.entry_key || ':' || o.stage ORDER BY l.id LIMIT 1) AS player
-      FROM outreach o
-      WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
-        AND ($3 = '' OR right(o.entry_key, length($3) + 1) <> '#' || $3)
-        AND COALESCE((SELECT sum(l.points) FROM ledger l WHERE l.kind = 'outreach' AND l.ref = o.entry_key || ':' || o.stage), 0) > 0
-      ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, thread]);
-    const found = {};
-    for (const row of rows) (found[row.prospect] ??= []).push({ stage: row.stage, at: row.at, title: row.title, player: row.player });
-    return found;
-  }
+  prospectHistory(options) { return events.prospectHistory(this, options); }
   async excludedProspects() { return new Set((await this.query('SELECT prospect FROM excluded_prospects')).rows.map((r) => r.prospect)); }
   async listExcluded() { return (await this.query('SELECT prospect, reason, added_by, added_at FROM excluded_prospects ORDER BY prospect')).rows; }
   async addExcluded(prospect, reason, by) {
@@ -531,21 +512,7 @@ export class Store {
       reason, judge_error, judged_at, hit_week::text AS hit_week FROM goals ORDER BY month, position`)).rows;
   }
   // What each player did in a week, for the player pages and the post.
-  async weekItems(week) {
-    const { rows } = await this.query(
-      `SELECT l.player, l.kind, l.ref, l.points::float8 AS points, l.note, l.week::text AS week, l.event_at,
-         p.repo, p.number, p.title, p.url, p.size, p.judge_size, p.summary, p.reason, p.override_by, p.override_reason, p.ship_claimed_at, p.ship_confirmed_at, p.ship_confirmed_by, p.reverted_at, p.merged_at, p.player AS pr_player,
-         o.prospect, o.stage, o.status, o.source, o.title AS outreach_title, o.reason AS outreach_reason, o.occurred_at, v.tier
-       FROM ledger l
-       LEFT JOIN prs p ON l.kind IN ('pr', 'ship', 'revert') AND l.ref = p.repo || '#' || p.number
-         OR l.kind = 'override' AND split_part(l.ref, '@', 1) = p.repo || '#' || p.number
-       LEFT JOIN outreach o ON l.kind IN ('outreach', 'outreach-reversal') AND split_part(l.ref, '@', 1) = o.entry_key || ':' || o.stage
-       LEFT JOIN verdicts v ON v.kind IN ('pr', 'direct') AND v.ref = p.repo || '#' || p.number
-         OR v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref
-         OR v.kind = 'social' AND l.kind = 'social' AND v.ref = l.ref
-       WHERE l.week = $1 AND (o.reason IS DISTINCT FROM '${EXCLUDED}') ORDER BY l.points DESC, l.id`, [week]);
-    return rows;
-  }
+  weekItems(week, options = {}) { return events.weekItems(this, week, options); }
   // For agents and the Slack feed: PRs with the judge's ruling, newest merge first. Filters combine: refs ('repo#n'), words in the
   // title, a player, merged within [from, to).
   async agentPrs({ refs = null, search = null, player = null, from = null, to = null, limit = 20 } = {}) {
@@ -571,14 +538,8 @@ export class Store {
     return (await this.query('SELECT key FROM slack_posts WHERE ts = $1 ORDER BY key', [ts])).rows.map((r) => r.key);
   }
   // Outreach per week and stage for one player: how many counted (net of take-backs) and their points.
-  async stageCounts(player) {
-    const { rows } = await this.query(
-      `SELECT l.week::text AS week, o.stage, sum(CASE WHEN l.points > 0 THEN 1 WHEN l.points < 0 THEN -1 ELSE 0 END)::int AS n, sum(l.points)::float8 AS points
-       FROM ledger l
-       JOIN outreach o ON l.kind IN ('outreach', 'outreach-reversal') AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage
-       WHERE l.player = $1 GROUP BY l.week, o.stage`, [player]);
-    return rows;
-  }
+  stageCounts(player) { return events.stageCounts(this, player); }
+  allStageCounts() { return events.stageCounts(this); }
   async waiting(player) {
     const { rows } = await this.query(`SELECT repo, number, title, url, merged_at, judge_error FROM prs WHERE player = $1 AND size IS NULL AND NOT is_revert AND reverted_at IS NULL ORDER BY merged_at DESC LIMIT 50`, [player]);
     return rows;
