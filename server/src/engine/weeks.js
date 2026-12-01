@@ -20,13 +20,15 @@ let cal = null;
 export function useCalendar({ timezone = 'UTC', weekClose = { day: 'friday', time: '17:00' }, seasons = [], backfillUntil = null, today = null } = {}) {
   const [hour, minute] = String(weekClose.time ?? '17:00').split(':').map(Number);
   const closeDay = DAYS.indexOf(weekClose.day ?? 'friday');
-  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const sameClose = cal?.timezone === timezone && cal.hour === hour && cal.minute === minute;
+  const closes = sameClose ? cal.closes : new Map();
+  const fmt = cal?.timezone === timezone ? cal.fmt : new Intl.DateTimeFormat('en-US', { timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const configured = [...seasons].map((s) => ({ name: s.name, start: String(s.start).slice(0, 10), end: String(s.end).slice(0, 10), theme: s.theme ?? null }))
     .sort((a, b) => a.start.localeCompare(b.start))
     .map((s, i) => ({ number: i + 1, ...s }));
   const anchor = configured.length ? nextQuarter(quarterStart(configured.at(-1).end)) : quarterStart(today ?? iso(Date.now()));
   // Quarters only after the last configured season ends; a gap before the next quarter belongs to no season.
-  cal = { timezone, hour: hour || 0, minute: minute || 0, closeDay: closeDay < 0 ? 5 : closeDay, fmt, configured, anchor, backfillUntil: backfillUntil || null, weekClose };
+  cal = { closes, timezone, hour: hour || 0, minute: minute || 0, closeDay: closeDay < 0 ? 5 : closeDay, fmt, configured, anchor, backfillUntil: backfillUntil || null, weekClose };
   return cal;
 }
 useCalendar();
@@ -34,14 +36,22 @@ export const calendar = () => cal;
 
 const parts = (instant) => Object.fromEntries(cal.fmt.formatToParts(instant).map((p) => [p.type, p.value]));
 
-// Wall-clock close time on a date → the instant. The offset is read back from the zone, so DST is handled.
-export function closeInstant(date) {
-  const [y, m, d] = date.split('-').map(Number);
-  const guess = Date.UTC(y, m - 1, d, cal.hour, cal.minute);
-  const p = parts(new Date(guess));
-  const shown = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
-  return new Date(guess + (guess - shown));
+// Resolve a local close once per date, including transitions at the configured time.
+// In a fold use the earlier occurrence; in a gap move forward by the gap (compatible disambiguation).
+function closeMs(day) {
+  if (cal.closes.has(day)) return cal.closes.get(day);
+  const wall = day * DAY + (cal.hour * 60 + cal.minute) * 60_000;
+  const offset = (at) => {
+    const p = parts(at);
+    return Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) - at;
+  };
+  const before = offset(wall - DAY), after = offset(wall + DAY);
+  let at = wall - before;
+  if (before !== after && offset(at) !== before && offset(wall - after) === after) at = wall - after;
+  cal.closes.set(day, at);
+  return at;
 }
+export const closeInstant = (date) => new Date(closeMs(Date.parse(`${date}T00:00:00Z`) / DAY));
 export const addWeeks = (date, n) => iso(Date.parse(`${date}T00:00:00Z`) + n * 7 * DAY);
 export const addDays = (date, n) => iso(Date.parse(`${date}T00:00:00Z`) + n * DAY);
 const weekday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
@@ -49,10 +59,7 @@ const localDate = (instant) => { const p = parts(new Date(instant)); return `${p
 
 // The closing date of the week an instant falls in.
 export function weekOf(instant) {
-  const at = new Date(instant);
-  const today = localDate(at);
-  const close = addDays(today, (cal.closeDay - weekday(today) + 7) % 7);
-  return at.getTime() <= closeInstant(close).getTime() ? close : addWeeks(close, 1);
+  return weekOfDay(dayOf(instant));
 }
 
 // Late data never rewrites a closed week: it lands in the week that is open now. The sync and the judge run after the
@@ -69,9 +76,11 @@ export function ledgerWeek(eventAt, now) {
 
 // Game days. An event counts toward the game day of its own time (dayOf), however late it was recorded.
 export function dayOf(instant) {
-  const at = new Date(instant);
-  const today = localDate(at);
-  return at.getTime() <= closeInstant(today).getTime() ? today : addDays(today, 1);
+  const at = +new Date(instant);
+  let day = Math.floor(at / DAY);
+  while (at > closeMs(day)) day++;
+  while (at <= closeMs(day - 1)) day--;
+  return iso(day * DAY);
 }
 // The closing date of a day's week.
 export const weekOfDay = (day) => addDays(day, (cal.closeDay - weekday(day) + 7) % 7);

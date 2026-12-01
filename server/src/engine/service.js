@@ -2,8 +2,8 @@
 // jobs, publication, grants). createApp() uses engineFor() to share one per database; index.js starts its background
 // work. Judges are optional: without the providers module or an AI key, events wait unjudged.
 import { Store } from './store.js';
-import { loadEngine } from './config.js';
-import { readBoard } from './view.js';
+import { loadEngine, scoringRoster } from './config.js';
+import { createBoardSnapshot } from './board-snapshot.js';
 import { createProcessing, readVersions, readActivity } from './processing.js';
 import { createLive } from './live.js';
 import { createSky } from './sky.js';
@@ -25,8 +25,10 @@ const judgeContextFields = (deps) => { const { context, contextText } = judgeCon
 // registry (connectors/host.js). judge: a judge to use instead of the configured AI providers (tests).
 export function createEngine({ db, keys = null, log = () => {}, fetch = globalThis.fetch, now = () => new Date(), connectors = [], judge: givenJudge = null, appUrl = '' }) {
   const store = new Store(db, { now });
-  let launchWeek = null;
-  const game = createGame({ db: new PgGameStore(store), board: () => readBoard(store, now()), now, log, launchWeek: () => launchWeek ?? launchWeekFrom('') });
+  let launchWeek = null, configKey, configVersion = 0, refreshing;
+  const boardSnapshot = createBoardSnapshot(store, { now, configVersion: () => configVersion });
+  store.boardSnapshot = boardSnapshot; // shared Store supplied to connector feeds
+  const game = createGame({ db: new PgGameStore(store), board: async () => (await boardSnapshot()).board, now, log, launchWeek: () => launchWeek ?? launchWeekFrom('') });
   const sky = createSky({ fetchFn: fetch, fallback: async () => (await readSettings(db))['company.office'] });
   let demoGame = null;
   let processing = null, live = null, stops = [], judge = givenJudge, idle = null;
@@ -49,11 +51,14 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     rebuildHandlers();
   }
 
-  // Refreshes players, rules and the calendar from Postgres; cheap enough to run before every engine read.
-  async function refresh() {
-    const { settings } = await loadEngine(db);
-    launchWeek = launchWeekFrom(settings['game.launchWeek']);
-    return settings;
+  // Coalesce concurrent readers without hiding an admin edit behind a timer.
+  function refresh() {
+    return refreshing ??= loadEngine(db).then(({ settings, seasons }) => {
+      launchWeek = launchWeekFrom(settings['game.launchWeek']);
+      const key = JSON.stringify([settings['rules.scoring'], settings['rules.tiers'], settings['company.timezone'], settings['company.weekClose'], scoringRoster(), seasons]);
+      if (key !== configKey) { configKey = key; configVersion++; }
+      return settings;
+    }).finally(() => { refreshing = null; });
   }
 
   async function buildJudge() {
@@ -69,7 +74,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const activity = () => readActivity(store, { now, game });
 
   return {
-    store, game, sky, refresh, versions, activity, now, connectors: host, reloadConnectors, request,
+    store, game, sky, refresh, boardSnapshot, versions, activity, now, connectors: host, reloadConnectors, request,
     get handlers() { return handlers; },
     // Uses this judge from now on (tests use a fake runner; null goes back to unjudged events).
     useJudge(next) { judge = next; if (current) rebuildHandlers(); },

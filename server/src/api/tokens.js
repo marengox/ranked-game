@@ -10,10 +10,9 @@ import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
 import { randomToken, sha256 } from '../core/crypto.js';
-import { loadEngine } from '../engine/config.js';
-import { Store } from '../engine/store.js';
+import { engineFor } from '../engine/service.js';
 import { PLAYERS } from '../engine/rules.js';
-import { readAgentPrs, readAgentSummary, readBoard, prRef } from '../engine/view.js';
+import { readAgentPrs, readAgentSummary, prRef } from '../engine/view.js';
 import { listEvents } from '../admin/events.js';
 
 export const SCOPES = Object.freeze({
@@ -90,8 +89,9 @@ const v1 = (path, scope, work) => ({
   method: 'GET', path, auth: 'none',
   async handler(ctx) {
     await authenticateToken(ctx.db, ctx.req, scope);
-    await loadEngine(ctx.db);
-    return work({ ...ctx, store: new Store(ctx.db), now: new Date() });
+    const engine = ctx.engine ?? engineFor(ctx);
+    await engine.refresh();
+    return work({ ...ctx, engine, store: engine.store, now: engine.now() });
   },
 });
 
@@ -117,7 +117,7 @@ export const tokenRoutes = [
     if (query.error) throw new ValidationError({ query: query.error });
     return readAgentPrs(store, query, now);
   }),
-  v1('/api/v1/board', 'board', ({ store, now }) => readBoard(store, now)),
+  v1('/api/v1/board', 'board', async ({ engine }) => (await engine.boardSnapshot()).board),
   v1('/api/v1/events', 'events', async ({ db, url }) => {
     const page = await listEvents(db, { player: url.searchParams.get('player') || null, kind: url.searchParams.get('kind') || null, week: url.searchParams.get('week') || null, offset: url.searchParams.get('offset') });
     return {
