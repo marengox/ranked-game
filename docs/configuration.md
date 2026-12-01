@@ -13,6 +13,9 @@ The stock Compose file passes only `DATABASE_URL`, `APP_URL` and `APP_SECRET` to
 | `PORT` | Server listening port; defaults to `3000`. In the supplied Compose file, `PORT` in `.env` changes only the published host port; the app still listens on container port 3000. |
 | `HOST` | Listening address; defaults to `127.0.0.1` with development sign-in and `0.0.0.0` otherwise. |
 | `RANKED_DEV_LOGIN` | `1` enables sign-in by email without OAuth; off by default. Refused unless both `APP_URL` and the listener (`HOST`) are loopback. Never publish a server with this enabled. |
+| `PG_POOL_MAX` | Maximum Postgres connections per app instance; defaults to `25`. |
+| `LIVE_MAX_CLIENTS` | Maximum concurrent SSE viewers per app instance; defaults to `2048`. |
+| `PROCESSING_CONCURRENCY` | Maximum concurrent background ingestion/judging jobs claimed per app instance; defaults to `32`. |
 
 Production Compose stores Postgres 17 data in the `db` volume. A local trial uses embedded Postgres (PGlite)
 instead: `pglite://<dir>` persists files relative to the server process, or use an absolute directory.
@@ -30,7 +33,7 @@ even a valid database backup cannot recover those credentials; see [Backups](bac
   provider. Test the replacement in a separate browser session; a successful save doesn't verify upstream credentials.
 - **AI providers**: save and test an OpenAI or Anthropic key. Choose a provider and model ID per role:
   relevance gate (should this count?), impact scorer (which tier?), and judge (e.g. PR sizing). Check that the key
-  has access to each chosen model. Adjust reasoning effort, concurrency and the gate threshold here; review
+  has access to each chosen model. Adjust reasoning effort, concurrency (enforced globally across replicas via Postgres leases) and the gate threshold here; review
   monthly usage here too. Use **Prompts** for prompt text and [Judge context](judge-context.md) for company briefs,
   customers, documents, public pages or allowlisted MCP tools that should inform a ruling.
 - **Rules / Seasons & goals**: set impact tiers and points, preview the rule book, schedule non-overlapping seasons

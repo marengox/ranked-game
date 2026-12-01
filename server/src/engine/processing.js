@@ -17,9 +17,18 @@ const timed = async (log, stage, key, work) => {
   finally { log('ranked_stage', { stage, key, duration_ms: Math.round(performance.now() - started) }); }
 };
 
+export function processingConcurrency(env = process.env) {
+  const raw = env.PROCESSING_CONCURRENCY;
+  if (raw === undefined || raw === '') return 32;
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error('PROCESSING_CONCURRENCY must be a positive integer');
+  return value;
+}
+
 export function createProcessing({ store, game = null, feed = null, handlers = {}, now = () => new Date(),
-  log = () => {}, pollMs = 500, concurrency = 16, leaseMs = LEASE_MS,
+  log = () => {}, pollMs = 500, concurrency = processingConcurrency(), leaseMs = LEASE_MS,
   setInterval: every = setInterval, clearInterval: cancel = clearInterval } = {}) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1) throw new Error('Processing concurrency must be a positive integer');
   const owner = randomUUID();
   let closed = false, timer = null, initializing = null, initialized = false, publishing = null, claiming = null;
   const active = new Map();
@@ -125,21 +134,24 @@ export function createProcessing({ store, game = null, feed = null, handlers = {
     claiming = (async () => {
       await initialize();
       while (!closed && active.size < concurrency) {
-        const at = stamp(now), jobOwner=owner + ':' + randomUUID();
+        const slots = concurrency - active.size;
+        const at = stamp(now), batchOwner = owner + ':' + randomUUID();
         const { rows } = await store.query(`UPDATE processing_jobs SET lease_owner=$1,lease_until=$2,updated_at=$3
-          WHERE key=(SELECT key FROM processing_jobs WHERE requested > completed AND retry_at <= $3
-            AND (lease_owner IS NULL OR lease_until < $3) ORDER BY retry_at,key LIMIT 1 FOR UPDATE SKIP LOCKED)
-          RETURNING key,payload,requested::text,attempts,lease_owner`, [jobOwner, new Date(+new Date(at) + leaseMs), at]);
+          WHERE key IN (SELECT key FROM processing_jobs WHERE requested > completed AND retry_at <= $3
+            AND (lease_owner IS NULL OR lease_until < $3) ORDER BY retry_at,key LIMIT $4 FOR UPDATE SKIP LOCKED)
+          RETURNING key,payload,requested::text,attempts,lease_owner`, [batchOwner, new Date(+new Date(at) + leaseMs), at, slots]);
         if (!rows.length) break;
-        const row = rows[0];
-        // Set before entering the async handler; never await a slow lane while claiming other keys.
-        const work = Promise.resolve().then(() => runJob(row)).catch((error) => {
-          // If even the retry write failed, the durable lease expires and another boot
-          // recovers it. Never turn a temporary database outage into an unhandled rejection.
-          log('ranked_job_state_failed',{key:row.key,error:error.message});
-        });
-        work.leaseOwner=row.lease_owner;
-        active.set(row.key, work);
+        for (const row of rows) {
+          // Set before entering the async handler; never await a slow lane while claiming other keys.
+          const work = Promise.resolve().then(() => runJob(row)).catch((error) => {
+            // If even the retry write failed, the durable lease expires and another boot
+            // recovers it. Never turn a temporary database outage into an unhandled rejection.
+            log('ranked_job_state_failed', { key: row.key, error: error.message });
+          });
+          work.leaseOwner = row.lease_owner;
+          active.set(row.key, work);
+        }
+        if (rows.length < slots) break;
       }
     })().finally(() => { claiming = null; });
     return claiming;

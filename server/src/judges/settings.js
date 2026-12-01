@@ -41,7 +41,7 @@ for (const role of ROLES) {
   AI_SETTINGS[`ai.${role}.provider`] = { default: 'openai', validate: oneOf(PROVIDER_IDS), label: `${info.label}: provider` };
   AI_SETTINGS[`ai.${role}.model`] = { default: PROVIDER_INFO.openai.models[role], validate: model, label: `${info.label}: model` };
   AI_SETTINGS[`ai.${role}.effort`] = { default: info.effort, validate: oneOf(EFFORTS), label: `${info.label}: reasoning effort` };
-  AI_SETTINGS[`ai.${role}.concurrency`] = { default: info.concurrency, validate: intRange(1, 32), label: `${info.label}: calls at once` };
+  AI_SETTINGS[`ai.${role}.concurrency`] = { default: info.concurrency, validate: intRange(1, 64), label: `${info.label}: calls at once` };
 }
 
 export const AI_SECRETS = {

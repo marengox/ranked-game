@@ -11,41 +11,18 @@ import { AiError, aiError } from './errors.js';
 import { checkSchema } from './schema.js';
 import { recordUsage } from './usage.js';
 import { ROLES, PROVIDER_INFO, apiKeySecret, roleConfig } from './settings.js';
+import { createRoleSlots } from './slots.js';
 import * as openai from './providers/openai.js';
 import * as anthropic from './providers/anthropic.js';
 
 export { AiError } from './errors.js';
 export const PROVIDERS = { openai, anthropic };
 
-// A counting semaphore whose limit can change between calls.
-function createLimiter() {
-  let active = 0;
-  const waiting = [];
-  const next = (max) => {
-    while (active < max && waiting.length) {
-      active++;
-      waiting.shift()();
-    }
-  };
-  return async (max, fn) => {
-    await new Promise((resolve) => {
-      waiting.push(resolve);
-      next(max);
-    });
-    try {
-      return await fn();
-    } finally {
-      active--;
-      next(max);
-    }
-  };
-}
-
 const TEST_SCHEMA = { type: 'object', properties: { ok: { type: 'boolean' }, word: { type: 'string' } }, required: ['ok', 'word'], additionalProperties: false };
 const TEST_PROMPT = 'This is a connection test. Answer with ok set to true and word set to "ready".';
 
-export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {}, sleep, retries = 3, timeoutMs = 120_000 }) {
-  const limiters = Object.fromEntries([...ROLES, 'test'].map((r) => [r, createLimiter()]));
+export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {}, sleep, retries = 3, timeoutMs = 120_000, slotPollMs = 50, slotLeaseMs = Math.max(timeoutMs + 30_000, 60_000) }) {
+  const slots = createRoleSlots({ db, roles: [...ROLES, 'test'], leaseMs: slotLeaseMs, pollMs: slotPollMs });
 
   async function apiKey(provider) {
     let key;
@@ -110,7 +87,7 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
     if (!schema || typeof schema !== 'object') throw new TypeError('schema must be a JSON Schema object');
     const values = await readSettings(db);
     const cfg = roleConfig(values, role);
-    return limiters[role](cfg.concurrency, () => call({
+    return slots.withSlot(role, cfg.concurrency, () => call({
       role, provider: cfg.provider, model: cfg.model, effort: effort ?? cfg.effort, prompt, schema, schemaName,
       baseUrl: values[`ai.${cfg.provider}.baseUrl`],
     }));
@@ -132,7 +109,7 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
       const values = await readSettings(db);
       const chosen = model || ROLES.map((r) => roleConfig(values, r)).find((c) => c.provider === provider)?.model || PROVIDER_INFO[provider].models.gate;
       try {
-        const r = await limiters.test(1, () => call({ role: 'test', provider, model: chosen, effort: 'minimal', prompt: TEST_PROMPT, schema: TEST_SCHEMA, schemaName: 'connection_test', baseUrl: values[`ai.${provider}.baseUrl`] }));
+        const r = await slots.withSlot('test', 1, () => call({ role: 'test', provider, model: chosen, effort: 'minimal', prompt: TEST_PROMPT, schema: TEST_SCHEMA, schemaName: 'connection_test', baseUrl: values[`ai.${provider}.baseUrl`] }));
         return { ok: r.output.ok === true, model: chosen, latencyMs: r.latencyMs, usage: r.usage };
       } catch (error) {
         if (!(error instanceof AiError)) throw error;
