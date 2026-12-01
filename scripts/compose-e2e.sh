@@ -136,7 +136,7 @@ docker compose exec -T app node --input-type=module -e '
   import { revealSecret } from "./server/src/core/secrets.js";
   const cfg = loadConfig();
   const db = await openDatabase(cfg.databaseUrl);
-  const val = await revealSecret(db, createKeys(cfg.appSecret), "auth.google.clientSecret");
+  const val = await revealSecret(db, createKeys(cfg.secret), "auth.google.clientSecret");
   await db.close();
   if (val !== "compose-e2e-client-secret") {
     console.error("Decrypted secret mismatch");
