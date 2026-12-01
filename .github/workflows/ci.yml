@@ -19,4 +19,4 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t ranked-game:ci .
+      - run: bash scripts/compose-e2e.sh
