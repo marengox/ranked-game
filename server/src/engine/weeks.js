@@ -99,6 +99,10 @@ export function seasonOf(date) {
   for (let s = season(n); s && day > s.end; s = season(++n)) { /* walk forward by quarters */ }
   return season(n);
 }
+// Configured seasons can leave gaps; from the automatic anchor onwards coverage is continuous.
+export function overlapsSeason(start, end) {
+  return end >= cal.anchor || cal.configured.some((s) => start <= s.end && s.start <= end);
+}
 // The first weekly close of the first season: nothing before it is scored. Null before any season exists.
 export function firstScoredClose() {
   const first = season(1);

@@ -4,10 +4,10 @@
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
-import { loadEngine } from '../engine/config.js';
+import { loadEngine, readSeasons } from '../engine/config.js';
 import { Store } from '../engine/store.js';
 import { GOAL_METRICS } from '../engine/judge.js';
-import { calendar, closeInstant, ledgerWeek, monthOf, seasonOf, seasonWeeks, weekOf } from '../engine/weeks.js';
+import { calendar, closeInstant, ledgerWeek, monthOf, overlapsSeason, seasonOf, seasonWeeks, weekOf } from '../engine/weeks.js';
 
 export const THEMES = ['haunted', 'glacier', 'meadow', 'volcano'];
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -25,15 +25,11 @@ export function today(now = new Date()) {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
-async function readSeasonRows(q) {
-  return (await q.query('SELECT id, name, starts_on::text AS start, ends_on::text AS end, theme FROM seasons ORDER BY starts_on')).rows;
-}
-
 export async function seasonsState(db, now = new Date()) {
   await loadEngine(db);
   const date = today(now);
   const openWeek = weekOf(now);
-  const rows = await readSeasonRows(db);
+  const rows = await readSeasons(db);
   const seasons = rows.map((s, i) => {
     const weeks = seasonWeeks(s);
     return {
@@ -90,7 +86,7 @@ export async function addSeason(db, input, actor, now = new Date()) {
   const fields = checkSeason(input);
   await loadEngine(db);
   return db.tx(async (t) => {
-    checkDates(fields, await readSeasonRows(t));
+    checkDates(fields, await readSeasons(t));
     const { rows } = await t.query('INSERT INTO seasons (name, starts_on, ends_on, theme) VALUES ($1, $2, $3, $4) RETURNING id', [fields.name, fields.start, fields.end, fields.theme ?? null]);
     await audit(t, actor, 'season.create', fields.name, { start: fields.start, end: fields.end, theme: fields.theme ?? null, startedAlready: fields.start <= today(now) });
     return rows[0].id;
@@ -102,7 +98,7 @@ export async function updateSeason(db, id, input, actor, now = new Date()) {
   await loadEngine(db);
   const date = today(now);
   await db.tx(async (t) => {
-    const all = await readSeasonRows(t);
+    const all = await readSeasons(t);
     const before = all.find((s) => s.id === Number(id));
     if (!before) throw new HttpError(404, 'not_found', 'No such season');
     const next = { ...before, ...fields };
@@ -119,7 +115,7 @@ export async function updateSeason(db, id, input, actor, now = new Date()) {
 export async function removeSeason(db, id, actor, now = new Date()) {
   await loadEngine(db);
   await db.tx(async (t) => {
-    const before = (await readSeasonRows(t)).find((s) => s.id === Number(id));
+    const before = (await readSeasons(t)).find((s) => s.id === Number(id));
     if (!before) throw new HttpError(404, 'not_found', 'No such season');
     if (before.start <= today(now)) throw new ValidationError({ season: 'a season that has started cannot be deleted; its standings are history' });
     await t.query('DELETE FROM seasons WHERE id = $1', [before.id]);
@@ -130,7 +126,7 @@ export async function removeSeason(db, id, actor, now = new Date()) {
 // Goals.
 function checkMonth(month) {
   if (typeof month !== 'string' || !MONTH.test(month) || Number(month.slice(5)) < 1 || Number(month.slice(5)) > 12) throw new ValidationError({ month: 'must be a month (YYYY-MM)' });
-  if (!seasonOf(`${month}-01`) && !seasonOf(lastDay(month))) throw new ValidationError({ month: 'is not in any season; add a season that covers it first' });
+  if (!overlapsSeason(`${month}-01`, lastDay(month))) throw new ValidationError({ month: 'is not in any season; add a season that covers it first' });
   return `${month}-01`;
 }
 function checkGoal(input, { partial = false } = {}) {
