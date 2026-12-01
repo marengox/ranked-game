@@ -1,7 +1,12 @@
 // Shared invalidation stream. No score/evidence payload, no dedicated DB connection per viewer.
 export function createLive({ versions, activity, log = () => {}, pollMs = 1000, heartbeatMs = 20_000,
-  maxClients = 128, now = Date.now, setInterval: every = setInterval, clearInterval: cancel = clearInterval } = {}) {
+  maxClients = Number(process.env.LIVE_MAX_CLIENTS) || 2048, minBroadcastMs = 1000, now = Date.now, setInterval: every = setInterval, clearInterval: cancel = clearInterval } = {}) {
   const clients = new Set();
+  let joining = 0, lastBroadcast = -Infinity, snapshot = null;
+  function readTuple() {
+    snapshot ??= Promise.resolve().then(versions).finally(() => { snapshot = null; });
+    return snapshot;
+  }
   let closed = false, timer = null, active = null, previous = null, lastHeartbeat = now();
   function remove(res) { clients.delete(res); if (!clients.size && timer) { cancel(timer); timer = null; } }
   function write(res, text) {
@@ -14,10 +19,11 @@ export function createLive({ versions, activity, log = () => {}, pollMs = 1000, 
     if (closed) return Promise.resolve();
     active ??= (async () => {
       try {
-        const tuple = await versions();
+        const tuple = await readTuple();
         if (closed) return;
         const encoded = JSON.stringify(tuple);
-        if (encoded !== previous) {
+        if (encoded !== previous && now() - lastBroadcast >= minBroadcastMs) {
+          lastBroadcast = now();
           previous = encoded;
           for (const res of clients) write(res, 'event: invalidate\ndata: ' + encoded + '\n\n');
         }
@@ -33,8 +39,10 @@ export function createLive({ versions, activity, log = () => {}, pollMs = 1000, 
     versions, activity, poll,
     get size() { return clients.size; },
     async attach(req, res) {
-      if (closed || clients.size >= maxClients) { res.writeHead(503, { 'Retry-After': '5' }); res.end(); return; }
-      const tuple = await versions(); // errors happen before sending 200
+      if (closed || clients.size + joining >= maxClients) { res.writeHead(503, { 'Retry-After': '5' }); res.end(); return; }
+      joining++;
+      let tuple;
+      try { tuple = await readTuple(); } finally { joining--; } // errors happen before sending 200
       if (closed || res.destroyed) { res.end(); return; }
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });

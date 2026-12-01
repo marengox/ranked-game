@@ -31,6 +31,7 @@ export class PgGameStore {
     return rows.map(toEvent);
   }
 
+  async hasGrants() { return (await this.q('SELECT 1 FROM game_grants LIMIT 1')).rows.length > 0; }
   async hasGrant(player, item) { return (await this.q('SELECT 1 FROM game_grants WHERE player = $1 AND item = $2', [player, item])).rows.length > 0; }
   async grants() {
     return (await this.q('SELECT player, item, week::text AS week, reason, event_version AS version FROM game_grants ORDER BY week, player, item')).rows.map((r) => ({ ...r, version: n(r.version) }));
@@ -79,6 +80,10 @@ export class PgGameStore {
       ON CONFLICT (player) DO UPDATE SET look = EXCLUDED.look, sha = EXCLUDED.sha, png = EXCLUDED.png, event_version = EXCLUDED.event_version, updated_at = EXCLUDED.updated_at`, [player, look, sha, png, version, at]);
   }
 
+  async homes() {
+    return (await this.q('SELECT player, home, placed, event_version AS version FROM game_homes')).rows
+      .map((r) => ({ player: r.player, home: json(r.home), placed: json(r.placed), version: n(r.version) }));
+  }
   async home(player) {
     const r = (await this.q('SELECT home, placed, event_version AS version FROM game_homes WHERE player = $1', [player])).rows[0];
     return r ? { player, home: json(r.home), placed: json(r.placed), version: n(r.version) } : null;
