@@ -69,7 +69,7 @@ export class MailboxPass {
       extract: (thread) => extractThreadEvidence(thread, this.owner),
     });
   }
-  async refreshAll() {
+  async refreshAll(windows = { outreach: this.since, replies: this.since, signed: this.since }) {
     if (!this.store) {
       const [outreach, replies, signed] = await Promise.all([
         this.uncachedOutreach(this.since),
@@ -88,12 +88,7 @@ export class MailboxPass {
         error = err;
       }
     }
-    const state = await cache.read();
-    const cutoff = new Date(this.since).toISOString();
-    const filterRows = (map) => Object.values(map ?? {}).filter((row) => row.at >= cutoff);
-    const outreach = filterRows(state.outreach);
-    const replies = filterRows(state.replies);
-    const signed = filterRows(state.signed);
+    const { outreach, replies, signed } = await cache.evidence(windows);
     if (error) {
       error.outreach = outreach;
       error.replies = replies;
@@ -101,8 +96,8 @@ export class MailboxPass {
     }
     return { outreach, replies, signed, error };
   }
-  async cached(kind) {
-    const res = await this.refreshAll();
+  async cached(kind, since) {
+    const res = await this.refreshAll({ [kind]: since ?? this.since });
     if (res.error) {
       res.error.rows = res[kind];
       throw res.error;
@@ -165,9 +160,9 @@ export class MailboxPass {
     }
     return found;
   }
-  async outreach(since) { return this.store ? this.cached('outreach') : this.uncachedOutreach(since); }
-  async replies(since) { return this.store ? this.cached('replies') : this.uncachedReplies(since); }
-  async signedDocs(since) { return this.store ? this.cached('signed') : this.uncachedSignedDocs(since); }
+  async outreach(since) { return this.store ? this.cached('outreach', since) : this.uncachedOutreach(since); }
+  async replies(since) { return this.store ? this.cached('replies', since) : this.uncachedReplies(since); }
+  async signedDocs(since) { return this.store ? this.cached('signed', since) : this.uncachedSignedDocs(since); }
   async meetings(since, now) {
     const events = []; let pageToken;
     do {

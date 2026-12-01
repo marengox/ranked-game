@@ -57,23 +57,34 @@ export async function recordCandidates(store, judge, events, log, pending = []) 
   await store.addCandidates([...events, ...pending]);
   let waitingCount = 0, failed = 0, waiting, counted = 0;
   const byStage = {};
+  const keyOf = event => JSON.stringify([event.prospect, event.stage]);
+  const groups = new Map(events.map(event => [keyOf(event), event]));
+  const work = (await store.pendingCandidates()).filter(event => !event.pending);
+  const remaining = new Map();
+  for (const event of work) {
+    const key = keyOf(event);
+    groups.delete(key);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
   const flush = async (event) => {
     const n = await store.finalizeCandidates(event.prospect, event.stage);
     counted += n; byStage[event.stage] = (byStage[event.stage] ?? 0) + n;
   };
-  await parallel(await store.pendingCandidates(), async (event) => {
-    if (event.pending) return;
+  await parallel(work, async (event) => {
     try {
       const evaluated = await evaluateCandidate(store, judge, event);
       await store.readyCandidate(event, evaluated);
-      await flush(event);
     } catch (error) {
       await store.delayCandidate(event);
       if (error.transient) { waitingCount++; waiting = error.message; }
       else { failed++; log('ranked_event_failed', { ref: event.ref, error: error.message }); }
     }
+    const key = keyOf(event);
+    remaining.set(key, remaining.get(key) - 1);
+    if (!remaining.get(key)) await flush(event);
   });
-  for (const event of events) await flush(event);
+  // Already-evaluated input (including retries after a crash) still needs settlement.
+  for (const event of groups.values()) await flush(event);
   return { counted, byStage, ...(waitingCount ? { waiting, waitingCount } : {}), ...(failed ? { failed } : {}) };
 }
 
@@ -121,8 +132,10 @@ export async function collectSignalSources({
     found.push(...preloadedSigned);
   } else if (source?.ingestPass) {
     const pass = source.ingestPass({ store, since, now, log, mailboxes });
-    for (const { player, pass: box } of pass.passes) {
-      const res = await box.refreshAll();
+    const boxes = await parallel(pass.passes, async ({ player, pass: box }) => ({
+      player, res: await box.refreshAll({ signed: since }),
+    }), 3);
+    for (const {player, res} of boxes) {
       found.push(...pass.tag(player, res.signed));
       if (res.error) {
         unread.push({ player, error: res.error.message });

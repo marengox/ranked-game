@@ -1,5 +1,6 @@
 // All engine SQL. Points only ever enter through award(), which writes to the append-only ledger.
 // pool is the database interface from core/db.js ({ query, tx }); inside tx() the Store wraps the transaction.
+import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
 import { ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
@@ -330,12 +331,7 @@ export class Store {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
       this.query("SELECT o.prospect, o.stage, o.source, o.occurred_at, l.player FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage WHERE o.status = 'counted' AND o.source IN ('gmail', 'signed')"),
-      Promise.all(configuredMailboxes.map(async ({ id, email }) => {
-        if (!email) return null;
-        const raw = await this.getState(`gmail_mailbox:${email.toLowerCase()}`);
-        if (!raw) return null;
-        try { return { ...JSON.parse(raw), player: id }; } catch { return null; }
-      })),
+      readAttributionMailboxes(this, configuredMailboxes),
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
   }
@@ -389,13 +385,27 @@ export class Store {
     });
   }
   async addCandidates(events) {
-    for (const event of events) await this.query(`INSERT INTO outreach_candidates
-      (source,ref,prospect,stage,occurred_at,payload) VALUES ($1,$2,$3,$4,$5,$6)
-      ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload
-      WHERE outreach_candidates.state='pending'
-        AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
-        AND (outreach_candidates.payload->>'pending'='true' OR (EXCLUDED.payload::jsonb ? 'players' AND NOT (outreach_candidates.payload::jsonb ? 'players')))`,
-    [event.source,event.ref,event.prospect,event.stage,event.at,JSON.stringify(event)]);
+    const batch = new Map();
+    const flush = async () => {
+      if (!batch.size) return;
+      await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,stage,occurred_at,payload)
+        SELECT e->>'source',e->>'ref',e->>'prospect',e->>'stage',(e->>'at')::timestamptz,e
+        FROM jsonb_array_elements($1) AS e
+        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload
+        WHERE outreach_candidates.state='pending'
+          AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
+          AND (outreach_candidates.payload->>'pending'='true' OR (EXCLUDED.payload::jsonb ? 'players' AND NOT (outreach_candidates.payload::jsonb ? 'players')))`,
+      [JSON.stringify([...batch.values()])]);
+      batch.clear();
+    };
+    for (const event of events) {
+      const key = JSON.stringify([event.source,event.ref]);
+      // Postgres forbids updating one conflict target twice in a statement. Preserve input
+      // order across duplicates (a resolved candidate may replace its pending version).
+      if (batch.size >= 500 || batch.has(key)) await flush();
+      batch.set(key, event);
+    }
+    await flush();
   }
   async pendingCandidates() {
     return (await this.query(`SELECT payload FROM outreach_candidates
