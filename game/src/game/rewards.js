@@ -18,7 +18,10 @@
 // The server runs this same file (server/src/game/) and stores what it grants.
 import { ITEMS, DEFAULT_ITEMS } from './catalog.js';
 import { themeOfDate, bossOfMonth } from './world.js';
+import { weekOfDay, lastCloseOnOrBefore } from './week.js';
 import { bossHealth, bossWinWeek } from './raid.js';
+
+export { weekOfDay };
 
 // The first weekly close that can grant a reward ('YYYY-MM-DD', a Friday). Earlier weeks never grant anything.
 export const GAME_LAUNCH_WEEK = '2026-11-13';
@@ -27,7 +30,6 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const FALLBACK_RANKS = ['Wood', 'Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Challenger'];
 const FALLBACK_BANDS = [45, 70, 90, 110, 140, 165, 195];
 const EPSILON = 1e-9;
-const DAY_MS = 86_400_000;
 const catalogIndex = new Map(ITEMS.map((item, i) => [item.id, i]));
 
 const monthName = (month) => MONTHS[Number(String(month).slice(5, 7)) - 1] ?? String(month);
@@ -35,17 +37,11 @@ const byKey = (key) => (a, b) => String(a[key]).localeCompare(String(b[key]));
 const weeksOf = (player) => [...(player.weeks ?? [])].sort(byKey('week'));
 const daysOf = (player) => [...(player.days ?? [])].sort(byKey('day'));
 
-// The Friday close of a day's week ('YYYY-MM-DD').
-export function weekOfDay(day) {
-  const ms = Date.parse(`${day}T00:00:00Z`);
-  return new Date(ms + ((5 - new Date(ms).getUTCDay() + 7) % 7) * DAY_MS).toISOString().slice(0, 10);
-}
-
 // The launch week to use for a board. Preview and demo boards show rewards from the start of their data;
 // a real board counts from GAME_LAUNCH_WEEK.
 export function launchWeekOf(board, { preview = false } = {}) {
   if (!preview && !board?.demo) return GAME_LAUNCH_WEEK;
-  const weeks = (board?.players ?? []).flatMap((p) => [...(p.weeks ?? []).map((w) => w.week), ...(p.days ?? []).map((d) => weekOfDay(d.day))]).sort();
+  const weeks = (board?.players ?? []).flatMap((p) => [...(p.weeks ?? []).map((w) => w.week), ...(p.days ?? []).map((d) => weekOfDay(d.day, board))]).sort();
   return weeks[0] ?? board?.season?.start ?? GAME_LAUNCH_WEEK;
 }
 
@@ -110,18 +106,11 @@ export function rankHistory(input) {
       if (!days[p.id].has(day)) return;
       const rank = rankIndex(state[p.id].band, i === 0, bands);
       const prev = last[p.id].season === season ? last[p.id].rank : 0;
-      out[p.id].push({ day, week: weekOfDay(day), season, rank, prev });
+      out[p.id].push({ day, week: weekOfDay(day, board), season, rank, prev });
       last[p.id] = { season, rank };
     });
   }
   return out;
-}
-
-// The last weekly close (a Friday) on or before a date.
-function lastFridayOnOrBefore(iso) {
-  const ms = Date.parse(`${iso}T00:00:00Z`);
-  const back = (new Date(ms).getUTCDay() + 2) % 7;
-  return new Date(ms - back * DAY_MS).toISOString().slice(0, 10);
 }
 
 const bossItem = (bossId) => ITEMS.find((i) => i.source.kind === 'boss' && i.source.boss === bossId) ?? null;
@@ -193,7 +182,7 @@ export function computeInventory(input, { launchWeek = GAME_LAUNCH_WEEK } = {}) 
     const top = Math.max(...scored.map((x) => x.rating));
     if (top <= 0) continue;
     const item = seasonItem(themeOfDate(s.start));
-    for (const x of scored) if (top - x.rating <= EPSILON) grant(x.id, item, lastFridayOnOrBefore(s.end), `${s.name ?? seasonName(s.number)} winner`);
+    for (const x of scored) if (top - x.rating <= EPSILON) grant(x.id, item, lastCloseOnOrBefore(s.end, board), `${s.name ?? seasonName(s.number)} winner`);
   }
 
   return Object.fromEntries(players.map((p) => {

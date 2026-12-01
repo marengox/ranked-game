@@ -52,7 +52,7 @@ function weeksPane(st) {
     ['STATUS', placing ? 'PLACING' : p.atRisk ? 'AT RISK' : 'STEADY'],
   ];
   const day = st.readout ?? p.days?.at(-1)?.day;
-  const wk = day ? M.weekOfDay(day) : null;
+  const wk = day ? M.weekOfDay(day, b) : null;
   const lefts = [card('DAILY LP', `${p.days?.length ?? 0} DAYS · WEEK ${b.season.weekNumber} OF ${b.season.totalWeeks}`,
     `<div class="tl-chartbox">${dailyChartSvg(p, b, { selected: st.readout })}</div>
      <div class="tl-legend"><span><i class="rating"></i>LP</span><span><i class="lane"></i>Tasks (a step up)</span><span><i class="decay"></i>Penalties (a step down)</span><span><i class="decay"></i>Slip (a slope down)</span><span><i class="raid"></i>Raid +${b.rules.raid}</span><span><i class="target"></i>Rank floors</span></div>

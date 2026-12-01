@@ -36,12 +36,12 @@ export function lpOfItem(player, item) {
   return e && Number.isFinite(Number(e.lp)) ? Number(e.lp) : null;
 }
 export const sumLp = (list) => { const known = list.filter((x) => x !== null); return known.length ? known.reduce((a, b) => a + b, 0) : null; };
-import { weekOfDay } from './chart-dates.js';
+import { weekOfDay } from '../../game/week.js';
 export { weekOfDay };
 
 // What LP did over a week: the LP from tasks, attendance penalties, the slip and the net, from the player's day rows (null parts on a board without Model F's).
 export function weekLp(player, board, week) {
-  const days = (player.days ?? []).filter((d) => weekOfDay(d.day) === week);
+  const days = (player.days ?? []).filter((d) => weekOfDay(d.day, board) === week);
   const part = (key) => (days.some((d) => Number.isFinite(d[key])) ? days.reduce((s, d) => s + (d[key] ?? 0), 0) : null);
   const net = days.length ? days.reduce((s, d) => s + (Number.isFinite(d.change) ? d.change : (d.delta ?? 0) + (d.raid ?? 0)), 0) : null; // delta + raid
   return { gain: part('gain'), penalty: part('penalty') ?? 0, slip: part('slip'), raid: part('raid') ?? 0, net };

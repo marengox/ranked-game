@@ -3,7 +3,7 @@
 import { THEMES, themeOfDate, bossById, bossOfMonth } from '../game/world.js';
 import { bossHealth } from '../game/raid.js';
 import { lpPath } from './lp-events.js';
-import { weekOfDay } from '../hud/tools/chart-dates.js';
+import { weekOfDay } from '../game/week.js';
 
 export const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 export const SEASON_OF_THEME = Object.freeze({ haunted: 1, glacier: 2, meadow: 3, volcano: 4 });
@@ -67,7 +67,7 @@ export function derive(board, opts = {}) {
     const floor = floorOf(p.rank), ceil = p.next ? p.next.floor : floor + 30;
     const today = days.at(-1) ?? null, before = days.at(-2) ?? null;
     const change = today ? netOf(today) : null;
-    const week = days.filter((d) => weekOfDay(d.day) === board.openWeek);
+    const week = days.filter((d) => weekOfDay(d.day, board) === board.openWeek);
     const modelF = days.some((d) => Number.isFinite(d.gain));
     return {
       ...p,
@@ -111,8 +111,8 @@ export function derive(board, opts = {}) {
     total: Math.max(seasonDays.length, closed, 1), closed,
     lo: -4, hi: hi + 8,
     dates: seasonDays,
-    // a label at each week's close (Friday), as W1..Wn
-    xlabels: seasonDays.map((d, i) => ({ i, d })).filter(({ d }) => new Date(`${d}T00:00:00Z`).getUTCDay() === 5).map(({ i, d }, n) => ({ i, text: `W${n + 1}`, date: dayMonth(d) })),
+    // a label at each week's close, as W1..Wn
+    xlabels: seasonDays.map((d, i) => ({ i, d })).filter(({ d }) => weekOfDay(d, board) === d).map(({ i, d }, n) => ({ i, text: `W${n + 1}`, date: dayMonth(d) })),
     bands: bands.map((v, i) => ({ value: v, rank: i + 1, name: ranks[i + 1] })),
     // values: LP at each day's close; net: each day's change; path: [[x, lp]] through the days, the slip as a slope and each event as a step
     series: ordered.map((p) => ({ id: p.id, name: p.name, values: p.spark, net: (p.days ?? []).map(netOf), placing: (p.days ?? []).map((d) => Boolean(d.placing)), offset: startOf(p), path: p.path.map(([x, lp]) => [x + startOf(p), lp]) })),

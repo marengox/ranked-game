@@ -2,7 +2,7 @@
 // The season chart is the tools panel's daily chart (src/hud/tools/chart.js) for all three players: a plot in the theme's
 // chart colours, a thin dashed line at each rank floor that falls in range (marked at the left by the rank's pixel gem), one clean line per player
 // in the player's colour (the slip a slope, each task a step up: series.path) with a pixel marker only at its end, a faint line at the latest closed day, and W1..Wn labels at
-// each week's Friday close. The x axis covers the days so far plus a little future (growing with the season), the y axis
+// each week's close. The x axis covers the days so far plus a little future (growing with the season), the y axis
 // is fitted to the data (and to the floor just below the lowest line, so the rank you are in is always shown). There are no end labels:
 // players are told apart by line colour, and keyHTML() (dot + name, for the panel's header row) names the colours. Hover shows
 // the day, every player's LP and the day's change.

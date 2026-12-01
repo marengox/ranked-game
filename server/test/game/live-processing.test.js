@@ -4,10 +4,13 @@ import http from 'node:http';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
-import { testStore } from '../engine/helpers.js';
+import { testStore, TEST_PLAYERS } from '../engine/helpers.js';
 import { createLive } from '../../src/engine/live.js';
 import { createHandler, LAUNCH_WEEK } from './harness.js';
 import { createProcessing } from '../../src/engine/processing.js';
+import { createGame, PgGameStore, SYSTEM } from '../../src/game/index.js';
+import { readBoard } from '../../src/engine/view.js';
+import { loadEngine } from '../../src/engine/config.js';
 
 const AT='2026-11-18T12:00:00Z';
 const user={'x-forwarded-user':'cleo@northwind.example'};
@@ -65,4 +68,41 @@ test('shared live loop drops backpressured/disconnected viewers and closes strea
   const res=response();await live.attach({},res);assert.equal(live.size,1);
   live.close();assert.equal(live.size,0);assert.ok(res.writableEnded);assert.equal(cancels,1);
   const stopped=response();await live.attach({},stopped);assert.equal(stopped.statusCode,503);
+});
+
+test('publication skips inactive recipients, retries a failed store write, then materializes once after trophies', async (t) => {
+  const { store, clock, db } = await testStore(t, AT, { players: TEST_PLAYERS.filter((p) => p.id !== 'cleo') });
+  const board = () => readBoard(store, clock.at);
+  const game = createGame({ db: new PgGameStore(store), board, now: () => clock.at, launchWeek: LAUNCH_WEEK });
+  await store.award({ player: 'ada', eventAt: AT, points: 1, kind: 'pr', ref: 'before-deactivation' });
+  await game.act(SYSTEM, { type: 'grant', key: 'grant:ada:diamond-circlet', payload: {
+    player: 'ada', item: 'diamond-circlet', week: LAUNCH_WEEK, reason: 'Earlier promotion',
+  } });
+  const oldGrants = await game.db.grants();
+  await store.query("UPDATE players SET active = false WHERE id = 'ada'");
+  await loadEngine(db);
+  // Every participant qualifies for a new boss drop; the former player sorts before ben.
+  await store.syncRaidGoals('2026-11-01', [{ text: 'Finish the project', status: 'hit' }]);
+  const publications = [];
+  const processing = createProcessing({ store, game, now: () => clock.at, feed: {
+    materialize: async () => publications.push((await game.db.events()).map((e) => e.type)),
+  } });
+  t.after(() => processing.close());
+  await store.award({ player: 'ben', eventAt: AT, points: 2, kind: 'pr', ref: 'publish' });
+  const head = async () => (await store.query('SELECT board_version, published_version FROM processing_head WHERE id=1')).rows[0];
+  await store.query("ALTER TABLE game_grants ADD CONSTRAINT reject_test_grant CHECK (player <> 'ben')");
+  await processing.publish();
+  const pending = await head();
+  assert.notEqual(pending.board_version, pending.published_version);
+  assert.deepEqual(publications, []);
+  await store.query('ALTER TABLE game_grants DROP CONSTRAINT reject_test_grant');
+  await processing.publish();
+  await processing.publish();
+  const done = await head();
+  assert.equal(done.published_version, pending.board_version);
+  assert.deepEqual(publications, [['grant', 'grant', 'home.trophies']]);
+  const grants = await game.db.grants();
+  assert.deepEqual(grants.filter((g) => g.player === 'ada'), oldGrants);
+  assert.equal(grants.filter((g) => g.player === 'ben').length, 1);
+  assert.deepEqual((await board()).players.map((p) => p.id).sort(), ['ada', 'ben']);
 });
