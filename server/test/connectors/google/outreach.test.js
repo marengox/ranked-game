@@ -157,7 +157,7 @@ test('model failure leaves Gmail consumed, settles independent threads immediate
   const first=await syncOutreach({store,source,judge,now:'2026-11-18T12:00:00Z'});
   assert.equal(first.reply,1, 'the independent ready thread settles immediately without nested-tx failure');
   assert.equal(first.waitingCount,1);
-  assert.equal(JSON.parse(await store.getState('gmail_mailbox:'+owner)).consumed,'100');
+  assert.equal((await source.status())[0].consumed,'100');
   await store.setState('outreach_synced_at:ada','2026-11-18T12:00:00Z');
   blocked=false;
   const second=await syncOutreach({store,source,judge,now:'2026-11-18T12:01:00Z'});

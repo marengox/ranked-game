@@ -42,34 +42,47 @@ async function scoreOutreachRows({ store, judge, sent, replies, meetings, read, 
   };
 }
 
+// Fetch concurrently, but combine in roster order: duplicate refs from shared mail threads
+// must not change ownership simply because one player's request returned sooner.
+async function readGmailPass({ store, pass, mailboxes, log, signedSince }) {
+  const shared = await store.getState('outreach_synced_at');
+  const boxes = await parallel(pass.passes, async ({ player, pass: box }) => {
+    const key = `outreach_synced_at:${player}`;
+    const since = sinceDate((await store.getState(key)) ?? shared);
+    const selected = !mailboxes || mailboxes.some(id => id === player || PLAYERS.find(p => p.id === player)?.email === id);
+    const result = await box.refreshAll({ outreach: since, replies: since, ...(signedSince && {signed: signedSince}) });
+    return { player, key, since, selected, result };
+  }, 3);
+  const sent = [], replies = [], signed = [], read = [], unread = [], extraMailboxes = [];
+  for (const { player, key, since, selected, result } of boxes) {
+    sent.push(...pass.tag(player, result.outreach.filter(r => r.at >= since)));
+    replies.push(...pass.tag(player, result.replies.filter(r => r.at >= since)));
+    if (signedSince) {
+      signed.push(...pass.tag(player, result.signed));
+      extraMailboxes.push({ player, outreach: result.outreach, replies: result.replies, signed: result.signed });
+    }
+    if (result.error) {
+      unread.push({ player, error: result.error.message });
+      log(signedSince ? 'ranked_gmail_source_failed' : 'ranked_outreach_mailbox_failed', { player, error: result.error.message });
+    } else if (selected) {
+      read.push(key);
+    }
+  }
+  return {sent, replies, signed, read, unread, extraMailboxes, ingestion: await pass.status()};
+}
+
 export async function syncOutreach({ store, source, judge = null, now, log = () => {}, mailboxes, gmail = true, calendar = true }) {
   if (source?.ingestPass && gmail && !calendar) {
     const pass = source.ingestPass({ store, since: historyStart(), now, log, mailboxes });
-    const shared = await store.getState('outreach_synced_at');
-    const sent = [], replies = [], read = [], unread = [];
-    for (const { player, pass: box } of pass.passes) {
-      const key = `outreach_synced_at:${player}`;
-      const since = sinceDate((await store.getState(key)) ?? shared);
-      const selected = !mailboxes || mailboxes.some((id) => id === player || PLAYERS.find((p) => p.id === player)?.email === id);
-      const res = await box.refreshAll();
-      sent.push(...pass.tag(player, res.outreach.filter((r) => r.at >= since)));
-      replies.push(...pass.tag(player, res.replies.filter((r) => r.at >= since)));
-      if (res.error) {
-        unread.push({ player, error: res.error.message });
-        log('ranked_outreach_mailbox_failed', { player, error: res.error.message });
-      } else if (selected) {
-        read.push(key);
-      }
-    }
-    const ingestion = await pass.status();
-    return scoreOutreachRows({ store, judge, sent, replies, meetings: [], read, unread, ingestion, now, log });
+    const rows = await readGmailPass({store, pass, mailboxes, log});
+    return scoreOutreachRows({ store, judge, ...rows, meetings: [], now, log });
   }
 
   source.prepare?.({ store, since: historyStart(), now, log, mailboxes: gmail ? mailboxes : [] });
   const shared = gmail ? await store.getState('outreach_synced_at') : null;
   const boxes = source.mailboxes ? source.mailboxes() : [{ player: null, outreach: source.outreach ? (since) => source.outreach(since) : null, replies: (since) => source.replies(since), meetings: (since, at) => source.meetings(since, at) }];
-  const sent = [], replies = [], meetings = [], read = [], unread = [];
-  for (const box of boxes) {
+  const rows = await parallel(boxes, async box => {
+    const sent = [], replies = [], meetings = [], read = [], unread = [];
     const key = box.player ? `outreach_synced_at:${box.player}` : 'outreach_synced_at';
     let gmailError, calendarError;
     if (gmail) {
@@ -94,7 +107,9 @@ export async function syncOutreach({ store, source, judge = null, now, log = () 
       unread.push({ player: box.player, error: error.message });
       if (box.player) log('ranked_outreach_mailbox_failed', { player: box.player, error: error.message });
     }
-  }
+    return { sent, replies, meetings, read, unread };
+  }, 3);
+  const [sent, replies, meetings, read, unread] = ['sent','replies','meetings','read','unread'].map(k => rows.flatMap(box => box[k]));
   if (!read.length && unread.length && !source.prepare) throw new Error(everyMailboxFailed(unread));
   const ingestion = source.status ? await source.status() : null;
   return scoreOutreachRows({ store, judge, sent, replies, meetings, read, unread, ingestion, now, log });
@@ -115,29 +130,12 @@ export async function syncGmail({ store, source, judge = null, customers = null,
   }
   const since = historyStart();
   const pass = source.ingestPass({ store, since, now, log, mailboxes });
-  const shared = await store.getState('outreach_synced_at');
-  const sent = [], replies = [], signed = [], read = [], unread = [], extraMailboxes = [];
-
-  for (const { player, pass: box } of pass.passes) {
-    const key = `outreach_synced_at:${player}`;
-    const outreachSince = sinceDate((await store.getState(key)) ?? shared);
-    const selected = !mailboxes || mailboxes.some((id) => id === player || PLAYERS.find((p) => p.id === player)?.email === id);
-    const res = await box.refreshAll();
-    extraMailboxes.push({ player, outreach: res.outreach, replies: res.replies, signed: res.signed });
-    sent.push(...pass.tag(player, res.outreach.filter((r) => r.at >= outreachSince)));
-    replies.push(...pass.tag(player, res.replies.filter((r) => r.at >= outreachSince)));
-    signed.push(...pass.tag(player, res.signed));
-    if (res.error) {
-      unread.push({ player, error: res.error.message });
-      log('ranked_gmail_source_failed', { player, error: res.error.message });
-    } else if (selected) {
-      read.push(key);
-    }
-  }
-  const ingestion = await pass.status();
+  const {sent, replies, signed, read, unread, extraMailboxes, ingestion} =
+    await readGmailPass({store, pass, mailboxes, log, signedSince: since});
   const outreach = await scoreOutreachRows({ store, judge, sent, replies, meetings: [], read, unread, ingestion, now, log });
   const signals = await runSignalPipeline({
-    store, judge, customers, since, now, batch, log, mailboxes, configuredMailboxes, aliases,
+    store, judge, customers, since, now, batch, log, mailboxes,
+    configuredMailboxes: configuredMailboxes ?? pass.passes.map(({ player, pass: box }) => ({ id: player, email: box.owner })), aliases,
     preloadedSigned: signed, preloadedStatus: ingestion, extraMailboxes,
   });
   return { outreach, signals, ingestion };
