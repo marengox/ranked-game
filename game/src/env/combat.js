@@ -119,12 +119,20 @@ export function ringRotation(spread, clearAt = RING.boss) {
 export const clearOf = (bossWidth) => (Number.isFinite(bossWidth) ? Math.max(RING.boss, bossWidth / 2 + 0.9) : RING.boss);
 
 export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0, bossWidth } = {}) {
-  // who stands where: place 1..3 each once; anybody without a valid, free place takes the next free one
+  // Reserve valid places, then assign guests (including ranks far below the spotlight) free slots.
   const ids = Object.keys(places), taken = new Set(), placeOf = new Map();
-  for (const id of ids) { const p = places[id]; if (Number.isInteger(p) && p >= 1 && p <= 3 && !taken.has(p)) { taken.add(p); placeOf.set(id, p); } }
+  for (const id of ids) { const p = places[id]; if (Number.isInteger(p) && p >= 1 && p <= Math.max(3, ids.length) && !taken.has(p)) { taken.add(p); placeOf.set(id, p); } }
   let free = 1;
-  for (const id of ids) if (!placeOf.has(id)) { while (taken.has(free)) free++; taken.add(free); placeOf.set(id, Math.min(free, 3)); }
-  const items = ids.map((id) => ({ id, place: placeOf.get(id), lon: Number.isFinite(locations?.[id]?.lon) ? locations[id].lon : NaN })).sort((p, q) => p.place - q.place);
+  for (const id of ids) {
+    if (placeOf.has(id)) continue;
+    while (taken.has(free)) free++;
+    taken.add(free); placeOf.set(id, free);
+  }
+  // Only the podium needs the longitude/visibility search. Guests get evenly spaced seats
+  // on an outer ring with enough radius to clear both the podium and their neighbours.
+  const items = [], guests = ids.length - 3;
+  for (const [id, place] of placeOf) if (place <= 3) items.push({ id, place, lon: Number.isFinite(locations?.[id]?.lon) ? locations[id].lon : NaN });
+  items.sort((p, q) => p.place - q.place);
   // the defaults of a ring with no gap to take (one hero placed) can lean either way round it; the better-looking of the two wins
   const clear = clearOf(bossWidth);
   let spread = ringAngles(items), rotation = ringRotation(spread, clear);
@@ -142,6 +150,14 @@ export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0
   for (let i = 0; i < 3; i++) if (!plinths[i]) {
     const a = wrap360(180 + (i - 1) * 120), rad = a * RAD, r = radiusOf(i + 1);
     plinths[i] = { x: x + r * Math.sin(rad), z: z - r * Math.cos(rad), h: PLINTH.heights[i], n: i + 1, id: null, angle: a, r };
+  }
+  if (guests > 0) {
+    const r = Math.max(RING.r + RING.chord, guests > 1 ? RING.chord / (2 * Math.sin(Math.PI / guests)) : 0);
+    for (const [id, n] of placeOf) if (n > 3) {
+      const angle = wrap360(90 + 360 * (n - 4) / guests), rad = angle * RAD;
+      angles[id] = angle;
+      plinths[n - 1] = { x: x + r * Math.sin(rad), z: z - r * Math.cos(rad), h: PLINTH.heights[2] / 2, n, id, angle, r };
+    }
   }
   return { plinths, players: plinths.map((p) => ({ x: p.x, y: p.h, z: p.z })), boss: { x, y: boss, z }, angles, rotation };
 }

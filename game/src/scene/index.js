@@ -14,8 +14,9 @@ import { maskTexture, createHearts, disposeTree, glowTexture } from './textures.
 import { createParticles, createGlow, createAura, AMBIENT } from './effects.js';
 import { setOutlineColor, prepareMaterials, createBoost, setLift, rayHit, createVoxelBoss, createPlaceholderHero, createPlaceholderBoss } from './voxels.js';
 import { skyForScheme, cleanWeather, skyKey, clamp as clamp01, PHASES } from '../game/sky.js';
+import { stageRoster } from '../data/stage-roster.js';
 import { PLINTH, ringLayout } from '../env/combat.js';
-import { clipK, approachAngle, faceYaw, defaultAngles, AMBIENT as BEATS, rollSeconds, combatMode, loadoutKey, assignSpots, easeInOut, clamp, hpFill, ZERO_INSETS, cleanInsets, freeRect, uBox, fitFrame, viewWindow, lighten, createSpring } from './logic.js';
+import { clipK, approachAngle, faceYaw, defaultAngles, AMBIENT as BEATS, rollSeconds, combatMode, loadoutKey, easeInOut, clamp, hpFill, ZERO_INSETS, cleanInsets, freeRect, uBox, fitFrame, viewWindow, lighten, createSpring } from './logic.js';
 
 const playerColor = (id) => PLAYERS.find((p) => p.id === id)?.color ?? '#cccccc';
 
@@ -226,12 +227,12 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
 
   // ---------- environment ----------
   function loadEnvironment(theme) {
-    if (env) { scene.remove(env.root); env.dispose(); }
+    if (env) { trimGuestPlinths(3); scene.remove(env.root); env.dispose(); }
     scene.fog = null; scene.background = null;
     env = createEnvironment(theme, { THREE, renderer, scene, camera, colorScheme: scheme, sky, reducedMotion, quality: 'high' });
     envSkyKey = '';
     envTheme = theme;
-    stage = env.stage;
+    stage = { ...env.stage, players: [], plinths: [...env.stage.plinths] };
     scene.add(env.root);
     if (env.background != null) scene.background = typeof env.background === 'number' ? new THREE.Color(env.background) : env.background;
     scene.fog = env.fog ?? null;
@@ -312,9 +313,10 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     scene.remove(e.group);
     facing.delete(e.markerPivot);
     facing.delete(e.aura?.glow?.group);
-    try { e.char?.dispose(); } catch { /* already gone */ }
-    e.stand?.dispose();
-    e.aura?.dispose();
+    dropVoxel(e);
+    dropStand(e);
+    if (e.aura) { e.group.remove(e.aura.group); e.aura.dispose(); }
+    e.marker.material.map = null; // owned by the scene, shared by every hero
     disposeTree(e.group);
   }
   // The heroes stand on a ring round the boss, each at the angle of where the player is (src/env/combat.js ringLayout, from state.locations and the
@@ -322,21 +324,37 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
   // their spots and the plinths slide the same way (instantly under reduced motion). The cracks and the framing follow the spots.
   let ringKey = '', ring = null;
   const plinthAt = []; // where each plinth group is now (it eases to stage.players[i])
+  // The environment owns the three decorated podium plinths; the scene owns the plain guest seats.
+  function trimGuestPlinths(count) {
+    while (stage.plinths.length > count) {
+      const g = stage.plinths.pop(); g.removeFromParent(); disposeTree(g);
+    }
+    plinthAt.length = Math.min(plinthAt.length, count);
+  }
+  function syncPlinths() {
+    stage.players = ring.players;
+    trimGuestPlinths(ring.players.length);
+    while (stage.plinths.length < ring.players.length) {
+      const { x, y, z } = ring.players[stage.plinths.length];
+      const g = new THREE.Group(), pad = new THREE.Mesh(new THREE.BoxGeometry(PLINTH.w, y, PLINTH.d), new THREE.MeshStandardMaterial({ color: 0x656171 }));
+      pad.position.y = y / 2; g.add(pad); g.position.set(x, 0, z);
+      env.root.add(g); stage.plinths.push(g);
+    }
+  }
   function layoutPlayers(snap) {
     if (!stage) return;
     const places = {};
     for (const e of players.values()) places[e.id] = e.place;
     const b = stage.boss;
     ring = ringLayout(state.locations ?? {}, places, { x: b.x, z: b.z, boss: b.y, bossWidth: bossEnt ? bossEnt.width : undefined });
-    ring.players.forEach((s, i) => { const t = stage.players[i]; if (t) { t.x = s.x; t.z = s.z; } });
+    syncPlinths();
     stage.players.forEach((t, i) => {
       plinthAt[i] ??= new THREE.Vector3(t.x, 0, t.z);
       if (snap || reducedMotion) { plinthAt[i].set(t.x, 0, t.z); stage.plinths?.[i]?.position.set(t.x, 0, t.z); }
     });
-    const list = [...players.values()].map((e) => ({ id: e.id, place: e.place }));
-    const spots = assignSpots(list, stage.players);
-    for (const e of players.values()) {
-      const s = spots.get(e.id);
+    for (const [i, plinth] of ring.plinths.entries()) {
+      if (plinth.id == null) continue;
+      const e = players.get(plinth.id), s = stage.players[i];
       e.spot.set(s.x, s.y, s.z);
       e.face = faceYaw(e.spot, bossSpot(), { cap: Math.PI, floor: 0 }); // every hero faces the boss
       if (snap || reducedMotion) { e.pos.copy(e.spot); e.group.position.copy(e.pos); e.yaw = e.face + e.aim; }
@@ -481,10 +499,11 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
       bossEnt.remaining = clamp(Math.round(Number.isFinite(b.remaining) ? b.remaining : b.beaten ? 0 : (Number.isFinite(b.hp) ? b.hp : 1) * total), 0, total);
     }
     // players
-    const ids = new Set((state.players ?? []).map((p) => p.id));
+    const heroes = stageRoster(state.players ?? [], state);
+    const ids = new Set(heroes.map((p) => p.id));
     for (const [id, e] of players) if (!ids.has(id)) { disposePlayer(e); players.delete(id); }
     const fresh = [];
-    for (const p of state.players ?? []) {
+    for (const p of heroes) {
       let e = players.get(p.id);
       if (!e) { e = makePlayer(p.id); players.set(p.id, e); fresh.push(e); }
       updatePlayerState(e, p);
@@ -1031,7 +1050,7 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
       for (const e of players.values()) disposePlayer(e);
       players.clear();
       if (bossEnt) disposeBoss(bossEnt);
-      if (env) { scene.remove(env.root); env.dispose(); }
+      if (env) { trimGuestPlinths(3); scene.remove(env.root); env.dispose(); }
       markerTex.dispose();
       controls.dispose();
       renderer.dispose();

@@ -62,12 +62,17 @@ export function derive(board, opts = {}) {
   const lpOf = new Map(board.players.flatMap((p) => (p.events ?? []).map((e) => [`${p.id}|${e.ref}`, e.lp]))); // an item's LP is its event's
   const items = board.openItems.map((i) => ({ ...i, dmg: i.points * (i.shipConfirmed ? 2 : 1), crit: Boolean(i.shipConfirmed), lp: lpOf.get(`${i.player}|${i.ref}`) ?? null }));
   const now = board.now ?? board.asOf ?? board.generatedAt ?? null; // the instant today's LP is as of
+  const weekByDay = new Map();
+  const weekOf = (day) => {
+    if (!weekByDay.has(day)) weekByDay.set(day, weekOfDay(day, board));
+    return weekByDay.get(day);
+  };
   const players = board.players.map((p) => {
     const days = p.days ?? [];
     const floor = floorOf(p.rank), ceil = p.next ? p.next.floor : floor + 30;
     const today = days.at(-1) ?? null, before = days.at(-2) ?? null;
     const change = today ? netOf(today) : null;
-    const week = days.filter((d) => weekOfDay(d.day, board) === board.openWeek);
+    const week = days.filter((d) => weekOf(d.day) === board.openWeek);
     const modelF = days.some((d) => Number.isFinite(d.gain));
     return {
       ...p,
@@ -103,19 +108,24 @@ export function derive(board, opts = {}) {
   if (mvp && mvpScore(mvp) > 0) events.push({ kind: 'mvp', key: `mvp:${mvp.id}:${board.openWeek}`, player: mvp });
   // The LP chart: one point per day of the season, all eight ranks' floors as bands.
   const seasonDays = board.season.days?.length ? board.season.days : [...new Set(players.flatMap((p) => (p.days ?? []).map((d) => d.day)))].sort();
-  const startOf = (p) => Math.max(0, seasonDays.indexOf(p.days?.[0]?.day)); // the index of a player's first day
-  const closed = Math.max(0, ...players.map((p) => (p.spark.length ? startOf(p) + p.spark.length : 0)));
-  const all = players.flatMap((p) => p.spark);
-  const hi = Math.max(bands[1], ...all, ...players.map((p) => p.next?.floor ?? 0));
+  const dayIndex = new Map(seasonDays.map((day, i) => [day, i]));
+  let closed = 0, hi = bands[1];
+  const series = ordered.map((p) => {
+    const days = p.days ?? [], offset = dayIndex.get(days[0]?.day) ?? 0;
+    if (days.length) closed = Math.max(closed, offset + days.length);
+    hi = Math.max(hi, p.next?.floor ?? 0);
+    for (const lp of p.spark) hi = Math.max(hi, lp);
+    return { id: p.id, name: p.name, values: p.spark, net: days.map(netOf), placing: days.map((d) => Boolean(d.placing)), offset, path: offset ? p.path.map(([x, lp]) => [x + offset, lp]) : p.path };
+  });
   const chart = {
     total: Math.max(seasonDays.length, closed, 1), closed,
     lo: -4, hi: hi + 8,
     dates: seasonDays,
     // a label at each week's close, as W1..Wn
-    xlabels: seasonDays.map((d, i) => ({ i, d })).filter(({ d }) => weekOfDay(d, board) === d).map(({ i, d }, n) => ({ i, text: `W${n + 1}`, date: dayMonth(d) })),
+    xlabels: seasonDays.map((d, i) => ({ i, d })).filter(({ d }) => weekOf(d) === d).map(({ i, d }, n) => ({ i, text: `W${n + 1}`, date: dayMonth(d) })),
     bands: bands.map((v, i) => ({ value: v, rank: i + 1, name: ranks[i + 1] })),
     // values: LP at each day's close; net: each day's change; path: [[x, lp]] through the days, the slip as a slope and each event as a step
-    series: ordered.map((p) => ({ id: p.id, name: p.name, values: p.spark, net: (p.days ?? []).map(netOf), placing: (p.days ?? []).map((d) => Boolean(d.placing)), offset: startOf(p), path: p.path.map(([x, lp]) => [x + startOf(p), lp]) })),
+    series,
   };
   const season = theme === natural ? board.season : { ...board.season, number: SEASON_OF_THEME[theme], name: `Season ${SEASON_OF_THEME[theme]}`, quarter: THEMES[theme].quarter };
   return { board, theme, season, ranks, bands, players, ordered, leader, items, sorted: [...items].sort((x, y) => y.dmg - x.dmg), moves: [...items].sort((x, y) => (y.lp ?? -1) - (x.lp ?? -1) || y.dmg - x.dmg), boss, mvp, events, chart, raid: board.rules.raid };

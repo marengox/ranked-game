@@ -1,13 +1,16 @@
 // Builds what the scene is fed (docs/ranked-game.md "Scene API") from derive() and the game's loadouts and appearances.
 // Pure: no DOM, runs in node.
 
+import { stageRoster } from './stage-roster.js';
+
 // sky: the Sky (src/game/sky.js); colorScheme stays for callers without one (it is the sky's scheme when there is a sky).
 // locations: where each player is ({ lat, lon } rounded, or null): it places the heroes on the ring round the boss (src/env/combat.js ringLayout);
 // default: the game's (game.locations).
 export function sceneState(s, game, { colorScheme, sky = null, me = null, selected = null, locations = game?.locations } = {}) {
+  const heroes = stageRoster(s.ordered, { me, selected });
   return {
     theme: s.theme, colorScheme: sky?.scheme === 'light' || sky?.scheme === 'dark' ? sky.scheme : colorScheme, ...(sky ? { sky } : null), me,
-    players: s.ordered.map((p) => ({
+    players: heroes.map((p) => ({
       id: p.id, name: p.name, place: p.rankPlace, rank: p.rank, rankName: p.rankName, rankLp: p.rating, // rank: 0 Wood .. 7 Challenger
       loadout: { ...(game?.loadouts?.[p.id] ?? {}) },
       // the player's saved look (game.appearances, from the server); without one the scene draws the player's default
@@ -15,7 +18,7 @@ export function sceneState(s, game, { colorScheme, sky = null, me = null, select
     })),
     // remaining: the voxel state (3 full .. 0 defeated) from HP (src/game/raid.js heartsLeft), shown as 3 hearts; idle: no goals, no fight.
     boss: s.boss ? { id: s.boss.boss.id, name: s.boss.boss.name, hp: s.boss.idle ? 1 : s.boss.hp, remaining: s.boss.remaining, total: 3, beaten: s.boss.beaten, idle: Boolean(s.boss.idle) } : null,
-    locations: Object.fromEntries(s.ordered.map((p) => [p.id, locations?.[p.id] ? { lat: locations[p.id].lat, lon: locations[p.id].lon } : null])),
+    locations: Object.fromEntries(heroes.map((p) => [p.id, locations?.[p.id] ? { lat: locations[p.id].lat, lon: locations[p.id].lon } : null])),
     selected,
   };
 }
