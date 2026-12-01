@@ -74,14 +74,14 @@ curl -fsS -X POST "$APP_URL/api/setup/login" \
   -H "Content-Type: application/json" -H "Origin: $APP_URL" \
   -d "{\"token\":\"$token\",\"provider\":\"google\",\"clientId\":\"compose-e2e-client\",\"clientSecret\":\"compose-e2e-client-secret\"}" >/dev/null
 
-echo "==> 4. Testing setup-link CLI and container recreate (docs/upgrades.md)"
+echo "==> 4. Testing container recreate and setup-link CLI (docs/upgrades.md)"
+docker compose up -d --force-recreate --wait app
 recovery_token="$(docker compose exec -T app npm run setup-link | sed -n 's/.*\/setup?token=\([A-Za-z0-9_-]*\).*/\1/p' | tail -n 1)"
 if [ -z "$recovery_token" ]; then
   echo "npm run setup-link did not print a recovery token" >&2
   exit 1
 fi
 
-docker compose up -d --force-recreate --wait app
 recreate_check="$(curl -fsS -X POST "$APP_URL/api/setup/check" \
   -H "Content-Type: application/json" -H "Origin: $APP_URL" \
   -d "{\"token\":\"$recovery_token\"}")"
