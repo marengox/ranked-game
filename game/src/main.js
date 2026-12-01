@@ -27,6 +27,7 @@ import { setPortraitSource, refreshPortraits } from './hud/art.js';
 import { portraitUrl } from './scene/portrait.js';
 import { itemById } from './game/catalog.js';
 import { PLAYERS, syncPlayers } from './game/world.js';
+import { playerRoute } from './home/route.js';
 import { parseLocs } from './game/locations.js';
 
 const query = new URLSearchParams(location.search);
@@ -178,11 +179,7 @@ async function start() {
     if (!h || !sky) return;
     try { (h.setSky ?? h.world?.setSky)?.call(h.setSky ? h : h.world, sky); } catch (e) { console.warn('home sky', e); }
   }
-  const parseHash = () => {
-    const m = /^#(home|work)\/([a-z0-9-]+)(?:\/([a-z]+))?$/i.exec(location.hash);
-    const id = m?.[2].toLowerCase();
-    return m && PLAYERS.some((p) => p.id === id) ? { kind: m[1].toLowerCase(), id, tab: m[3]?.toLowerCase() ?? null } : null;
-  };
+  const parseHash = () => playerRoute(location.hash, data.board.players);
   function leaveStage() {
     labels?.destroy(); labels = null;
     scene?.dispose(); scene = null;

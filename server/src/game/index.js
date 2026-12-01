@@ -91,7 +91,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
   async function grantPass() {
     const inventory = computeInventory(await board(), { launchWeek: launchWeekNow() });
     const have = new Set((await db.grants()).map((g) => `${g.player}|${g.item}`));
-    const todo = Object.entries(inventory).flatMap(([player, list]) => list.filter((g) => g.week !== null && !have.has(`${player}|${g.item}`)).map((g) => ({ player, ...g })))
+    const todo = Object.entries(inventory).filter(([player]) => playerSet.has(player)).flatMap(([player, list]) => list.filter((g) => g.week !== null && !have.has(`${player}|${g.item}`)).map((g) => ({ player, ...g })))
       .sort((a, b) => a.week.localeCompare(b.week) || a.player.localeCompare(b.player) || catalogIndex.get(a.item) - catalogIndex.get(b.item));
     let granted = 0;
     for (const g of todo) {

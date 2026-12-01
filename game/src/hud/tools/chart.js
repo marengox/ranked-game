@@ -1,13 +1,12 @@
 // The daily LP chart of a player, in the HUD's colours: the LP line over the season's days with the rank floors behind it, and under it
 // a strip with each day's LP from tasks (up), its slip (down) and raid wins. The line is Model F's own: it slopes down at the slip and steps
 // up at each task (src/data/lp-events.js lpPath), ending each day on the day's LP; with no task list it joins the days. A W1..Wn label at
-// each week's Friday close. Plain SVG with crisp edges, coloured by the theme's variables. Pure: returns markup.
+// each week's close. Plain SVG with crisp edges, coloured by the theme's variables. Pure: returns markup.
 //   player.days: [{ day, lp, band, change, gain, slip, placing }] (the board's players[].days), player.events: [{ at, kind, ref, lp }]
 import { esc } from '../dom.js';
 import { rn, f1, dayMonth } from './model.js';
-import { weekOfDay } from './chart-dates.js';
+import { weekOfDay } from '../../game/week.js';
 import { lpPath, signed } from '../../data/lp-events.js';
-const isFriday = (day) => new Date(`${day}T00:00:00Z`).getUTCDay() === 5;
 const num = (x) => (Number.isFinite(x) ? x : null);
 const nowOf = (board) => board.now ?? board.asOf ?? board.generatedAt ?? null;
 
@@ -49,12 +48,13 @@ export function dailyChartSvg(player, board, { width = 640, height = 190, select
     if (up > 0.05) g += `<rect class="lane" x="${x}" y="${Math.min(ys(up), zero)}" width="${bw}" height="${Math.max(1, zero - ys(up))}"/>`;
     if (down < -0.05) g += `<rect class="decay" x="${x}" y="${zero}" width="${bw}" height="${Math.max(1, ys(down) - zero)}"/>`;
     if (p.raid) g += `<rect class="raid" x="${x}" y="${ys(Math.min(cap, p.raid))}" width="${bw}" height="${Math.max(1, zero - ys(Math.min(cap, p.raid)))}" opacity="0.85"/>`;
-    if (isFriday(d.day)) {
+    const week = weekOfDay(d.day, board);
+    if (week === d.day) {
       const wk = player.weeks?.find((w) => w.week === d.day);
       const label = `W${wk?.label ?? ''}`;
-      g += `<text x="${cx(i)}" y="${H - 4}" text-anchor="middle" data-week="${esc(d.day)}"${selected && weekOfDay(selected) === d.day ? ' class="on"' : ''}>${esc(label)}</text>`;
+      g += `<text x="${cx(i)}" y="${H - 4}" text-anchor="middle" data-week="${esc(d.day)}"${selected && weekOfDay(selected, board) === d.day ? ' class="on"' : ''}>${esc(label)}</text>`;
     }
-    g += `<rect class="hit" data-day="${esc(d.day)}" data-week="${esc(weekOfDay(d.day))}" x="${Math.round(L + i * band)}" y="${T}" width="${Math.ceil(band)}" height="${H - T - B}" fill="transparent" tabindex="0" role="button" aria-label="${esc(dayMonth(d.day))}: ${rn(d.lp)} LP"/>`;
+    g += `<rect class="hit" data-day="${esc(d.day)}" data-week="${esc(week)}" x="${Math.round(L + i * band)}" y="${T}" width="${Math.ceil(band)}" height="${H - T - B}" fill="transparent" tabindex="0" role="button" aria-label="${esc(dayMonth(d.day))}: ${rn(d.lp)} LP"/>`;
   });
   const px = (x) => cx(x);
   g += `<path class="rating" d="${path.map(([x, v], k) => `${k ? 'L' : 'M'}${px(x)} ${y(v)}`).join(' ')}"/>`;

@@ -1,3 +1,5 @@
+import { lastCloseOnOrBefore } from './week.js';
+
 // The raid boss's health, from the month's goals. One pure function, used by derive (the HUD and the scene),
 // the rewards (the boss drop, browser and server alike) and the boss panel, so the mechanic lives in one place and is
 // easy to replace (docs/ranked-game.md "Raid boss mechanics: later").
@@ -54,15 +56,14 @@ export function bossHealth(goals = [], { over = false } = {}) {
 export function bossWinWeek(entry, board) {
   const weeks = (entry.goals ?? []).map((g) => g.hitWeek).filter(Boolean).sort();
   if (weeks.length === (entry.goals ?? []).length && weeks.length) return weeks.at(-1);
-  const monthEnd = lastFridayOfMonth(entry.month);
+  const monthEnd = lastCloseOfMonth(entry.month, board);
   if (monthEnd && board.lastClosed && monthEnd <= board.lastClosed) return weeks.at(-1) && weeks.at(-1) > monthEnd ? weeks.at(-1) : monthEnd;
   return board.openWeek ?? board.lastClosed ?? weeks.at(-1) ?? null;
 }
 
-function lastFridayOfMonth(month) {
+function lastCloseOfMonth(month, board) {
   if (!month) return null;
   const [y, m] = String(month).split('-').map(Number);
   const last = new Date(Date.UTC(y, m, 0));
-  const back = (last.getUTCDay() + 2) % 7;
-  return new Date(last.getTime() - back * 86_400_000).toISOString().slice(0, 10);
+  return lastCloseOnOrBefore(last.toISOString().slice(0, 10), board);
 }
