@@ -1,6 +1,6 @@
 // Loads the engine's company data from Postgres into the live bindings the engine reads: players (rules.js PLAYERS),
 // rules and impact tiers (rules.js RULES / IMPACT_TIERS), and the calendar (weeks.js: time zone, week close, seasons).
-// Call loadEngine(db) at boot and before serving engine reads; it is three small queries.
+// Call loadEngine(db) at boot and before serving engine reads; the automatic season origin is initialized only if needed.
 import { readSettings, registerSettings } from '../core/settings.js';
 import { PLAYERS, setPlayers, setRules } from './rules.js';
 import { useCalendar } from './weeks.js';
@@ -24,8 +24,6 @@ registerSettings({
   'company.office': { default: null, validate: place, label: 'Office location (weather)' },
 });
 
-const iso = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
-
 export async function readPlayers(q, { all = false } = {}) {
   const { rows } = await q.query(
     `SELECT p.id, p.name, p.lane, p.active, p.user_id, p.identities, u.email
@@ -35,8 +33,30 @@ export async function readPlayers(q, { all = false } = {}) {
 }
 
 export async function readSeasons(q) {
-  const { rows } = await q.query('SELECT id, name, starts_on, ends_on, theme FROM seasons ORDER BY starts_on');
-  return rows.map((r) => ({ id: r.id, name: r.name, start: iso(r.starts_on), end: iso(r.ends_on), theme: r.theme }));
+  return (await q.query('SELECT id, name, starts_on::text AS start, ends_on::text AS end, theme FROM seasons ORDER BY starts_on')).rows;
+}
+
+const ORIGIN_KEY = 'calendar:autoSeasonOrigin';
+async function automaticOrigin(db, today, timezone) {
+  const read = async () => (await db.query('SELECT value FROM sync_state WHERE key = $1', [ORIGIN_KEY])).rows[0]?.value;
+  const saved = await read();
+  if (saved) return saved;
+
+  // A legacy excusal pins its quarter to a specific number, even if no points were awarded then.
+  // Without one, start with the first scored quarter (or today's quarter on a fresh installation).
+  const { rows: [history] } = await db.query(`
+    SELECT date_trunc('quarter', least((SELECT min(week) FROM ledger),
+             coalesce($1::date, (now() AT TIME ZONE $2)::date))::timestamp)::date::text AS earliest,
+           min(origin)::text AS first, max(origin)::text AS last, bool_or(season < 1) AS invalid
+    FROM (SELECT season, (date_trunc('quarter', week::timestamp) - (season - 1) * interval '3 months')::date AS origin
+          FROM excused_weeks) AS excusals`, [today, timezone]);
+  if (history.invalid || history.first !== history.last || (history.first && history.first > history.earliest)) {
+    throw new Error('Cannot establish automatic season origin: excused week season numbers conflict with calendar history. Review the ledger and excused_weeks before configuring seasons.');
+  }
+  // Concurrent first loads must both use the winner, not their own candidate origin.
+  await db.query('INSERT INTO sync_state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING',
+    [ORIGIN_KEY, history.first ?? history.earliest]);
+  return read();
 }
 
 // Historical reads need names and positions even after deactivation. PLAYERS remains
@@ -47,6 +67,7 @@ export const scoringRoster = () => roster ?? PLAYERS;
 // Applies everything and returns what it applied: { settings, players, seasons }.
 export async function loadEngine(db, { today = null } = {}) {
   const [settings, allPlayers, seasons] = await Promise.all([readSettings(db), readPlayers(db, { all: true }), readSeasons(db)]);
+  const origin = seasons.length ? null : await automaticOrigin(db, today, settings['company.timezone']);
   roster = allPlayers;
   const players = allPlayers.filter((p) => p.active);
   setRules(settings['rules.scoring'], settings['rules.tiers']);
@@ -54,7 +75,7 @@ export async function loadEngine(db, { today = null } = {}) {
   setOwnDomains([...settings['access.allowedDomains'], ...players.map((p) => p.email?.split('@')[1]).filter(Boolean)]);
   useCalendar({
     timezone: settings['company.timezone'], weekClose: settings['company.weekClose'], seasons,
-    backfillUntil: settings['engine.backfillUntil'] || null, today,
+    backfillUntil: settings['engine.backfillUntil'] || null, today: origin,
   });
   return { settings, players, seasons };
 }
