@@ -196,7 +196,8 @@ export function createGitHubIntake({ store, github, org, logins, integrationPrs 
 
   async function reconcilePrs() {
     const since = sinceDate(await store.getState('prs_synced_at'));
-    const prs = (await github.mergedSince(org, since.slice(0, 10))).filter((pr) => inOrg(pr.repo));
+    const until = new Date(now()).toISOString();
+    const prs = (await github.mergedSince(org, since, until)).filter((pr) => inOrg(pr.repo));
     let added = 0;
     const reverts = [];
     for (const pr of prs) {
@@ -204,7 +205,7 @@ export function createGitHubIntake({ store, github, org, logins, integrationPrs 
       if (outcome.revert) reverts.push(outcome.revert);
       if (!outcome.skipped && !outcome.isIntegration) added += 1;
     }
-    await store.setState('prs_synced_at', new Date(now()).toISOString());
+    await store.setState('prs_synced_at', until);
     return { seen: prs.length, added, reverts };
   }
 

@@ -62,7 +62,12 @@ function patchSides(file) {
 }
 
 export class GitHub {
-  constructor({ token, fetch = globalThis.fetch, apiUrl = API }) { this.token = token; this.fetch = fetch; this.api = String(apiUrl || API).replace(/\/$/, ''); }
+  constructor({ token, fetch = globalThis.fetch, apiUrl = API }) {
+    this.token = token;
+    this.fetch = fetch;
+    this.api = String(apiUrl || API).replace(/\/$/, '');
+    this.graphqlUrl = `${this.api.replace(/\/api\/v3$/, '/api')}/graphql`;
+  }
   async auth() {
     const token = typeof this.token === 'function' ? await this.token() : this.token;
     return token ? { Authorization: `Bearer ${token}` } : {};
@@ -91,11 +96,41 @@ export class GitHub {
     }
     return items;
   }
-  // Every PR merged in the org on or after a date, oldest first.
-  async mergedSince(org, since) {
-    const q = encodeURIComponent(`org:${org} is:pr is:merged merged:>=${since}`);
-    const items = await this.paged(`/search/issues?q=${q}&sort=updated&order=asc`, { key: 'items', maxPages: 10 });
-    return items.filter((item) => item.pull_request?.merged_at).map((item) => ({
+  // Search exposes only the first 1,000 hits. Prove each inclusive, second-granularity
+  // range complete before returning anything to the checkpoint owner.
+  async mergedSince(org, since, until) {
+    const stamp = (second) => new Date(second * 1000).toISOString().replace('.000Z', 'Z');
+    const search = async (start, end) => {
+      if (start > end) return [];
+      const range = `${stamp(start)}..${stamp(end)}`;
+      const q = encodeURIComponent(`org:${org} is:pr is:merged merged:${range}`);
+      const items = new Map();
+      let total;
+      for (let page = 1; ; page++) {
+        const data = await this.request(`/search/issues?q=${q}&sort=created&order=asc&per_page=100&page=${page}`);
+        if (data.incomplete_results !== false || !Number.isSafeInteger(data.total_count) || data.total_count < 0
+            || (page > 1 && data.total_count !== total)) throw new Error(`Incomplete GitHub PR search for ${range}`);
+        total = data.total_count;
+        if (total > 1000) {
+          if (start === end) throw new Error(`GitHub PR search exceeds 1,000 results in one second: ${range}`);
+          const mid = Math.floor((start + end) / 2);
+          const matches = [...await search(start, mid), ...await search(mid + 1, end)];
+          if (matches.length !== total) throw new Error(`Incomplete GitHub PR search for ${range}: expected ${total}, found ${matches.length}`);
+          return matches;
+        }
+        for (const item of data.items) {
+          if (!item.pull_request?.merged_at || !item.repository_url || !Number.isSafeInteger(item.number))
+            throw new Error(`Invalid GitHub PR search result for ${range}`);
+          items.set(`${item.repository_url.toLowerCase()}#${item.number}`, item);
+        }
+        if (page * 100 >= total) {
+          if (items.size !== total) throw new Error(`Incomplete GitHub PR search for ${range}: expected ${total}, found ${items.size}`);
+          return [...items.values()];
+        }
+      }
+    };
+    const items = await search(Math.floor(Date.parse(since) / 1000), Math.floor(Date.parse(until) / 1000));
+    return items.map((item) => ({
       repo: item.repository_url.split('/').slice(-2).join('/'),
       number: item.number,
       title: item.title,
@@ -175,7 +210,7 @@ export class GitHub {
   async graphql(query, variables) {
     let lastError;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const response = await this.fetch(`${this.api}/graphql`, {
+      const response = await this.fetch(this.graphqlUrl, {
         method: 'POST',
         headers: { Accept: 'application/vnd.github+json', ...(await this.auth()), 'Content-Type': 'application/json', 'User-Agent': 'ranked-game' },
         body: JSON.stringify({ query, variables }),
