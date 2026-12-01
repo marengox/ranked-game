@@ -101,6 +101,16 @@ shot() { # theme scheme size file [extra query]
 # jobs run four at a time; wait only for them (never for the dev server we may have started)
 pids=""; n=0
 spawn() { "$@" & pids="$pids $!"; n=$((n+1)); [ $((n % 4)) = 0 ] && { wait $pids; pids=""; }; return 0; }
+# ROSTER=only runs just the offline standings/keyboard acceptance matrix; ROSTER=0 skips it.
+if [ "${ROSTER:-1}" != 0 ]; then
+  roster() { node "$dir/scripts/roster-check.mjs" "$C" "$base" "$1" "$2" "$3" > "$work/roster-$1-$2-$3.txt" 2>&1; }
+  for t in $THEMES; do for sc in dark light; do for s in $SIZES; do spawn roster "$t" "$sc" "$s"; done; done; done
+  [ -n "$pids" ] && wait $pids; pids=""
+  roster_fail=0
+  for file in "$work"/roster-*.txt; do cat "$file"; grep -q '"ok":true' "$file" || roster_fail=1; done
+  [ "$roster_fail" = 0 ] || exit 1
+  [ "${ROSTER:-1}" != only ] || exit 0
+fi
 for t in $THEMES; do for sc in dark light; do for s in $SIZES; do spawn check $t $sc $s; done; done; done
 [ -n "$pids" ] && wait $pids; pids=""
 RING=${RING-london,sf,tokyo none sydney,nyc,berlin}

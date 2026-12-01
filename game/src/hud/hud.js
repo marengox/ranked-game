@@ -35,6 +35,8 @@ function countUp(el) {
 export function createHud(root, { onSelect, onLayout }) {
   let S = null, ctx = {}, selected = null, closePanel = null, msgToken = 0, lastInsets = '', ro = null;
 
+  let first = 0, capacity = 0, anchor = null;
+
   // The boss plate: its name, its HP (1 - the mean progress on the month's goals), the state, the goals and the days left.
   const bossPlate = (s) => {
     const b = s.boss;
@@ -60,6 +62,53 @@ export function createHud(root, { onSelect, onLayout }) {
       <div class="hp exp"><span class="tag">EXP</span><span class="trk"><i style="--w:${(p.xp * 100).toFixed(1)}%;--hpc:#4aa8f8"></i></span><span class="to">${p.toNext ? `${esc(tierAbbr(p.toNext.rankName))} ${fmt(p.toNext.gap, 1)}` : 'MAX'}</span></div>
       <div class="hud-stats"><span>TODAY <b class="${moveClass(p.lastDay?.change)}">${moveText(p.lastDay?.change)}</b></span>${p.placing ? '<span class="placing" title="Placement: no slip yet, LP only climbs">PLACING</span>' : `<span>THIS WK <b class="${moveClass(p.weekNet)}">${moveText(p.weekNet)}</b></span>`}</div>
     </div></div>`;
+
+  // Keep IDs, not indices, across a standings refresh. Focus may be on either action
+  // of a card, or on a pager button; remember which before replacing any DOM.
+  function rosterFocus() {
+    const el = root.ownerDocument?.activeElement;
+    if (!el?.closest('.h-players') || !root.contains(el)) return null;
+    const id = el.closest('.h-card')?.dataset.id;
+    return { id, work: el.matches('.h-work'), step: el.dataset.step };
+  }
+
+  function updateRoster({ focus = rosterFocus(), reveal, step = 0, force = false } = {}) {
+    const strip = $('.h-players', root);
+    if (!strip) return;
+    const cards = $('.h-roster-cards', strip), pager = $('.h-roster-nav', strip);
+    const players = S.ordered, total = players.length;
+    // CSS resolves the implicit track minimum in pixels (including themed borders and font size).
+    const style = getComputedStyle(cards), gap = parseFloat(style.columnGap), min = parseFloat(style.gridAutoColumns);
+    const fit = (width) => Math.max(1, Math.floor((width + gap) / (min + gap)));
+    pager.hidden = total <= fit(strip.clientWidth);
+    const size = Math.min(Math.max(total, 1), fit(cards.getBoundingClientRect().width));
+    const id = reveal ?? focus?.id ?? anchor;
+    const index = players.findIndex((p) => p.id === id);
+    const last = Math.max(0, Math.ceil(total / size) - 1);
+    const page = Math.min(last, Math.max(0, Math.floor((index < 0 ? first : index) / size) + step));
+    if (!force && size === capacity && first === page * size) return;
+
+    first = page * size; capacity = size; anchor = players[first]?.id;
+    cards.style.setProperty('--slots', size);
+    cards.innerHTML = players.slice(first, first + size).map((p) => card(p, ctx.me)).join('');
+    const visible = $$('.h-card', cards);
+    for (const el of visible) el.classList.toggle('on', selected?.kind === 'player' && selected.id === el.dataset.id);
+    const prev = $('button[data-step="-1"]', pager), next = $('button[data-step="1"]', pager);
+    prev.disabled = page === 0; next.disabled = page === last;
+    $('output', pager).textContent = total ? `Players ${first + 1}–${Math.min(first + size, total)} of ${total}` : 'No players';
+    mountCharts(cards, S);
+    if (focus) {
+      let target;
+      if (focus.step && !pager.hidden) {
+        target = focus.step === '-1' ? prev : next;
+        if (target.disabled) target = target === prev ? next : prev;
+      } else {
+        target = visible.find((el) => el.dataset.id === focus.id) ?? visible[0];
+        if (focus.work && target) target = $('.h-work', target);
+      }
+      target?.focus({ preventScroll: true });
+    }
+  }
 
   const leader = (s) => {
     const { leader: l, season } = s;
@@ -100,6 +149,7 @@ export function createHud(root, { onSelect, onLayout }) {
   }
   function layout() {
     if (!S) return;
+    updateRoster();
     fitRows();
     const i = insets(), key = JSON.stringify(i);
     if (key !== lastInsets) { lastInsets = key; onLayout?.(i); }
@@ -118,35 +168,49 @@ export function createHud(root, { onSelect, onLayout }) {
   function render(s, c = {}) {
     // Dispose subscriptions before replacing the selected panel, but leave a live wardrobe draft alone.
     closePanel?.({ preserveWardrobe: true }); closePanel = null;
+    const focus = rosterFocus(), initial = !S;
     S = s; ctx = { ...ctx, ...c };
     root.innerHTML = `<div class="hud" data-sel="">
       <div class="h-left">${nav(ctx.demo, ctx.branding)}${bossPlate(s)}<div class="h-sel" hidden></div></div>
-      <div class="h-players">${s.ordered.map((p) => card(p, ctx.me)).join('')}</div>
+      <div class="h-players"><nav class="h-roster-nav" aria-label="Standings pages" hidden>
+        <output aria-live="polite"></output>
+        <button type="button" data-step="-1" aria-label="Previous players">◀</button>
+        <button type="button" data-step="1" aria-label="Next players">▶</button>
+      </nav><div class="h-roster-cards"></div></div>
       <div class="h-msg" hidden><div class="box"><p></p></div></div>
       <aside class="h-side">${leader(s)}<div class="box c-chart"><div class="mh"><span>LP</span>${keyHTML(s.chart)}<span>DAY ${s.chart.closed}/${s.chart.total}</span></div>${chartHTML()}</div>${moves(s)}</aside>
     </div>`;
     const hud = $('.hud', root);
-    $$('.h-card, .h-boss', root).forEach((el) => {
-      const pick = () => onSelect({ kind: el.dataset.kind, id: el.dataset.id });
-      el.addEventListener('click', (e) => { if (!e.target.closest('.h-work')) pick(); }); // WORK is a link to #work/<id>: it opens the tools without selecting the card
-      if (el.getAttribute('role') === 'button') el.addEventListener('keydown', (e) => { if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); pick(); } });
+    updateRoster({ force: true, focus, reveal: initial ? (selected?.id ?? ctx.me) : undefined });
+    const pick = (el) => onSelect({ kind: el.dataset.kind, id: el.dataset.id });
+    hud.addEventListener('click', (e) => {
+      const button = e.target.closest('[data-step]');
+      if (button) { updateRoster({ step: Number(button.dataset.step) }); return; }
+      const el = e.target.closest('.h-card, .h-boss');
+      if (el && !e.target.closest('.h-work')) pick(el);
+    });
+    hud.addEventListener('keydown', (e) => {
+      if (e.target.matches('.h-card') && (e.key === 'Enter' || e.key === ' ')) {
+        e.preventDefault(); pick(e.target);
+      }
     });
     $('.h-info', root)?.addEventListener('click', () => import('./rules/index.js').then((m) => m.openRules()));
     $$('.count', root).forEach(countUp);
-    mountCharts(root, s);
+    mountCharts($('.h-side', root) ?? root, s);
     requestAnimationFrame(() => hud.classList.add('ready'));
     ro?.disconnect();
     if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(() => layout()); $$('.h-nav, .h-players, .h-side, .h-left', root).forEach((el) => ro.observe(el)); }
     layout();
-    if (selected) select(selected);
+    if (selected) select(selected, false);
   }
 
   // Redraw the pixel charts and re-measure (window resized, fonts loaded, light/dark switched).
   const redraw = () => { if (S) { layout(); mountCharts(root, S); } };
 
-  function select(target) {
+  function select(target, reveal = true) {
     closePanel?.(); closePanel = null;
     selected = target?.kind && S ? target : null;
+    if (reveal && selected?.kind === 'player') updateRoster({ reveal: selected.id });
     $$('.h-card, .h-boss', root).forEach((el) => el.classList.toggle('on', Boolean(selected) && el.dataset.kind === selected.kind && el.dataset.id === selected.id));
     const host = $('.h-sel', root);
     if (!host) return;
