@@ -12,7 +12,7 @@
 import { SECURITY_HEADERS } from '../http/util.js';
 import { PLAYERS } from '../engine/rules.js';
 import { scoringRoster } from '../engine/config.js';
-import { readBoard, readPlayerWeek } from '../engine/view.js';
+import { readPlayerWeek } from '../engine/view.js';
 import { parseLocation } from '../engine/sky.js';
 import { engineFor } from '../engine/service.js';
 import { demoBoard, demoItems } from '../demo/demo.js';
@@ -53,7 +53,17 @@ const demoVersions = { boardVersion: 'demo', gameVersion: 'demo', activityVersio
 
 export const playRoutes = [
   route('GET', '/play/api/me', 'user', ({ user, me }) => ({ email: user.email, player: me?.id ?? null, name: me?.name ?? user.name ?? null })),
-  route('GET', '/play/api/board', 'player', ({ engine, preview }) => (preview ? demoBoard() : readBoard(engine.store, engine.now()))),
+  route('GET', '/play/api/board', 'player', async ({ engine, preview, req, res }) => {
+    if (preview) return demoBoard();
+    const snapshot = await engine.boardSnapshot();
+    const gzip = String(req.headers['accept-encoding'] ?? '').split(',').some((part) => {
+      const [encoding, quality] = part.trim().split(/\s*;\s*/);
+      return encoding.toLowerCase() === 'gzip' && (!quality || Number(quality.replace(/^q=/i, '')) > 0);
+    });
+    res.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+      Vary: 'Accept-Encoding', ...(gzip ? { 'Content-Encoding': 'gzip' } : {}) });
+    res.end(gzip ? snapshot.gzip : snapshot.json);
+  }),
   route('GET', '/play/api/players/:id/week', 'player', async ({ engine, preview, params, url }) => {
     if (preview) return demoItems(params.id);
     if (!scoringRoster().some((p) => p.id === params.id)) throw fail(404, 'No such player');

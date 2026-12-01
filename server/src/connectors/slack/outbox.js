@@ -1,7 +1,7 @@
 // Frozen Slack payloads, durable key reservations, and a DB-fenced channel sender.
 // Delivery is at least once: Slack may accept a request whose DB acknowledgement crashes.
 import { createHash, randomUUID } from 'node:crypto';
-import { readBoard, readCareer, recentEvents } from '../../engine/view.js';
+import { readBoardView, recentEvents } from '../../engine/view.js';
 import { detect, contextOf } from './detect.js';
 import { PgLedger } from './ledger.js';
 
@@ -9,10 +9,11 @@ const idOf = (keys) => createHash('sha256').update([...keys].sort().join('\n')).
 const uuidOf = (id) => `${id.slice(0,8)}-${id.slice(8,12)}-4${id.slice(13,16)}-a${id.slice(17,20)}-${id.slice(20,32)}`;
 
 export async function publicationBoard(store, now) {
-  const [board, career, labels] = await Promise.all([() => readBoard(store, now), () => readCareer(store, now), () => store.eventLabels()].map((work) => Promise.resolve().then(work)));
+  const { board, career, labels } = await (store.boardSnapshot ? store.boardSnapshot(now) : readBoardView(store, now));
+  const histories = new Map(career.players.map((p) => [p.id, p]));
   // Never use the game's 50-entry/current-season UI projection as the publication source.
   return { ...board, players: board.players.map((p) => {
-    const history = career.players.find((c) => c.id === p.id);
+    const history = histories.get(p.id);
     return { ...p, days: history?.days ?? p.days, events: recentEvents(history?.events ?? [], labels, Infinity) };
   }) };
 }
@@ -23,30 +24,34 @@ export function createOutbox({ store, game, poster, plan, channel, kinds = null,
   board = (at) => publicationBoard(store, at), minIntervalMs = 1100, leaseMs = 60_000 } = {}) {
   let active = null, closed = false;
   async function snapshot(at) {
-    const [b, grants] = await Promise.all([board(at), game ? game.db.grants() : []]);
+    const [b, grants] = await Promise.all([board(at), game ? game.db.grants() : store.query('SELECT player,item,week::text AS week,reason FROM game_grants').then((r) => r.rows)]);
     return { b, candidates: detect(b, { grants, now: at }) };
   }
   async function materialize({ now: at = now(), seedOnly = false } = {}) {
+    // Retry a racing first baseline only after releasing the head lock.
+    for (;;) {
+      const result = await capture(at, seedOnly);
+      if (result !== null) return result;
+    }
+  }
+  async function capture(at, seedOnly) {
+    const head = `SELECT board_version::text, (SELECT version::text FROM game_head WHERE id=1) AS game_version FROM processing_head WHERE id=1`;
+    const before = (await store.query(head)).rows[0];
     // Capture before locking: scoring is never held behind board reads or model/network work.
     const { b, candidates } = await snapshot(at);
     if (b.demo) return { skipped: 'demo data' };
     const all = candidates.flatMap((c) => [c.key, ...(c.absorbs ?? [])]);
     return store.tx(async (db) => {
       // Serializes baseline+planning across processes, not Slack HTTP delivery.
-      await db.query('SELECT id FROM processing_head WHERE id=1 FOR UPDATE');
+      const locked = (await db.query(`${head} FOR UPDATE`)).rows[0];
       const ledger = new PgLedger(db);
       const since = await ledger.since();
       if (!since) {
-        // Scores take the same head lock through their transactional trigger. Read the
-        // baseline AFTER acquiring it, then seed+start atomically; concurrent new scores
-        // cannot accidentally become historical between a torn snapshot and start.
-        const baseline = await publicationBoard(db, at);
-        const grants = (await db.query('SELECT player,item,week::text AS week,reason FROM game_grants')).rows;
-        const keys = detect(baseline, { grants, now: at }).flatMap((c) => [c.key, ...(c.absorbs ?? [])]);
-        await ledger.record(keys, { seeded: true });
+        if (locked.board_version !== before.board_version || locked.game_version !== before.game_version) return null;
+        await ledger.record(all, { seeded: true });
         await ledger.start(at);
-        log('ranked_slack_seeded', { keys: keys.length });
-        return { seeded: keys.length, queued: 0 };
+        log('ranked_slack_seeded', { keys: all.length });
+        return { seeded: all.length, queued: 0 };
       }
       if (seedOnly) return { seeded: 0, queued: 0 };
       const known = await ledger.posted(all);

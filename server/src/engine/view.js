@@ -31,11 +31,16 @@ export function careerRows({ events, scores, raidWeeks, throughWeek, now = new D
   const firstDay = addDays(firstClose, -6);
   const weeks = [];
   for (let week = firstClose; throughWeek && week <= throughWeek; week = addWeeks(week, 1)) weeks.push(week);
+  const byPlayer = new Map();
+  for (const { player, week, score } of scores) {
+    if (!byPlayer.has(player)) byPlayer.set(player, new Map());
+    byPlayer.get(player).set(week, score);
+  }
   return scoringRoster().map((player) => {
     const own = events[player.id] ?? [];
     const first = own.length ? dayOf(own[0].at) : firstDay;
     const scored = scoreEvents(own, { seasonOf: daySeason, raidDays: raidWeeks, from: first < firstDay ? first : firstDay, now, rules });
-    const weekly = new Map(scores.filter((s) => s.player === player.id).map((s) => [s.week, s.score]));
+    const weekly = byPlayer.get(player.id) ?? new Map();
     const rows = weekRows(weeks.map((week) => ({ week, score: weekly.get(week) ?? 0 })), scored.days, { seasonOf: seasonNumber, weekOfDay, rules });
     // A late award can count in a different ledger week than its event day.
     const playedSeasons = new Set(scored.events.map((e) => e.season));
@@ -168,18 +173,31 @@ async function career(store, now, { rules = RULES } = {}) {
 export { career as readCareer };
 
 export async function readBoard(store, now = new Date()) {
-  const { openWeek, lastClosed, scores, players: all } = await career(store, now);
+  if (store.boardSnapshot) return (await store.boardSnapshot(now)).board;
+  return (await readBoardView(store, now)).board;
+}
+
+export async function readBoardView(store, now) {
+  const [history, labels, goals, sync, stageRows] = await Promise.all([
+    () => career(store, now), () => store.eventLabels(), () => store.listRaidGoals(), () => store.getState('last_sync'),
+    () => typeof store.allStageCounts === 'function' ? store.allStageCounts() : null,
+  ].map((read) => Promise.resolve().then(read)));
+  const stagesByPlayer = new Map();
+  for (const row of stageRows ?? []) {
+    if (!stagesByPlayer.has(row.player)) stagesByPlayer.set(row.player, []);
+    stagesByPlayer.get(row.player).push(row);
+  }
+  const { openWeek, lastClosed, scores, players: all } = history;
   const seasonInfo = seasonOf(openWeek) ?? season(1);
-  const [goals, sync, labels] = await Promise.all([store.listRaidGoals(), store.getState('last_sync'), store.eventLabels()]);
   const players = buildSeason({ career: all, seasonInfo });
   const weeks = seasonWeeks(seasonInfo);
   const closed = weeks.filter((week) => week <= lastClosed);
   const openItems = (await store.weekItems(openWeek)).map(workItem);
-  const openScore = (id) => scores.filter((s) => s.player === id && s.week === openWeek).reduce((sum, s) => sum + s.score, 0);
+  const openScores = new Map(scores.filter((s) => s.week === openWeek).map((s) => [s.player, s.score]));
   const { month, daysLeft } = monthOf(now);
   const bosses = seasonRaids({ seasonInfo, rows: goals, current: month, daysLeft });
   const openDay = dayOf(now);
-  return {
+  const board = {
     demo: false,
     // The company's time zone and week close: the game's days, weeks and dates follow them.
     zone: calendar().timezone, weekClose: calendar().weekClose,
@@ -189,8 +207,8 @@ export async function readBoard(store, now = new Date()) {
     rules: publicRules(),
     players: await Promise.all(players.map(async (p) => {
       // Any player can earn outreach points, so every player who has any carries their stages.
-      const stages = stagesByWeek(await store.stageCounts(p.id));
-      return { ...publicPlayer({ ...p, recent: recentEvents(p.events, labels) }), openScore: openScore(p.id), ...(Object.keys(stages).length ? { stages } : {}) };
+      const stages = stagesByWeek(stageRows ? stagesByPlayer.get(p.id) ?? [] : await store.stageCounts(p.id));
+      return { ...publicPlayer({ ...p, recent: recentEvents(p.events, labels) }), openScore: openScores.get(p.id) ?? 0, ...(Object.keys(stages).length ? { stages } : {}) };
     })),
     openItems,
     bosses,
@@ -198,6 +216,7 @@ export async function readBoard(store, now = new Date()) {
     seasons: readSeasons(all, seasonInfo, { goals, current: month }),
     lastSync: sync ? JSON.parse(sync) : null,
   };
+  return { board, career: history, labels };
 }
 
 // A finished season is won on LP at its last close, and whoever finished last buys dinner. A finished
@@ -229,9 +248,10 @@ export function readSeasons(all, currentSeason, { goals = [], current = null } =
 }
 
 export async function readPlayerWeek(store, playerId, week, now = new Date()) {
-  const rows = (await store.weekItems(week)).filter((r) => r.player === playerId);
+  const rows = (await store.weekItems(week, { player: playerId })).filter((r) => r.player === playerId);
   const automatic = rows.some((r) => r.kind === 'social' || r.kind === 'attendance');
-  const scored = automatic ? (await career(store, now)).players.find((p) => p.id === playerId)?.events ?? [] : [];
+  const history = automatic ? (store.boardSnapshot ? (await store.boardSnapshot(now)).career : await career(store, now)) : null;
+  const scored = history?.players.find((p) => p.id === playerId)?.events ?? [];
   const lpByRef = new Map(scored.map((e) => [e.kind + ":" + e.ref, round2(e.gain)]));
   return { week, items: rows.map((row) => ({
     ...workItem(row), ...(row.kind === 'social' || row.kind === 'attendance' ? { lp: lpByRef.get(row.kind + ":" + row.ref) ?? 0 } : {}),
