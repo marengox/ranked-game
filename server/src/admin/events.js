@@ -5,10 +5,11 @@
 // is one. Events the judge rejected never reach the ledger: they are listed as verdicts that did not score.
 //
 // The ledger is append-only, so an override never edits an event: it adds a kind 'override' row whose ref starts with
-// the event's key ('owner/repo#12@admin@<time>', 'social:<ref>@admin@<time>'), for the difference between the new tier's
+// the event's key ('owner/repo#12@admin@<uuid>', 'social:<ref>@admin@<uuid>'), for the difference between the new tier's
 // points and what the event has earned so far. Like every late correction it lands in the event's week while that week
 // is open, otherwise in the open week (engine/weeks.js ledgerWeek). The verdict row takes the new tier so the game
 // shows it, and event_overrides, judge_feedback and the audit log record who changed what and why.
+import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
@@ -94,13 +95,11 @@ function verdictEvent(r, latest, disputes) {
 }
 
 async function annotations(db, keys, refs) {
-  const [corr, over, disp] = await Promise.all([
-    keys.length ? db.query(`SELECT split_part(ref, '@', 1) AS key, sum(points)::float8 AS points FROM ledger WHERE kind = 'override' AND split_part(ref, '@', 1) = ANY($1) GROUP BY 1`, [keys]) : { rows: [] },
-    keys.length ? db.query(`SELECT DISTINCT ON (event_kind, event_ref) event_kind, event_ref, to_tier, to_points::float8 AS to_points FROM event_overrides
-      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] },
-    keys.length ? db.query(`SELECT DISTINCT ON (event_kind, event_ref) id, event_kind, event_ref, status, note, reply, created_at, resolved_at FROM disputes
-      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] },
-  ]);
+  const corr = keys.length ? await db.query(`SELECT split_part(ref, '@', 1) AS key, sum(points)::float8 AS points FROM ledger WHERE kind = 'override' AND split_part(ref, '@', 1) = ANY($1) GROUP BY 1`, [keys]) : { rows: [] };
+  const over = keys.length ? await db.query(`SELECT DISTINCT ON (event_kind, event_ref) event_kind, event_ref, to_tier, to_points::float8 AS to_points FROM event_overrides
+      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] };
+  const disp = keys.length ? await db.query(`SELECT DISTINCT ON (event_kind, event_ref) id, event_kind, event_ref, status, note, reply, created_at, resolved_at FROM disputes
+      WHERE event_kind || chr(1) || event_ref = ANY($1) ORDER BY event_kind, event_ref, id DESC`, [refs.map(([k, r]) => `${k}\u0001${r}`)]) : { rows: [] };
   const corrections = new Map(corr.rows.map((r) => [r.key, r.points]));
   // event_overrides and disputes store a verdict-only event's kind as 'verdict:<kind>'.
   const keyOf = (kind, ref) => (kind.startsWith('verdict:') ? eventKey('v', kind.slice(8), ref) : eventKey('l', kind, ref));
@@ -186,59 +185,67 @@ export async function eventDetail(db, id) {
 }
 
 // Sets an event's tier: the ledger gets the difference, the verdict the tier, and the change is recorded and audited.
-// source: 'override' | 'rescore' | 'dispute'. Returns { changed, delta }.
-export async function applyTier(db, id, { tier, reason, source = 'override', actor, now = new Date(), verdictUpdate = null }) {
+// source: 'override' | 'rescore' | 'dispute'. Returns { changed, delta, from }.
+export async function applyTier(db, id, options) {
+  const now = options.now ?? new Date();
+  const store = new Store(db, { now: () => now });
+  return store.tx((s) => applyTierInTx(s, id, options));
+}
+
+async function applyTierInTx(s, id, { tier, reason, source = 'override', actor, now = s.now(), verdictUpdate = null }) {
   const target = IMPACT_TIERS.find((t) => t.id === tier);
   if (!target) throw new ValidationError({ tier: `must be one of ${IMPACT_TIERS.map((t) => t.id).join(', ')}` });
   const why = typeof reason === 'string' ? reason.trim() : '';
   if (!why || why.length > 1000) throw new ValidationError({ reason: 'say why, in at most 1000 characters' });
-  const { _ev: ev, _verdict: v, ...event } = await getEvent(db, id);
+  // Lock the original event, not a correction row (there may be none yet).
+  // The subsequent reads see all adjustments committed by the preceding writer.
+  const ev = parseEventId(id);
+  const table = ev.type === 'l' ? 'ledger' : 'verdicts';
+  await s.query(`SELECT 1 FROM ${table} WHERE kind = $1 AND ref = $2 FOR UPDATE`, [ev.kind, ev.ref]);
+  const { _verdict: v, ...event } = await getEvent(s, id);
   if (event.kind === 'attendance') throw new HttpError(409, 'conflict', 'Attendance is not scored by tier');
   if (!event.player || !PLAYERS.some((p) => p.id === event.player)) throw new HttpError(409, 'conflict', 'This event has no player to score');
   const delta = Math.round((target.points - event.points) * 100) / 100;
+  if (delta === 0 && event.tier === tier && source === 'dispute') return { changed: false, delta, from: event.tier };
   if (delta === 0 && event.tier === tier && !verdictUpdate) throw new HttpError(409, 'conflict', 'The event already has that tier');
   const key = eventKey(ev.type, ev.kind, ev.ref);
-  const store = new Store(db, { now: () => now });
-  await store.tx(async (s) => {
-    const stamp = new Date(now).toISOString();
-    const ledgerRef = delta !== 0 ? `${key}@${source === 'override' ? 'admin' : source}@${stamp}` : null;
-    if (ledgerRef) {
-      await s.award({ player: event.player, eventAt: event.at, points: delta, kind: 'override', ref: ledgerRef, note: `${event.tierLabel ?? (event.size ? `size ${event.size}` : 'No tier')} → ${target.label}` });
+  const ledgerRef = delta !== 0 ? `${key}@${source === 'override' ? 'admin' : source}@${randomUUID()}` : null;
+  if (ledgerRef) {
+    await s.award({ player: event.player, eventAt: event.at, points: delta, kind: 'override', ref: ledgerRef, note: `${event.tierLabel ?? (event.size ? `size ${event.size}` : 'No tier')} → ${target.label}` });
+  }
+  if (v) {
+    if (verdictUpdate) {
+      const u = verdictUpdate;
+      await s.query(`UPDATE verdicts SET gate_model = $3, gate_version = $4, relevant = $5, category = $6, gate_answers = $7, score_model = $8, score_version = $9,
+        rationale = $10, score_pending = false, decided_at = $11 WHERE kind = $1 AND ref = $2`,
+      [v.kind, v.ref, u.gateModel, u.gateVersion, u.relevant, u.category ?? null, JSON.stringify(u.gateAnswers ?? {}), u.scoreModel ?? null, u.scoreVersion ?? null, u.rationale, now]);
     }
-    if (v) {
-      if (verdictUpdate) {
-        const u = verdictUpdate;
-        await s.query(`UPDATE verdicts SET gate_model = $3, gate_version = $4, relevant = $5, category = $6, gate_answers = $7, score_model = $8, score_version = $9,
-          rationale = $10, score_pending = false, decided_at = $11 WHERE kind = $1 AND ref = $2`,
-        [v.kind, v.ref, u.gateModel, u.gateVersion, u.relevant, u.category ?? null, JSON.stringify(u.gateAnswers ?? {}), u.scoreModel ?? null, u.scoreVersion ?? null, u.rationale, now]);
-      }
-      await s.query('UPDATE verdicts SET tier = $3, points = $4 WHERE kind = $1 AND ref = $2', [v.kind, v.ref, tier, Math.round(target.points)]);
-    }
-    if (ev.type === 'l' && ev.kind === 'pr' && source !== 'rescore') {
-      await s.query(`UPDATE prs SET override_by = $2, override_reason = $3, override_at = $4 WHERE repo || '#' || number = $1`, [ev.ref, actor?.email ?? 'admin', why, now]);
-    }
-    await s.query(`INSERT INTO event_overrides (event_kind, event_ref, player, source, from_tier, to_tier, from_points, to_points, reason, ledger_ref, by_user, by_email, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [fileKind(ev), ev.ref, event.player, source, event.tier, tier, event.points, target.points, why, ledgerRef, actor?.id ?? null, actor?.email ?? null, now]);
-    if (source !== 'rescore') {
-      await s.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [v?.kind ?? ev.kind, v?.ref ?? ev.ref, event.tier ?? String(event.points), tier, why, actor?.email ?? 'admin', now]);
-    }
-    await audit(s, actor, `event.${source}`, key, { player: event.player, from: event.tier, to: tier, points: { from: event.points, to: target.points }, reason: why });
-  });
-  return { changed: delta !== 0 || event.tier !== tier, delta };
+    await s.query('UPDATE verdicts SET tier = $3, points = $4 WHERE kind = $1 AND ref = $2', [v.kind, v.ref, tier, Math.round(target.points)]);
+  }
+  if (ev.type === 'l' && ev.kind === 'pr' && source !== 'rescore') {
+    await s.query(`UPDATE prs SET override_by = $2, override_reason = $3, override_at = $4 WHERE repo || '#' || number = $1`, [ev.ref, actor?.email ?? 'admin', why, now]);
+  }
+  await s.query(`INSERT INTO event_overrides (event_kind, event_ref, player, source, from_tier, to_tier, from_points, to_points, reason, ledger_ref, by_user, by_email, created_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+  [fileKind(ev), ev.ref, event.player, source, event.tier, tier, event.points, target.points, why, ledgerRef, actor?.id ?? null, actor?.email ?? null, now]);
+  if (source !== 'rescore') {
+    await s.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [v?.kind ?? ev.kind, v?.ref ?? ev.ref, event.tier ?? String(event.points), tier, why, actor?.email ?? 'admin', now]);
+  }
+  await audit(s, actor, `event.${source}`, key, { player: event.player, from: event.tier, to: tier, points: { from: event.points, to: target.points }, reason: why });
+  return { changed: delta !== 0 || event.tier !== tier, delta, from: event.tier };
 }
 
 // Asks the judge again with the stored evidence. evaluate(evidence) -> a verdict (engine/relevance.js createEvaluator).
 export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }) {
-  const { _verdict: v, ...event } = await getEvent(db, id);
+  const { _verdict: v } = await getEvent(db, id);
   if (!v?.evidence) throw new HttpError(409, 'conflict', 'This event has no stored evidence to re-score');
   const fresh = await evaluate(v.evidence);
   if (!fresh || typeof fresh.tier !== 'string') throw new HttpError(502, 'judge_failed', 'The judge gave no verdict');
   const result = await applyTier(db, id, {
     tier: fresh.relevant ? fresh.tier : 'none', reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}`, source: 'rescore', actor, now, verdictUpdate: fresh,
   });
-  return { ...result, from: event.tier, to: fresh.relevant ? fresh.tier : 'none', rationale: fresh.rationale };
+  return { ...result, to: fresh.relevant ? fresh.tier : 'none', rationale: fresh.rationale };
 }
 
 // Disputes.
@@ -280,14 +287,14 @@ export async function resolveDispute(db, disputeId, { action, tier = null, reply
   if (action === 'reject' && !text) throw new ValidationError({ reply: 'tell the player why' });
   const verdictOnly = d.event_kind.startsWith('verdict:');
   const id = eventId(verdictOnly ? 'v' : 'l', verdictOnly ? d.event_kind.slice(8) : d.event_kind, d.event_ref);
-  if (action === 'accept') {
-    const event = await getEvent(db, id);
-    if (event.tier !== tier || tier === null) await applyTier(db, id, { tier, reason: `Dispute accepted: ${text || d.note}`.slice(0, 1000), source: 'dispute', actor, now });
-  }
   await db.tx(async (t) => {
     const { rows } = await t.query(`UPDATE disputes SET status = $2, reply = $3, to_tier = $4, resolved_by = $5, resolved_at = $6 WHERE id = $1 AND status = 'open' RETURNING id`,
       [d.id, action === 'accept' ? 'accepted' : 'rejected', text || null, action === 'accept' ? tier : null, actor?.id ?? null, now]);
     if (!rows.length) throw new HttpError(409, 'conflict', 'This dispute is already resolved');
+    if (action === 'accept') {
+      await applyTierInTx(new Store(t, { now: () => now, inTx: true }), id,
+        { tier, reason: `Dispute accepted: ${text || d.note}`.slice(0, 1000), source: 'dispute', actor, now });
+    }
     await audit(t, actor, `dispute.${action}`, String(d.id), { player: d.player, event: d.event_ref, tier: action === 'accept' ? tier : null });
   });
 }

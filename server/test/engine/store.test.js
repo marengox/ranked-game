@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { judgeWork } from '../../src/engine/judge-work.js';
 import { testStore } from './helpers.js';
 import { readBoard, readPlayerWeek, readAgentSummary } from '../../src/engine/view.js';
 
@@ -14,6 +15,42 @@ test('a ruling awards points once, in the week the PR merged', async (t) => {
   assert.equal(await store.applyRuling('northwind/bundle', 1, ruling('M')), true);
   assert.equal(await store.applyRuling('northwind/bundle', 1, ruling('L')), false);
   assert.equal(await scoreOf(store, 'cleo', '2026-11-20'), 3);
+});
+
+test('a delayed judgment cannot award a reverted PR; a committed judgment is reversed only once', async (t) => {
+  const at = '2026-11-18T12:00:00Z', repo = 'northwind/bundle';
+  const { store } = await testStore(t, at);
+  let entered, release;
+  const judging = new Promise((r) => { entered = r; });
+  const resume = new Promise((r) => { release = r; });
+  const judge = { sizePr: async ({ number }) => {
+    if (number === 1) { entered(); await resume; }
+    return ruling('L');
+  } };
+  const github = { prDetails: async (_, number) => ({ number, title: 'Example change' }) };
+  const run = (number) => judgeWork({ store, judge, github, target: { repo, number } });
+  const revert = (number) => store.applyRevert(`${repo}#${number}`, { repo, number: 100 + number, mergedAt: at });
+  for (const number of [1, 2, 3]) await store.upsertPr(merged(number, at));
+  const pending = run(1);
+  await judging;
+  try {
+    assert.equal(await revert(1), true);
+    // Other judgments make progress while the first judge is still waiting.
+    assert.equal((await run(2)).failed, 0);
+    assert.equal(await revert(2), true);
+    assert.equal((await run(3)).failed, 0);
+  } finally { release(); }
+  assert.equal((await pending).failed, 0);
+  for (const number of [1, 2]) {
+    assert.equal(await revert(number), false);
+    assert.equal((await run(number)).judged, 0);
+    assert.equal(await store.applyRuling(repo, number, ruling('L')), false);
+  }
+  const ledger = await store.ledgerRows();
+  const entries = (number) => ledger.filter((r) => r.ref === `${repo}#${number}`).map((r) => [r.kind, r.points]);
+  assert.deepEqual(entries(1), []);
+  assert.deepEqual(entries(2), [['pr', 8], ['revert', -8]]);
+  assert.deepEqual(entries(3), [['pr', 8]]);
 });
 
 test('a no-score ruling stays visible at zero', async (t) => {
