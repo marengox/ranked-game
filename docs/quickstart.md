@@ -64,10 +64,10 @@ From the repository root, with Node 20.19+ and npm:
 
 ```sh
 npm ci
-HOST=127.0.0.1 npm run trial
+npm run trial
 ```
 
-Start with no production variables exported. The trial builds the game and dashboard, serves
+Start with no production variables exported. The trial builds the game and dashboard, listens on `127.0.0.1` by default, serves
 `http://localhost:3000`, and stores data in `server/.data/trial`. Use the terminal setup link.
 For local development only, enter nonempty dummy OAuth client values in the wizard, then use its development
 email sign-in instead of the provider button. Never expose development login or the trial secret to a network.
@@ -79,7 +79,7 @@ an admin. In the wizard keep the demo company details and use `ada@northwind.exa
 ```sh
 (cd server && DATABASE_URL=pglite://./.data/trial \
   APP_SECRET=trial-secret-not-for-production-0000000000 npm run seed-demo)
-HOST=127.0.0.1 npm run trial
+npm run trial
 ```
 
 Next: [Configuration](configuration.md) · [Backups and restore](backups.md) · [Upgrades](upgrades.md).

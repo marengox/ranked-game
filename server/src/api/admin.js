@@ -4,6 +4,7 @@ import { readSettings, updateSettings, settingsSchema, ValidationError } from '.
 import { listSecrets, putSecret, deleteSecret } from '../core/secrets.js';
 import { listMembers, inviteMember, revokeInvite, updateMember } from '../core/users.js';
 import { readAudit } from '../core/audit.js';
+import { signInOptions } from '../auth/providers.js';
 import { PROVIDERS, callbackUrl } from '../auth/oauth.js';
 
 import { loadEngine } from '../engine/config.js';
@@ -40,6 +41,19 @@ async function overview({ db }) {
   };
 }
 
+// Admin routes require an active admin (setup complete). The token-based setup/recovery
+// wizard is separate. Serialize final checks across settings and secret transactions
+// so two writes cannot both commit based on the other provider still being usable.
+function guardSignIn(ctx) {
+  if (ctx.config.devLogin) return;
+  return async (t) => {
+    await t.query("SELECT pg_advisory_xact_lock(hashtext('ranked:sign-in-options'))");
+    if (!(await signInOptions(t, ctx.keys)).length) {
+      throw new ValidationError({ 'auth.providers': 'Enable a replacement provider with a client ID and secret before removing the last sign-in option' });
+    }
+  };
+}
+
 export const adminRoutes = [
   { method: 'GET', path: '/api/admin/overview', auth: 'admin', handler: overview },
   {
@@ -57,10 +71,8 @@ export const adminRoutes = [
     method: 'PATCH', path: '/api/admin/settings', auth: 'admin',
     async handler(ctx) {
       const { values } = await ctx.body();
-      if (values && Array.isArray(values['auth.providers']) && values['auth.providers'].length === 0 && !ctx.config.devLogin) {
-        throw new ValidationError({ 'auth.providers': 'keep at least one sign-in provider, or nobody can sign in' });
-      }
-      const changed = await updateSettings(ctx.db, values, ctx.user);
+      const authEdit = Object.keys(values ?? {}).some((key) => key.startsWith('auth.'));
+      const changed = await updateSettings(ctx.db, values, ctx.user, authEdit ? guardSignIn(ctx) : undefined);
       return { changed, values: await readSettings(ctx.db) };
     },
   },
@@ -75,7 +87,7 @@ export const adminRoutes = [
   {
     method: 'DELETE', path: '/api/admin/secrets/:name', auth: 'admin',
     async handler(ctx) {
-      await deleteSecret(ctx.db, ctx.params.name, ctx.user);
+      await deleteSecret(ctx.db, ctx.params.name, ctx.user, ctx.params.name.startsWith('auth.') ? guardSignIn(ctx) : undefined);
       return { secrets: await listSecrets(ctx.db) };
     },
   },
