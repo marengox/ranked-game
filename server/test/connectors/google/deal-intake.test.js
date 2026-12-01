@@ -10,17 +10,17 @@ import { readPlayerWeek } from '../../../src/engine/view.js';
 const mailboxes = TEST_PLAYERS.map((p) => ({ id: p.id, email: p.email }));
 
 test('CounterpartyIntake resolves trust wires, middle initials, and nicknames without breaking firm names', () => {
-  assert.equal(prospectKey('RYAN R SUTTON-GEE REVOCABLE TRUST UAD 02/18/17 RYAN R SUTTON-GEE TTEE'), 'ryan sutton-gee');
+  assert.equal(prospectKey('JANE Q EXAMPLE-SMITH REVOCABLE TRUST UAD 01/02/20 JANE Q EXAMPLE-SMITH TTEE'), 'jane example-smith');
   assert.equal(prospectKey('KENNETH W STONE'), 'kenneth stone');
   assert.equal(prospectKey('Hustle & Trust Ventures LLC'), 'hustle & trust ventures');
-  assert.equal(counterpartyMatches('RYAN R SUTTON-GEE REVOCABLE TRUST UAD 02/18/17 RYAN R SUTTON-GEE TTEE', 'Ryan Sutton-Gee'), true);
+  assert.equal(counterpartyMatches('JANE Q EXAMPLE-SMITH REVOCABLE TRUST UAD 01/02/20 JANE Q EXAMPLE-SMITH TTEE', 'Jane Example-Smith'), true);
   assert.equal(counterpartyMatches('KENNETH W STONE', 'Kenny Stone'), true);
   assert.equal(counterpartyMatches('Zero Index Fund I LP', 'Zero Index'), true);
 });
 
 test('a signed SAFE in two mailboxes dedupes within 30 days and credits both recipients; a follow-on after 30 days counts again', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
-  const notice = (player, ref, at) => ({ ref, source: 'signed', player, at, sender: 'safes@ycombinator.com', subject: 'SAFE for Northwind Labs has been fully signed by Ryan Sutton-Gee', snippet: '' });
+  const notice = (player, ref, at) => ({ ref, source: 'signed', player, at, sender: 'safes@ycombinator.com', subject: 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith', snippet: '' });
   let ada = [notice('ada', 'gmail:safe-ada', '2026-11-13T23:38:07Z')];
   const source = {
     mailboxes: () => [
@@ -30,7 +30,7 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
     ],
   };
   const judge = {
-    classifySignal: async () => ({ stage: 'deal', counterparty: 'RYAN R SUTTON-GEE REVOCABLE TRUST UAD 02/18/17 RYAN R SUTTON-GEE TTEE', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
+    classifySignal: async () => ({ stage: 'deal', counterparty: 'JANE Q EXAMPLE-SMITH REVOCABLE TRUST UAD 01/02/20 JANE Q EXAMPLE-SMITH TTEE', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
     evaluator: {
       evaluate: async (ev) => ({
         kind: ev.kind, ref: ev.ref, relevant: true, points: 50, tier: 'exceptional',
@@ -57,9 +57,9 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
   assert.deepEqual(scoresDec, { ada: 50, ben: 50 });
 
   // Excluding and restoring reverses and restores every award.
-  await store.addExcluded('ryan sutton-gee', 'Test reversal', 'admin@northwind.example');
+  await store.addExcluded('jane example-smith', 'Test reversal', 'admin@northwind.example');
   assert.equal((await store.weeklyScores()).reduce((sum, s) => sum + s.score, 0), 0);
-  await store.removeExcluded('ryan sutton-gee');
+  await store.removeExcluded('jane example-smith');
   assert.equal((await store.weeklyScores()).reduce((sum, s) => sum + s.score, 0), 200);
 });
 
@@ -140,13 +140,13 @@ test('OutreachSource.ingestPass + syncGmail runs one Gmail refresh per scoped ma
 
 test('findMatchingEmailPlayers returns players in canonical order across Gmail caches and signals', () => {
   const matched = findMatchingEmailPlayers({
-    prospect: 'ryan sutton-gee',
-    counterparty: 'RYAN R SUTTON-GEE REVOCABLE TRUST UAD 02/18/17 RYAN R SUTTON-GEE TTEE',
+    prospect: 'jane example-smith',
+    counterparty: 'JANE Q EXAMPLE-SMITH REVOCABLE TRUST UAD 01/02/20 JANE Q EXAMPLE-SMITH TTEE',
     mailboxes: [
-      { player: 'ada', replies: { r1: { prospect: 'rsuttong@gmail.com', title: 'Ryan Sutton-Gee <> Northwind Labs', at: '2026-11-13T10:00:00Z' } } },
+      { player: 'ada', replies: { r1: { prospect: 'jexample@gmail.com', title: 'Jane Example-Smith <> Northwind Labs', at: '2026-11-13T10:00:00Z' } } },
     ],
     signals: [
-      { player: 'ben', source: 'signed', counterparty: 'Ryan Sutton-Gee', occurred_at: '2026-11-13T23:38:07Z' },
+      { player: 'ben', source: 'signed', counterparty: 'Jane Example-Smith', occurred_at: '2026-11-13T23:38:07Z' },
     ],
   });
   assert.deepEqual(matched, ['ben', 'ada'], 'in the players\' order');
@@ -171,7 +171,7 @@ test('sequential Gmail webhooks for the same signed notice credit both co-recipi
                 headers: [
                   { name: 'From', value: 'safes@ycombinator.com' },
                   { name: 'To', value: owner },
-                  { name: 'Subject', value: 'SAFE for Northwind Labs has been fully signed by Ryan Sutton-Gee' },
+                  { name: 'Subject', value: 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith' },
                 ],
               },
             },
@@ -187,7 +187,7 @@ test('sequential Gmail webhooks for the same signed notice credit both co-recipi
     store,
     createSource: () => new OutreachSource({ google, players: mailboxes }),
     judge: {
-      classifySignal: async () => ({ stage: 'deal', counterparty: 'Ryan Sutton-Gee', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
+      classifySignal: async () => ({ stage: 'deal', counterparty: 'Jane Example-Smith', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
     },
     now: () => new Date('2026-11-18T12:00:00Z'),
   });
@@ -199,6 +199,6 @@ test('sequential Gmail webhooks for the same signed notice credit both co-recipi
   // Ada's webhook arrives seconds later for the same SAFE notice: Ada gets 50 too, Ben stays at 50.
   await handlers.gmail({ player: 'ada' });
   assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { ben: 50, ada: 50 });
-  const deals = (await store.query("SELECT entry_key FROM outreach WHERE prospect = 'ryan sutton-gee' AND stage = 'deal'")).rows;
+  const deals = (await store.query("SELECT entry_key FROM outreach WHERE prospect = 'jane example-smith' AND stage = 'deal'")).rows;
   assert.equal(deals.length, 1);
 });

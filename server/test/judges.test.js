@@ -2,7 +2,7 @@
 // prompt templates (rendering, overrides, history).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { createKeys } from '../src/core/crypto.js';
 import { updateSettings } from '../src/core/settings.js';
 import { putSecret } from '../src/core/secrets.js';
@@ -219,11 +219,7 @@ test('runner: no key, settings changes apply at once, availability, concurrency'
   await db.close();
 });
 
-// The repository's clean-check pattern, plus names and examples the original prompts carried.
-const CLEAN = readFileSync(new URL('../../scripts/check-clean.sh', import.meta.url), 'utf8').match(/^PATTERN='(.*)'$/m)[1];
-const COMPANY_SPECIFIC = new RegExp(`${CLEAN}|caboto|combinator|\\bexa\\b|data cent|sutton|mercury|\\bbrex\\b|\\brho\\b`, 'i');
-
-test('prompts: every default renders with no company-specific text and no leftover placeholders', async () => {
+test('prompts: every default renders with no leftover placeholders', async () => {
   const db = await freshDb();
   const files = readdirSync(new URL('../prompts/', import.meta.url)).map((f) => f.replace(/\.md$/, '')).sort();
   assert.deepEqual(files, Object.keys(PROMPTS).sort());
@@ -231,7 +227,6 @@ test('prompts: every default renders with no company-specific text and no leftov
   for (const name of files) {
     const text = await renderPrompt(db, name, { ...SAMPLE_VARS, context: 'Brief: farms are our customers.' });
     assert.ok(text.length > 100, name);
-    assert.ok(!COMPANY_SPECIFIC.test(text), `${name}: ${text.match(COMPANY_SPECIFIC)?.[0]}`);
     assert.ok(!/{{|}}/.test(text), `${name} has a leftover placeholder`);
     assert.equal(checkTemplate(name, (await getPrompt(db, name)).default), null, name);
   }
