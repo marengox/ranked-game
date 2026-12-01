@@ -239,7 +239,8 @@ async function syncPlayer({ player, source, account, extra = {} }, { store, judg
         }
         const day = dayOf(posts[0].eventAt);
         if ((state.days[day] ?? 0) >= RULES.social.dailyCap) { group.status = 'capped'; return { again: true }; }
-        const points = pointsFor(group.verdict);
+        // saveVerdict persisted the final social award, not the impact tier's generic score.
+        const points = group.verdict && !group.verdict.scorePending ? group.verdict.points : null;
         if (points !== null) {
           if (!points) { group.status = 'rejected'; return { again: true }; }
           const event = group.evidence ?? evidenceFor(group, posts, player, companyName);
@@ -270,7 +271,7 @@ async function syncPlayer({ player, source, account, extra = {} }, { store, judg
           const normalized = { ...verdict, kind: 'social', ref: action.ref,
             gateModel: verdict.gateModel ?? judge.model ?? 'external', gateVersion: verdict.gateVersion ?? 'external',
             gateAnswers: verdict.gateAnswers ?? [], category: verdict.category ?? null,
-            tier: IMPACT_TIERS.find((t) => t.points === points)?.id ?? 'none', points: points ?? 0,
+            tier: IMPACT_TIERS.find((t) => t.id === verdict.tier)?.id ?? IMPACT_TIERS.find((t) => t.points === points)?.id ?? 'none', points: points ?? 0,
             rationale: verdict.rationale ?? 'Waiting for impact score.',
           };
           group.verdict = await db.saveVerdict(normalized, group.evidence);

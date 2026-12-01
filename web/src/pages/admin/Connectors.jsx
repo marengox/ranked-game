@@ -53,8 +53,10 @@ async function startFlow(id) {
   form.submit();
 }
 
-function ConnectorCard({ connector: c, onSaved }) {
+function ConnectorCard({ connector: c, players, onSaved }) {
   const toast = useToast();
+  const [player, setPlayer] = useState('');
+  const [handle, setHandle] = useState('');
   const [values, setValues] = useState(c.values);
   const [secrets, setSecrets] = useState({});
   const [busy, setBusy] = useState(null);
@@ -143,6 +145,22 @@ function ConnectorCard({ connector: c, onSaved }) {
             {c.actions.map((a) => <Button key={a.name} type="button" kind="secondary" busy={busy === a.name} onClick={() => action(a)}>{a.label}</Button>)}
           </div>
         </form>
+        {c.enabled && c.user?.kind === 'identity' && <form className="stack-tight" onSubmit={(e) => {
+          e.preventDefault();
+          run('link', async () => {
+            onSaved(await api(`/api/admin/connectors/${c.id}/players/${player}`, { method: 'POST', body: { value: handle } }));
+            setHandle(''); toast('Account linked');
+          });
+        }}>
+          <Field label="Link a player account" hint="Confirm who owns the account before assigning scoring credit.">
+            <select value={player} onChange={(e) => setPlayer(e.target.value)}>
+              <option value="">Select a player</option>
+              {players.filter((p) => p.userId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
+          <Field label={c.user.label} error={fields.value || fields.player}><input value={handle} onChange={(e) => setHandle(e.target.value)} /></Field>
+          <div><Button type="submit" kind="secondary" disabled={!player || !handle.trim()} busy={busy === 'link'}>Link account</Button></div>
+        </form>}
         {health && <div className={`note${health.ok ? '' : ' note-error'}`}>{health.ok ? 'Working' : 'Not working'}{health.detail ? `: ${health.detail}` : ''}{!result && s.healthAt ? ` (checked ${when(s.healthAt)})` : ''}</div>}
         {s.errors.length > 0 && (
           <details>
@@ -159,6 +177,7 @@ function ConnectorCard({ connector: c, onSaved }) {
 
 export default function Connectors() {
   const { data, error, loading, set } = useResource('/api/admin/connectors');
+  const players = useResource('/api/admin/players');
   const [params] = useSearchParams();
   if (loading && !data) return <Loading />;
   if (error) return <ErrorNote error={error} />;
@@ -172,7 +191,8 @@ export default function Connectors() {
       {setup && <div className="note">Guided setup finished for {setup}. Check the settings below, then Test.</div>}
       {failed && <div className="note note-error">Guided setup did not finish ({failed}). Try again or fill in the settings by hand.</div>}
       {data.connectors.length === 0 && <p className="muted">No connectors are installed.</p>}
-      {data.connectors.map((c) => <ConnectorCard key={c.id} connector={c} onSaved={(r) => set({ connectors: r.connectors })} />)}
+      {players.error && <ErrorNote error={players.error} />}
+      {data.connectors.map((c) => <ConnectorCard key={c.id} connector={c} players={players.data?.players ?? []} onSaved={(r) => set({ connectors: r.connectors })} />)}
     </div>
   );
 }

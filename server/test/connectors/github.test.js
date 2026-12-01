@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { fakeApi } from './helpers.js';
 import { testStore } from '../engine/helpers.js';
 import { revertTarget, revertedSha, linkedIssues, isBot, GitHub } from '../../src/connectors/github/client.js';
 import { createGitHubIntake, parseLogins, parseIntegrationPrs, groupDirectCommits, playerOfCommit } from '../../src/connectors/github/intake.js';
@@ -52,7 +53,7 @@ test('logins map to players, case-insensitively', () => {
 test('sync keeps players only, skips bots, and records reverts by anyone', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   const pr = (number, author, extra = {}) => ({ repo: 'o/r', number, title: `T${number}`, body: '', url: 'u', mergedAt: '2026-11-17T12:00:00Z', author, bot: false, ...extra });
-  const github = { mergedSince: async () => [pr(1, 'cleo-n'), pr(2, 'someone-else'), pr(3, 'dependabot[bot]', { bot: true }), pr(4, 'benb', { title: 'Revert "T1"', body: 'Reverts o/r#1' })] };
+  const github = { verifiesRevert: async () => true, mergedSince: async () => [pr(1, 'cleo-n'), pr(2, 'someone-else'), pr(3, 'dependabot[bot]', { bot: true }), pr(4, 'benb', { title: 'Revert "T1"', body: 'Reverts o/r#1' })] };
   const result = await syncPrs({ store, github, org: 'o', logins: parseLogins('cleo=cleo-n,ben=benb'), now: '2026-11-18T12:00:00Z' });
   assert.equal(result.added, 2);
   assert.deepEqual(result.reverts.map((r) => r.target), ['o/r#1']);
@@ -60,6 +61,47 @@ test('sync keeps players only, skips bots, and records reverts by anyone', async
   assert.equal((await store.unjudgedPrs(10)).length, 1);
   assert.equal(await store.getPr('o/r', 2), null);
   assert.equal(await store.getPr('o/r', 3), null);
+});
+
+test('only a merged same-repo revert with matching commit and inverse changes deducts credit', async (t) => {
+  const { store } = await testStore(t, '2026-11-18T12:00:00Z');
+  const merged = '2026-11-17T12:00:00Z', sha = 'a'.repeat(40);
+  const pr = (number) => ({ number, user: { login: 'benb' }, title: 'Revert "Search"', body: 'Reverts #1',
+    base: { ref: 'main' }, merged_at: merged, changed_files: 1, html_url: `https://github.com/o/r/pull/${number}` });
+  const file = (patch) => [{ filename: 'search.js', status: 'modified', additions: 1, deletions: 1, patch }];
+  const target = { ...pr(1), title: 'Search', body: '', user: { login: 'cleo-n' }, merge_commit_sha: sha };
+  const candidate = pr(2);
+  let message = 'Something else', diff = '@@ -1 +1 @@\n-other\n+change';
+  const api = fakeApi({
+    'GET /repos/o/r/pulls/1': () => target,
+    'GET /repos/o/r/pulls/2': () => candidate,
+    'GET /repos/o/r/pulls/2/commits': () => [{ commit: { message } }],
+    'GET /repos/o/r/pulls/1/files': () => file('@@ -1 +1 @@\n-old\n+new'),
+    'GET /repos/o/r/pulls/2/files': () => file(diff),
+  });
+  const intake = createGitHubIntake({ store, github: new GitHub({ fetch: api.fetch }), org: 'o', logins: LOGINS });
+  const ingest = (number) => intake.ingestMergedPr({ repo: 'o/r', number });
+  const score = async () => (await store.weeklyScores()).find((s) => s.player === 'cleo').score;
+  await ingest(1);
+  await store.applyRuling('o/r', 1, { size: 'M', summary: 's', reason: 'r', promptVersion: 'v', model: 'm' });
+  const earned = await score();
+  assert.ok(earned > 0);
+  for (const body of ['Reverts elsewhere/repo#1', 'Reverts #99', 'Reverts #1']) {
+    candidate.body = body;
+    assert.equal((await ingest(2)).revert, null);
+  }
+  message = `Revert "Search"\n\nThis reverts commit ${sha}.`;
+  assert.equal((await ingest(2)).revert, null); // commit metadata alone is still editable
+  diff = '@@ -1 +1 @@\n-new\n+old';
+  target.merged_at = null;
+  assert.equal((await ingest(2)).revert, null);
+  assert.equal((await store.getPr('o/r', 2)).is_revert, false);
+  assert.equal(await score(), earned);
+  target.merged_at = merged;
+  const outcome = await ingest(2);
+  assert.equal(outcome.revert.target, 'o/r#1');
+  await applyReverts({ store, reverts: [outcome.revert] });
+  assert.equal(await score(), 0);
 });
 
 test('direct commits group per person, per repo, per finished Pacific day', () => {

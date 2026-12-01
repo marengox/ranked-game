@@ -96,6 +96,12 @@ async function applyConfig(ctx, connector, { enabled, settings, secrets } = {}, 
   return { changed, secrets: secretChanges };
 }
 
+function validateHandle(userConfig, value) {
+  if (typeof value !== 'string' || !value.trim()) throw new ValidationError({ value: 'is required' });
+  const problem = userConfig.validate?.(value.trim());
+  if (problem) throw new ValidationError({ value: problem });
+}
+
 async function currentUser(ctx) {
   return readSession(ctx.db, ctx.cookies[SESSION_COOKIE]);
 }
@@ -115,6 +121,7 @@ const meView = async (ctx) => {
     out.push({
       id: c.id, label: c.label, description: c.description ?? '', kind: u.kind,
       provider: u.provider ?? c.label, field: u.field ?? null, fieldLabel: u.label ?? null, placeholder: u.placeholder ?? '',
+      manualLink: u.kind === 'identity' && ctx.user.role === 'admin',
       fromSignIn: u.kind === 'identity' && u.fromSignIn && signIns.has(u.fromSignIn) ? u.fromSignIn : null,
       scopes: u.kind === 'oauth' ? await oauthScopes(c, cctx) : [],
       ready: u.kind === 'oauth' ? Boolean(await oauthClient(c, cctx)) : true,
@@ -134,6 +141,19 @@ export const connectorRoutes = [
       const connector = await known(ctx.params.id);
       const result = await applyConfig(ctx, connector, await ctx.body());
       return { ...result, ...(await adminView(ctx)) };
+    },
+  },
+  {
+    method: 'POST', path: '/api/admin/connectors/:id/players/:player', auth: 'admin',
+    async handler(ctx) {
+      const c = await enabledOrThrow(ctx, ctx.params.id);
+      if (c.user?.kind !== 'identity') throw new HttpError(400, 'not_identity', 'This connector requires OAuth');
+      const { value } = await ctx.body();
+      validateHandle(c.user, value);
+      const { rows } = await ctx.db.query('SELECT user_id FROM players WHERE id = $1', [ctx.params.player]);
+      if (!rows[0]?.user_id) throw new ValidationError({ player: 'Choose a player linked to a member' });
+      await linkIdentity(ctx.db, { connector: c.id, field: c.user.field, userId: rows[0].user_id, value }, ctx.user);
+      return adminView(ctx);
     },
   },
   {
@@ -217,16 +237,16 @@ export const connectorRoutes = [
       if (u?.kind !== 'identity') throw new HttpError(400, 'not_identity', 'Connect this account with its sign-in button');
       const body = await ctx.body();
       let value = body.value;
-      if (body.fromSignIn) {
+      if (body.fromSignIn === true) {
         if (!u.fromSignIn || !u.resolve) throw new ValidationError({ fromSignIn: 'is not offered for this connector' });
         const { rows } = await ctx.db.query('SELECT subject, email FROM identities WHERE user_id = $1 AND provider = $2 ORDER BY created_at LIMIT 1', [ctx.user.id, u.fromSignIn]);
         if (!rows.length) throw new ValidationError({ fromSignIn: `you did not sign in with ${u.fromSignIn}` });
         const cctx = await engineOf(ctx).connectors.contextFor(connector);
         try { value = await u.resolve(cctx, rows[0]); } catch (error) { throw new HttpError(502, 'provider_error', `Could not read your account: ${error.message}`); }
+      } else if (ctx.user.role !== 'admin') {
+        throw new HttpError(403, 'unverified_identity', 'Use your sign-in account or ask an admin to link your handle.');
       }
-      if (typeof value !== 'string' || !value.trim()) throw new ValidationError({ value: 'is required' });
-      const problem = u.validate?.(value.trim());
-      if (problem) throw new ValidationError({ value: problem });
+      validateHandle(u, value);
       await linkIdentity(ctx.db, { connector: connector.id, field: u.field, userId: ctx.user.id, value }, ctx.user);
       return meView(ctx);
     },

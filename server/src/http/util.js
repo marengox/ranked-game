@@ -72,11 +72,17 @@ export function sameOrigin(req, appUrl) {
   }
 }
 
+const documentPolicy = "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'";
 export const SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+  'Content-Security-Policy': `${documentPolicy}; form-action 'self'`,
+});
+
+// The web SPA may reach connector setup by client-side navigation from any page.
+export const WEB_SECURITY_HEADERS = Object.freeze({ ...SECURITY_HEADERS,
+  'Content-Security-Policy': `${documentPolicy}; form-action 'self' https://github.com`,
 });
 
 // Only same-site relative paths, so a crafted ?next= cannot send people elsewhere.

@@ -44,6 +44,23 @@ const isBackMergeFromBase = (message, baseBranch) => {
     || new RegExp(`^Merge ${b}(?:\\b|\\s)`, 'i').test(message ?? '');
 };
 
+// Keep hunk boundaries and context but not line numbers: unrelated edits can shift a hunk.
+// Missing binary/oversized patches cannot prove a reversal. Never infer one from stats alone.
+function patchSides(file) {
+  if (!file.patch) return null;
+  const old = [], next = [];
+  let additions = 0, deletions = 0;
+  for (const line of file.patch.split('\n')) {
+    if (line.startsWith('@@')) { old.push(null); next.push(null); }
+    else if (line.startsWith(' ')) { old.push(line.slice(1)); next.push(line.slice(1)); }
+    else if (line.startsWith('+')) { next.push(line.slice(1)); additions++; }
+    else if (line.startsWith('-')) { old.push(line.slice(1)); deletions++; }
+    else if (line) return null; // unrecognised/partial patch: fail closed
+  }
+  return additions + deletions && additions === file.additions && deletions === file.deletions
+    ? { old: JSON.stringify(old), next: JSON.stringify(next) } : null;
+}
+
 export class GitHub {
   constructor({ token, fetch = globalThis.fetch, apiUrl = API }) { this.token = token; this.fetch = fetch; this.api = String(apiUrl || API).replace(/\/$/, ''); }
   async auth() {
@@ -103,6 +120,29 @@ export class GitHub {
   async mergedPr(repo, number) {
     const pr = await this.pullRequest(repo, number);
     return pr.mergedAt ? pr : null;
+  }
+  // A PR description and even a commit message are editable. Require the exact target
+  // merge SHA in a revert commit AND the reversing PR's net diff to undo the target.
+  async verifiesRevert(repo, number, targetNumber) {
+    let target;
+    try { target = await this.request(`/repos/${repo}/pulls/${targetNumber}`); }
+    catch (error) { if (error.status === 404) return false; throw error; }
+    if (!target.merged_at || !/^[a-f0-9]{40}$/i.test(target.merge_commit_sha)) return false;
+    const pr = await this.request(`/repos/${repo}/pulls/${number}`);
+    if (!pr.merged_at || !pr.base?.ref || pr.base.ref !== target.base?.ref || pr.changed_files !== target.changed_files) return false;
+    const commits = await this.paged(`/repos/${repo}/pulls/${number}/commits`);
+    if (!commits.some((c) => revertedSha(c.commit?.message)?.toLowerCase() === target.merge_commit_sha.toLowerCase())) return false;
+    const [before, after] = await Promise.all([targetNumber, number].map((n) => this.paged(`/repos/${repo}/pulls/${n}/files`)));
+    // GitHub caps this endpoint at 3000 files; don't rely on incomplete diffs.
+    if (!before.length || before.length !== target.changed_files || before.length !== after.length || after.length >= 3000) return false;
+    const undone = new Map(after.map((f) => [f.filename, f]));
+    return before.every((f) => {
+      const reverse = undone.get(f.previous_filename ?? f.filename);
+      if (!reverse || reverse.status !== ({ added: 'removed', removed: 'added', modified: 'modified', renamed: 'renamed' })[f.status]) return false;
+      if (f.status === 'renamed' && reverse.previous_filename !== f.filename) return false;
+      const forward = patchSides(f), backward = patchSides(reverse);
+      return forward && backward && forward.old === backward.next && forward.next === backward.old;
+    });
   }
   async mergedBasePrs(repo, base) {
     const pulls = await this.paged(`/repos/${repo}/pulls?state=closed&base=${encodeURIComponent(base)}`);

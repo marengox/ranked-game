@@ -26,10 +26,11 @@ function IdentityForm({ c, onDone }) {
   };
   return (
     <form className="stack-tight" onSubmit={(e) => { e.preventDefault(); link({ value }, 'value'); }}>
-      <div className="row">
+      {c.manualLink && <div className="row">
         <input aria-label={c.fieldLabel} value={value} placeholder={c.placeholder || c.fieldLabel} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" kind="secondary" busy={busy === 'value'} disabled={!value.trim()}>Link</Button>
-      </div>
+      </div>}
+      {!c.manualLink && !c.fromSignIn && <p className="muted small">Ask your admin to link your handle on the Connectors page.</p>}
       {c.fromSignIn && <div><Button type="button" kind="ghost" busy={busy === 'signin'} onClick={() => link({ fromSignIn: true }, 'signin')}>Use the {c.label} account I sign in with</Button></div>}
       {error && <span className="field-error">{error.fields?.value || error.fields?.fromSignIn || error.message}</span>}
     </form>

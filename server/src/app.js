@@ -1,7 +1,7 @@
 // The HTTP app: routes, auth levels, error handling, and the web app. createApp() returns a node:http handler so
 // tests can mount it on an ephemeral port.
 import { fileURLToPath } from 'node:url';
-import { HttpError, readJson, parseCookies, sameOrigin, SECURITY_HEADERS } from './http/util.js';
+import { HttpError, readJson, parseCookies, sameOrigin, SECURITY_HEADERS, WEB_SECURITY_HEADERS } from './http/util.js';
 import { createStatic } from './http/static.js';
 import { ValidationError } from './core/settings.js';
 import { Conflict } from './core/users.js';
@@ -51,7 +51,7 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
         return;
       }
       if (!isApi) {
-        if (method !== 'GET' || !(await serveStatic(url.pathname, res, SECURITY_HEADERS))) send(404, { error: { code: 'not_found', message: 'Not found' } });
+        if (method !== 'GET' || !(await serveStatic(url.pathname, res, WEB_SECURITY_HEADERS))) send(404, { error: { code: 'not_found', message: 'Not found' } });
         return;
       }
       let params = null;
