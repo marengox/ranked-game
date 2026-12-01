@@ -2,7 +2,7 @@
 // rules and impact tiers (rules.js RULES / IMPACT_TIERS), and the calendar (weeks.js: time zone, week close, seasons).
 // Call loadEngine(db) at boot and before serving engine reads; it is three small queries.
 import { readSettings, registerSettings } from '../core/settings.js';
-import { setPlayers, setRules } from './rules.js';
+import { PLAYERS, setPlayers, setRules } from './rules.js';
 import { useCalendar } from './weeks.js';
 import { setOwnDomains } from './counterparty-intake.js';
 
@@ -39,9 +39,16 @@ export async function readSeasons(q) {
   return rows.map((r) => ({ id: r.id, name: r.name, start: iso(r.starts_on), end: iso(r.ends_on), theme: r.theme }));
 }
 
+// Historical reads need names and positions even after deactivation. PLAYERS remains
+// strictly active for identity, selectors and new work attribution.
+let roster;
+export const scoringRoster = () => roster ?? PLAYERS;
+
 // Applies everything and returns what it applied: { settings, players, seasons }.
 export async function loadEngine(db, { today = null } = {}) {
-  const [settings, players, seasons] = await Promise.all([readSettings(db), readPlayers(db), readSeasons(db)]);
+  const [settings, allPlayers, seasons] = await Promise.all([readSettings(db), readPlayers(db, { all: true }), readSeasons(db)]);
+  roster = allPlayers;
+  const players = allPlayers.filter((p) => p.active);
   setRules(settings['rules.scoring'], settings['rules.tiers']);
   setPlayers(players);
   setOwnDomains([...settings['access.allowedDomains'], ...players.map((p) => p.email?.split('@')[1]).filter(Boolean)]);

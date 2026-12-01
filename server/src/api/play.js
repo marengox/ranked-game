@@ -11,6 +11,7 @@
 //   GET  /play/api/home/<id>, /play/api/portraits/<id>.png
 import { SECURITY_HEADERS } from '../http/util.js';
 import { PLAYERS } from '../engine/rules.js';
+import { scoringRoster } from '../engine/config.js';
 import { readBoard, readPlayerWeek } from '../engine/view.js';
 import { parseLocation } from '../engine/sky.js';
 import { engineFor } from '../engine/service.js';
@@ -55,7 +56,7 @@ export const playRoutes = [
   route('GET', '/play/api/board', 'player', ({ engine, preview }) => (preview ? demoBoard() : readBoard(engine.store, engine.now()))),
   route('GET', '/play/api/players/:id/week', 'player', async ({ engine, preview, params, url }) => {
     if (preview) return demoItems(params.id);
-    if (!PLAYERS.some((p) => p.id === params.id)) throw fail(404, 'No such player');
+    if (!scoringRoster().some((p) => p.id === params.id)) throw fail(404, 'No such player');
     const week = url.searchParams.get('week');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(week ?? '')) throw fail(400, 'Week must be a date');
     return readPlayerWeek(engine.store, params.id, week, engine.now());
