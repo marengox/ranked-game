@@ -1,5 +1,7 @@
 // Deploy-time configuration: the only settings that come from the environment. Everything else lives in Postgres and
 // is edited in the admin dashboard.
+import { isIPv4 } from 'node:net';
+
 export class ConfigError extends Error {
   constructor(problems) {
     super(`Configuration problems:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
@@ -7,7 +9,7 @@ export class ConfigError extends Error {
   }
 }
 
-const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
+const isLoopback = (host) => ['localhost', '::1', '[::1]'].includes(host) || (isIPv4(host) && host.startsWith('127.'));
 
 export function loadConfig(env = process.env) {
   const problems = [];
@@ -28,9 +30,16 @@ export function loadConfig(env = process.env) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) problems.push('PORT must be a port number');
   if (problems.length) throw new ConfigError(problems);
 
-  const loopback = LOOPBACK.has(url.hostname);
-  if (env.RANKED_DEV_LOGIN === '1' && !loopback) {
+  const devLogin = env.RANKED_DEV_LOGIN === '1';
+  const loopback = isLoopback(url.hostname);
+  let host = env.HOST || (devLogin ? '127.0.0.1' : '0.0.0.0');
+  if (devLogin && !loopback) {
     throw new ConfigError(['RANKED_DEV_LOGIN=1 is only allowed when APP_URL is a loopback address (localhost)']);
+  }
+  if (devLogin) {
+    if (!isLoopback(host)) throw new ConfigError(['RANKED_DEV_LOGIN=1 requires a loopback HOST, such as 127.0.0.1 or ::1']);
+    if (host === 'localhost') host = '127.0.0.1';
+    if (host === '[::1]') host = '::1';
   }
   return Object.freeze({
     appUrl: url.origin,
@@ -39,7 +48,7 @@ export function loadConfig(env = process.env) {
     secret,
     databaseUrl,
     port,
-    host: env.HOST || '0.0.0.0',
-    devLogin: env.RANKED_DEV_LOGIN === '1',
+    host,
+    devLogin,
   });
 }

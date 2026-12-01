@@ -39,10 +39,11 @@ export async function putSecret(db, keys, name, value, actor) {
   });
 }
 
-export async function deleteSecret(db, name, actor) {
+export async function deleteSecret(db, name, actor, validateResult) {
   check(name);
   await db.tx(async (t) => {
     const { rows } = await t.query('DELETE FROM secrets WHERE name = $1 RETURNING name', [name]);
+    if (validateResult) await validateResult(t);
     if (rows.length) await audit(t, actor, 'secret.delete', name);
   });
 }

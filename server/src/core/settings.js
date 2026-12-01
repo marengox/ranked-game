@@ -89,7 +89,7 @@ export async function readSettings(q) {
 }
 
 // Applies a patch of settings in one transaction. Unchanged values are skipped. Returns the keys that changed.
-export async function updateSettings(db, patch, actor) {
+export async function updateSettings(db, patch, actor, validateResult) {
   validateSettings(patch);
   return db.tx(async (t) => {
     const current = await readSettings(t);
@@ -106,6 +106,7 @@ export async function updateSettings(db, patch, actor) {
       await t.query('INSERT INTO settings_history (key, value, version, changed_by) VALUES ($1, $2, $3, $4)', [key, json, rows[0].version, actor?.id ?? null]);
       changed.push(key);
     }
+    if (validateResult) await validateResult(t);
     if (changed.length) await audit(t, actor, 'settings.update', null, { keys: changed });
     return changed;
   });

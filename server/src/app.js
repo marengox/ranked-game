@@ -33,13 +33,18 @@ export function createApp({ db, config, keys, log = () => {}, fetch = globalThis
   const serveGame = createStatic(gameDir, { notBuilt: 'The game is not built. Run: npm run build' });
 
   return async function handler(req, res) {
-    const url = new URL(req.url, config.appUrl);
     const cookies = [];
     const send = (status, body, extra = {}) => {
       if (res.headersSent) return;
       res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...(cookies.length ? { 'Set-Cookie': cookies } : {}), ...extra });
       res.end(JSON.stringify(body));
     };
+    let url;
+    try {
+      url = new URL(req.url, config.appUrl);
+    } catch {
+      return send(400, { error: { code: 'bad_request', message: 'Invalid request URL' } });
+    }
     try {
       const method = req.method === 'HEAD' ? 'GET' : req.method;
       const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/auth/') || url.pathname.startsWith('/branding/') || url.pathname.startsWith(`${GAME_PREFIX}api/`)

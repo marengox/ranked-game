@@ -37,7 +37,14 @@ test('config: explains every problem at once; dev login only on loopback', () =>
   assert.equal(loadConfig({ ...ok, APP_URL: 'https://ranked.example.com/' }).appUrl, 'https://ranked.example.com');
   assert.equal(loadConfig({ ...ok, APP_URL: 'https://ranked.example.com' }).secure, true);
   assert.throws(() => loadConfig({ ...ok, APP_URL: 'https://ranked.example.com', RANKED_DEV_LOGIN: '1' }), ConfigError);
-  assert.equal(loadConfig({ ...ok, APP_URL: 'http://localhost:3000', RANKED_DEV_LOGIN: '1' }).devLogin, true);
+  const trial = { ...ok, RANKED_DEV_LOGIN: '1' };
+  assert.equal(loadConfig(trial).host, '127.0.0.1');
+  assert.equal(loadConfig({ ...trial, HOST: '127.0.0.2' }).host, '127.0.0.2');
+  assert.equal(loadConfig({ ...trial, HOST: '::1', APP_URL: 'http://[::1]:3000' }).host, '::1');
+  for (const HOST of ['0.0.0.0', '::', '192.0.2.1', 'trial.example']) {
+    assert.throws(() => loadConfig({ ...trial, HOST }), /loopback HOST/);
+  }
+  assert.equal(loadConfig(ok).host, '0.0.0.0');
 });
 
 test('migrations are idempotent', async () => {

@@ -1,6 +1,7 @@
 // End to end over HTTP: first run, setup wizard, OAuth sign-in, admin and member access, recovery.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createApp } from '../src/app.js';
 import { issueSetupToken } from '../src/core/setup.js';
 import { startApp, googlePerson, githubPerson } from './helpers.js';
 
@@ -68,6 +69,17 @@ test('first run to a working team', async (t) => {
   assert.equal((await anon.oauth('/auth/login/google', 'unverified')).location, '/login?error=no_verified_email');
   assert.equal((await anon.get('/api/me')).status, 401);
 
+  const providerIds = async () => (await anon.get('/api/auth/options')).data.providers.map((p) => p.id);
+  const patch = (values) => admin.patch('/api/admin/settings', { values });
+  for (const change of [
+    () => patch({ 'auth.providers': ['github'] }),
+    () => patch({ 'auth.google.clientId': '' }),
+    () => admin.del('/api/admin/secrets/auth.google.clientSecret'),
+  ]) {
+    assert.equal((await change()).status, 400);
+    assert.deepEqual(await providerIds(), ['google']);
+  }
+
   // Admin adds GitHub sign-in and invites Bo; Bo signs in with GitHub as a member.
   assert.equal((await admin.patch('/api/admin/settings', { values: { 'auth.providers': ['google', 'github'], 'auth.github.clientId': 'Iv1.abc' } })).status, 200);
   assert.equal((await admin.put('/api/admin/secrets/auth.github.clientSecret', { value: 'gh-secret' })).status, 200);
@@ -110,6 +122,16 @@ test('first run to a working team', async (t) => {
   for (const a of ['user.joined', 'settings.update', 'secret.set', 'invite.create', 'user.update']) assert.ok(actions.includes(a), a);
   assert.ok(!JSON.stringify(audit).includes('gh-secret') && !JSON.stringify(audit).includes('GOCSPX'));
 
+  assert.equal((await patch({ 'auth.providers': ['github'] })).status, 200);
+  assert.deepEqual(await providerIds(), ['github']);
+  assert.equal((await patch({ 'auth.providers': ['google', 'github'] })).status, 200);
+  const competing = await Promise.all([
+    patch({ 'auth.google.clientId': '' }),
+    admin.del('/api/admin/secrets/auth.github.clientSecret'),
+  ]);
+  assert.deepEqual(competing.map((r) => r.status).sort(), [200, 400]);
+  assert.equal((await providerIds()).length, 1);
+
   // Sign-out ends the session.
   await admin.post('/api/auth/logout');
   assert.equal((await admin.get('/api/me')).status, 401);
@@ -145,6 +167,9 @@ test('dev login works only when enabled, and serves the web app with client-side
   assert.equal(r.data.redirect, '/admin');
   assert.equal((await c.get('/api/me')).data.user.role, 'admin');
 
+  assert.equal((await c.patch('/api/admin/settings', { values: { 'auth.providers': [] } })).status, 200);
+  assert.equal((await c.del('/api/admin/secrets/auth.google.clientSecret')).status, 200);
+
   const page = await c.get('/admin/members');
   assert.equal(page.status, 200);
   assert.match(page.data, /<div id="root">/);
@@ -152,4 +177,23 @@ test('dev login works only when enabled, and serves the web app with client-side
   assert.equal((await c.get('/missing.js')).status, 404);
   assert.equal((await c.get('/../../etc/passwd')).status, 200, 'path traversal falls back to the app shell, never the file');
   assert.equal((await c.get('/api/health')).data.ok, true);
+});
+
+test('an unparseable request target gets one client error without disrupting routing', async () => {
+  const handler = createApp({ config: { appUrl: 'http://localhost' }, db: { query: async () => ({ rows: [] }) } });
+  async function request(url) {
+    const result = { writes: 0, ends: 0 };
+    await handler({ url, method: 'GET', headers: {} }, {
+      writeHead(status, headers) { Object.assign(result, { status, headers }); result.writes++; },
+      end(text) { result.body = JSON.parse(text); result.ends++; },
+    });
+    assert.equal(result.writes, 1);
+    assert.equal(result.ends, 1);
+    return result;
+  }
+  const bad = await request(Symbol('synthetic URL parse failure'));
+  assert.equal(bad.status, 400);
+  assert.equal(bad.headers['Cache-Control'], 'no-store');
+  assert.deepEqual((await request('/api/health')).body, { ok: true });
+  assert.equal((await request('/api/unknown')).status, 404);
 });

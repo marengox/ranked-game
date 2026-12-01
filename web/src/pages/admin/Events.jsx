@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api.js';
 import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
 
@@ -12,7 +12,6 @@ function Detail({ id, tiers, onChanged, onClose }) {
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(null);
   const [actError, setActError] = useState(null);
-  useEffect(() => { setTier(''); setReason(''); setActError(null); }, [id]);
   if (loading && !data) return <Loading />;
   if (error) return <ErrorNote error={error} />;
   const { event: e, verdict: v } = data;
@@ -22,13 +21,13 @@ function Detail({ id, tiers, onChanged, onClose }) {
     run('override', async () => {
       const r = await api(`/api/admin/events/${id}/override`, { method: 'POST', body: { tier, reason } });
       set(r); setTier(''); setReason(''); onChanged();
-      toast(`Tier set: ${r.delta === 0 ? 'no change in points' : `${pts(r.delta)} points`}`);
+      toast(`${e.title} — tier set: ${r.delta === 0 ? 'no change in points' : `${pts(r.delta)} points`}`);
     });
   };
   const rescore = () => run('rescore', async () => {
     const r = await api(`/api/admin/events/${id}/rescore`, { method: 'POST', body: {} });
     set(r); onChanged();
-    toast(`Re-scored: ${r.result.from ?? 'none'} → ${r.result.to}`);
+    toast(`${e.title} — re-scored: ${r.result.from ?? 'none'} → ${r.result.to}`);
   });
   const f = actError?.fields ?? {};
   return (
@@ -204,7 +203,7 @@ export default function Events() {
               </Field>
             </div>
           </Card>
-          {selected && <Detail id={selected} tiers={tiers} onChanged={() => { reload(); disputes.reload(); }} onClose={() => setSelected(null)} />}
+          {selected && <Detail key={selected} id={selected} tiers={tiers} onChanged={() => { reload(); disputes.reload(); }} onClose={() => setSelected(null)} />}
           {error ? <ErrorNote error={error} /> : loading && !data ? <Loading /> : (
             <Card title={filters.view === 'scored' ? 'Scored events' : 'Not scored'}>
               {data.events.length === 0 ? <p className="muted">No events match.</p> : (
