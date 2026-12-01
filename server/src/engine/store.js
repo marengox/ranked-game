@@ -326,14 +326,15 @@ export class Store {
     );
     return [...new Set(rows.map((r) => r.prospect).filter(Boolean))];
   }
-  async gmailAttributionEvidence() {
+  async gmailAttributionEvidence(configuredMailboxes = []) {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
       this.query("SELECT o.prospect, o.stage, o.source, o.occurred_at, l.player FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage WHERE o.status = 'counted' AND o.source IN ('gmail', 'signed')"),
-      Promise.all(PLAYERS.map(async (p) => {
-        const raw = await this.getState(`gmail_mailbox:${p.email.toLowerCase()}`);
+      Promise.all(configuredMailboxes.map(async ({ id, email }) => {
+        if (!email) return null;
+        const raw = await this.getState(`gmail_mailbox:${email.toLowerCase()}`);
         if (!raw) return null;
-        try { return { player: p.id, ...JSON.parse(raw) }; } catch { return null; }
+        try { return { ...JSON.parse(raw), player: id }; } catch { return null; }
       })),
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };

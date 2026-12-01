@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { testStore, legacyEvaluator, legacyJudge } from '../../engine/helpers.js';
 import { featureNumber } from '../../../src/engine/store.js';
 import { judgePrs } from '../../../src/engine/judge-work.js';
-import { syncOutreach, syncSignals as syncSignalsWith, createGoogleHandlers as createSourceHandlers } from '../../../src/connectors/google/sync.js';
+import { historyStart, sinceDate, syncOutreach, syncSignals as syncSignalsWith, createGoogleHandlers as createSourceHandlers } from '../../../src/connectors/google/sync.js';
 
 const at = '2026-11-17T12:00:00Z';
 const AT = '2026-11-18T12:00:00Z';
@@ -262,3 +262,35 @@ test('fresh source adapters scope actual Gmail/Calendar reads and share one refr
   assert.equal(await store.getState('outreach_synced_at:cleo'),null);
 });
 
+
+test('Calendar retries from history, then resumes from each player’s own successful checkpoint', async (t) => {
+  const { store } = await testStore(t, AT);
+  const gmailCheckpoint = '2026-11-17T12:00:00.000Z';
+  await store.setState('outreach_synced_at:ada', gmailCheckpoint);
+  await store.setState('outreach_synced_at', gmailCheckpoint);
+  const old = new Date(Date.parse(historyStart()) + 86_400_000).toISOString();
+  const reads = [];
+  let unavailable = true;
+  const source = { mailboxes: () => ['ada', 'ben'].map((player) => ({
+    player,
+    meetings: async (since) => {
+      reads.push([player, since]);
+      if (unavailable) throw new Error('calendar unavailable');
+      return [old, gmailCheckpoint].filter((at) => at >= since).map((at) => ({
+        at, player, prospect: `buyer-${at.slice(0, 10)}.example`, ref: `${player}:${at}`, title: 'Customer meeting',
+      }));
+    },
+  })) };
+  const run = (player) => syncOutreach({ store, source, now: AT, gmail: false, mailboxes: [player] });
+  await assert.rejects(run('ada'), /calendar unavailable/);
+  assert.equal(await store.getState('meetings_synced_at:ada'), null);
+  unavailable = false;
+  assert.equal((await run('ada')).meeting, 2);
+  assert.equal((await run('ada')).meeting, 0);
+  await run('ben');
+  assert.deepEqual(reads, [
+    ['ada', historyStart()], ['ada', historyStart()], ['ada', sinceDate(AT)], ['ben', historyStart()],
+  ]);
+  assert.equal(await store.getState('outreach_synced_at:ada'), gmailCheckpoint);
+  assert.equal(await store.getState('outreach_synced_at'), gmailCheckpoint);
+});

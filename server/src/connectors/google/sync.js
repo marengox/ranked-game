@@ -66,14 +66,14 @@ export async function syncOutreach({ store, source, judge = null, now, log = () 
   }
 
   source.prepare?.({ store, since: historyStart(), now, log, mailboxes: gmail ? mailboxes : [] });
-  const shared = await store.getState('outreach_synced_at');
+  const shared = gmail ? await store.getState('outreach_synced_at') : null;
   const boxes = source.mailboxes ? source.mailboxes() : [{ player: null, outreach: source.outreach ? (since) => source.outreach(since) : null, replies: (since) => source.replies(since), meetings: (since, at) => source.meetings(since, at) }];
   const sent = [], replies = [], meetings = [], read = [], unread = [];
   for (const box of boxes) {
     const key = box.player ? `outreach_synced_at:${box.player}` : 'outreach_synced_at';
-    const since = sinceDate((box.player ? await store.getState(key) : null) ?? shared);
     let gmailError, calendarError;
     if (gmail) {
+      const since = sinceDate((box.player ? await store.getState(key) : null) ?? shared);
       try { replies.push(...await box.replies(since)); }
       catch (error) { gmailError = error; replies.push(...(error.rows ?? []).map((row) => ({ ...row, player: box.player }))); }
       if (box.outreach) {
@@ -82,10 +82,12 @@ export async function syncOutreach({ store, source, judge = null, now, log = () 
       }
     }
     const calendarKey = box.player ? 'meetings_synced_at:' + box.player : 'meetings_synced_at';
-    const calendarSince = sinceDate(await store.getState(calendarKey) ?? (box.player ? await store.getState(key) : null) ?? shared);
     const selected = !mailboxes || mailboxes.some((id) => id === box.player || PLAYERS.find((p) => p.id === box.player)?.email === id);
-    if (calendar && selected) try { meetings.push(...await box.meetings(calendarSince, now)); read.push(calendarKey); }
-    catch (error) { calendarError = error; }
+    if (calendar && selected) {
+      const calendarSince = sinceDate(await store.getState(calendarKey));
+      try { meetings.push(...await box.meetings(calendarSince, now)); read.push(calendarKey); }
+      catch (error) { calendarError = error; }
+    }
     if (gmail && selected && !gmailError) read.push(key);
     if (gmailError || calendarError) {
       const error = gmailError ?? calendarError;
@@ -98,17 +100,17 @@ export async function syncOutreach({ store, source, judge = null, now, log = () 
   return scoreOutreachRows({ store, judge, sent, replies, meetings, read, unread, ingestion, now, log });
 }
 
-export async function syncSignals({ store, source = null, judge = null, drive = null, customers = null, now = new Date().toISOString(), batch = null, log = () => {}, mailboxes, aliases }) {
+export async function syncSignals({ store, source = null, judge = null, drive = null, customers = null, now = new Date().toISOString(), batch = null, log = () => {}, mailboxes, configuredMailboxes, aliases }) {
   return runSignalPipeline({
-    store, source, judge, drive, customers, since: historyStart(), now, batch, log, mailboxes, aliases,
+    store, source, judge, drive, customers, since: historyStart(), now, batch, log, mailboxes, configuredMailboxes, aliases,
   });
 }
 
 // Single immutable Gmail pass: refreshes MailboxCache once per scoped player and feeds outreach, replies, and deal signals.
-export async function syncGmail({ store, source, judge = null, customers = null, now = new Date().toISOString(), batch = null, log = () => {}, mailboxes = null, aliases }) {
+export async function syncGmail({ store, source, judge = null, customers = null, now = new Date().toISOString(), batch = null, log = () => {}, mailboxes = null, configuredMailboxes, aliases }) {
   if (!source.ingestPass) {
     const outreach = await syncOutreach({ store, source, judge, now, log, mailboxes, calendar: false });
-    const signals = await syncSignals({ store, source, judge, customers, now, batch, log, mailboxes, aliases });
+    const signals = await syncSignals({ store, source, judge, customers, now, batch, log, mailboxes, configuredMailboxes, aliases });
     return { outreach, signals, ingestion: signals.ingestion ?? outreach.ingestion ?? [] };
   }
   const since = historyStart();
@@ -135,7 +137,7 @@ export async function syncGmail({ store, source, judge = null, customers = null,
   const ingestion = await pass.status();
   const outreach = await scoreOutreachRows({ store, judge, sent, replies, meetings: [], read, unread, ingestion, now, log });
   const signals = await runSignalPipeline({
-    store, judge, customers, since, now, batch, log, mailboxes, aliases,
+    store, judge, customers, since, now, batch, log, mailboxes, configuredMailboxes, aliases,
     preloadedSigned: signed, preloadedStatus: ingestion, extraMailboxes,
   });
   return { outreach, signals, ingestion };
@@ -174,7 +176,7 @@ export async function judgeClaims({ store, source, judge, now, log = () => {} })
 // Source handlers for the processing loop. createSource() returns a fresh OutreachSource for each pass (its mailboxes
 // are the players with Google connected). drive: { get(url) } reading the customers folder, or null.
 export function createGoogleHandlers({ store, judge = null, createSource = null, attendance = null, drive = null, customers = null,
-  aliases = '', batch = 200, now = () => new Date(), log = () => {} }) {
+  configuredMailboxes = [], aliases = '', batch = 200, now = () => new Date(), log = () => {} }) {
   const wrapRetry = (results, ingestion = []) => retryResult(results, ingestion, now);
   const handlers = {};
   const playerOf = (player) => PLAYERS.find((p) => p.id === player || p.email === player);
@@ -186,7 +188,7 @@ export function createGoogleHandlers({ store, judge = null, createSource = null,
       const at = now(), mailboxes = [p.id];
       const results = [];
       try {
-        const res = await syncGmail({ store, source, judge, customers, now: at, batch, log, mailboxes, aliases });
+        const res = await syncGmail({ store, source, judge, customers, now: at, batch, log, mailboxes, configuredMailboxes, aliases });
         results.push(res.outreach, res.signals);
         return wrapRetry(results, res.ingestion ?? []);
       } catch (error) {
@@ -208,7 +210,7 @@ export function createGoogleHandlers({ store, judge = null, createSource = null,
       return wrapRetry([await judgeClaims({ store, source, judge, now: at, log })]);
     };
   }
-  if (drive && customers?.folderId) handlers.drive = async () => wrapRetry([await syncSignals({ store, drive, judge, customers, aliases, now: now(), log })]);
+  if (drive && customers?.folderId) handlers.drive = async () => wrapRetry([await syncSignals({ store, drive, judge, customers, configuredMailboxes, aliases, now: now(), log })]);
   if (attendance) handlers.attendance = async () => {
     const result = await attendance.sync({ store, now: now(), log });
     return result.pending ? { retryAt: new Date(+new Date(now()) + 60_000).toISOString() } : result;
