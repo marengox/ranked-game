@@ -49,7 +49,6 @@ const MOTES = Array.from({ length: 22 }, (_, i) => {
   return `<i style="--x:${x.toFixed(1)}%;--y:${y.toFixed(1)}%;--s:${1 + Math.floor(r(3) * 3)};--d:${(5 + r(4) * 6).toFixed(1)}s;--dl:-${(r(5) * 10).toFixed(1)}s;--o:${(0.55 + r(6) * 0.4).toFixed(2)}"></i>`;
 }).join('');
 const TAB_COLORS = ['#b8421f', '#2f7bd0', '#3a9a52', '#8a4ac8', '#c8901a', '#1f9a9a', '#c04070', '#6f8a2a', '#5f6a8a'];
-const FLIP_MS = 560;
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const htmlCache = new Map();
 const chapterHtml = (i) => {
@@ -57,7 +56,7 @@ const chapterHtml = (i) => {
   return htmlCache.get(i);
 };
 
-let root = null, opener = null, st = null, resizeTimer = 0, flipTimer = 0;
+let root = null, opener = null, st = null, resizeTimer = 0;
 
 export const rulesOpen = () => Boolean(root);
 
@@ -109,7 +108,7 @@ function openBook({ chapter } = {}) {
 
 export function closeRules() {
   if (!root) return;
-  clearTimeout(flipTimer); clearTimeout(resizeTimer);
+  clearTimeout(resizeTimer);
   window.removeEventListener('keydown', onKey, true);
   window.removeEventListener('resize', onResize);
   root.remove(); root = null; st = null;
@@ -189,7 +188,7 @@ function tailHtml(c, p) {
 
 function pageEl(c, p, number) {
   const el = document.createElement('div');
-  el.className = 'rb-page';
+  el.className = 'rb-page ' + (number % 2 ? 'rb-verso' : 'rb-recto');
   const look = pageLook(number);
   el.style.cssText = `--fx:${look.fx}px;--fy:${look.fy}px;--mx:${look.mx}px;--my:${look.my}px;--sx:${look.sx}%;--sy:${look.sy}%;--stain:${look.stain ? `var(--tx-${look.stain})` : 'linear-gradient(transparent,transparent)'}`;
   if (p >= st.pages[c]) {
@@ -228,31 +227,34 @@ function turnTo(target) {
   if (target === st.cur) return;
   if (reduced()) { show(target); return; }
   const forward = target > st.cur, leaf = root.querySelector('.rb-leaf');
-  const [oldL, oldR] = pagesOf(st.cur), [newL, newR] = pagesOf(target);
+  const from = root.querySelector(forward ? '.rb-r' : '.rb-l');
+  const onto = root.querySelector(forward ? '.rb-l' : '.rb-r');
+  const [newL, newR] = pagesOf(target);
+  const landing = forward ? newL : newR;
   st.busy = true;
   // forward: the new right page waits under the leaf, the leaf carries the old right page over and lands as the new left page;
   // backward: the mirror image
   leaf.className = `rb-leaf ${forward ? 'fwd' : 'back'}`;
-  leaf.querySelector('.rb-front').replaceChildren(forward ? oldR : oldL);
-  leaf.querySelector('.rb-back').replaceChildren(forward ? newL : newR);
-  if (forward) root.querySelector('.rb-r').replaceChildren(newR); else root.querySelector('.rb-l').replaceChildren(newL);
+  leaf.querySelector('.rb-front').replaceChildren(from.firstElementChild);
+  leaf.querySelector('.rb-back').replaceChildren(landing);
+  from.replaceChildren(forward ? newR : newL);
   leaf.hidden = false;
   void leaf.offsetWidth;
   leaf.classList.add('go');
   st.cur = target;
   chrome();
   const done = () => {
-    if (!root || !st.busy) return;
-    clearTimeout(flipTimer); leaf.removeEventListener('animationend', onEnd);
-    paint(target);
+    if (!leaf.isConnected) return; // closed (and possibly reopened) during the turn
+    onto.replaceChildren(landing); // keep the exact face the reader just saw land
+    leaf.querySelector('.rb-front').replaceChildren();
     leaf.hidden = true; leaf.className = 'rb-leaf';
     st.busy = false;
     const want = st.want; st.want = null;
     if (want !== null && want !== st.cur) turnTo(want);
   };
-  const onEnd = (e) => { if (e.target === leaf) done(); };
-  leaf.addEventListener('animationend', onEnd);
-  flipTimer = setTimeout(done, FLIP_MS + 300); // in case the animation never reports (a hidden tab)
+  const flip = leaf.getAnimations()[0];
+  if (flip) flip.finished.then(done, done); // cancellation (e.g. motion preference change) also lands cleanly
+  else done();
 }
 
 function goChapter(id) {

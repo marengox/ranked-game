@@ -37,7 +37,16 @@ body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-f
 .h-left{position:absolute;left:var(--edge);top:var(--edge);bottom:calc(var(--cards-h) + var(--edge) * 2);width:clamp(250px,20.5vw,340px);display:flex;flex-direction:column;gap:var(--gap);min-height:0}
 .h-boss{flex:none;cursor:pointer;text-align:left;font:inherit;color:inherit;appearance:none;display:block}
 .h-sel{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;animation:hud-in .18s steps(3)}
-.h-players{position:absolute;left:var(--edge);right:calc(var(--side) + var(--edge) * 2);bottom:var(--edge);height:var(--cards-h);display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--gap)} /* one column per player */
+.h-players{position:absolute;left:var(--edge);right:calc(var(--side) + var(--edge) * 2);bottom:var(--edge);height:var(--cards-h);display:flex;gap:var(--gap);
+  --portrait-w:clamp(44px,8.2vh,70px);
+  /* Frame and padding, portrait, column gaps, and 22 pixel-font cells for TODAY / THIS WK. */
+  --card-min:calc(2 * (var(--bw) + var(--pad-x,8px)) + var(--portrait-w) + 17px + 22 * var(--fs-xs))}
+.h-roster-cards{display:grid;flex:1;min-width:0;gap:var(--gap);grid-template-columns:repeat(var(--slots,1),minmax(0,1fr));grid-auto-columns:var(--card-min)}
+.h-roster-nav{flex:none;width:clamp(96px,10vw,145px);display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:6px;padding:3px;font:var(--fs-xs)/1.5 var(--f-head);text-align:center}
+.h-roster-nav output{grid-column:span 2;color:var(--ink);background:var(--panel-solid)}
+.h-roster-nav button{min-height:34px;font:inherit;cursor:pointer;background:var(--panel-solid);color:var(--ink);border:2px solid var(--rule)}
+.h-roster-nav button:disabled{opacity:.6;cursor:default}
+.h-roster-nav button:focus-visible{outline:2px solid var(--accent)}
 .h-side{position:absolute;right:var(--edge);top:var(--edge);bottom:var(--edge);width:var(--side);display:grid;grid-template-rows:auto minmax(0,1.15fr) minmax(0,1fr);gap:var(--gap);min-height:0}
 .h-msg{position:absolute;left:var(--edge);right:calc(var(--side) + var(--edge) * 2);bottom:calc(var(--cards-h) + var(--edge) * 2);display:flex;justify-content:center}
 .h-msg .box{max-width:min(720px,100%);font:500 clamp(15px,2.4vh,24px)/1.35 var(--f-body);padding:clamp(6px,1.2vh,12px) 22px}
@@ -85,7 +94,7 @@ body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-f
 /* player cards */
 .h-card{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 9px;align-content:center;cursor:pointer;text-align:left;font:inherit;color:inherit;appearance:none;width:100%}
 .h-card:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
-.h-card .fcol{grid-row:1;align-self:center;display:flex;flex-direction:column;align-items:stretch;gap:clamp(3px,.6vh,6px);width:clamp(44px,8.2vh,70px)}
+.h-card .fcol{grid-row:1;align-self:center;display:flex;flex-direction:column;align-items:stretch;gap:clamp(3px,.6vh,6px);width:var(--portrait-w)}
 .h-card .face{width:100%;aspect-ratio:1;position:relative;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
 /* WORK: a link under the portrait that opens #work/<player> straight away; the player's own card has it filled */
 .h-work{--u:1px;display:flex;align-items:center;justify-content:center;gap:4px;padding:3px 2px 4px;text-decoration:none;cursor:pointer;
@@ -98,7 +107,8 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .h-work:active{transform:translateY(1px)}
 .h-card.me .h-work{color:var(--panel-solid);background:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,#000)}
 .h-card .body{min-width:0}
-.h-card .hud-top>span:first-child{color:var(--pc)}
+.h-card .hud-top>span:first-child{color:var(--pc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-card .hud-top .lv{flex:none;white-space:nowrap}
 .hud-mid{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:8px;margin-top:clamp(2px,.5vh,5px)}
 .hud-mid b{font:400 clamp(22px,3.5vh,34px)/.8 var(--f-num)}
 .hud-mid small{font:var(--fs-xs) var(--f-head);margin-left:4px;color:var(--ink2)}
@@ -179,7 +189,7 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .sel{overflow:hidden;display:flex;flex-direction:column;gap:8px}
 .sel .head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
 .sel .face{width:clamp(44px,8vh,64px);aspect-ratio:1}
-.sel h2{margin:0;font:var(--fs-md)/1.2 var(--f-head);color:var(--pc,var(--ink))}
+.sel h2{margin:0;overflow-wrap:anywhere;font:var(--fs-md)/1.2 var(--f-head);color:var(--pc,var(--ink))}
 .sel .sub{margin:4px 0 0;font:var(--fs-xs)/1.3 var(--f-head);color:var(--ink2)}
 .sel .close{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2);background:none;border:0;cursor:pointer;padding:6px}
 .sel .close:hover,.sel .close:focus-visible{color:var(--accent);outline:none}

@@ -162,6 +162,11 @@ async function settled(only = null) {
 const progress = (what) => { document.title = `check unfinished: ${what}`; };
 
 export async function runCheck({ select }) {
+  if (new URLSearchParams(location.search).get('check') === 'roster') {
+    try { document.title = JSON.stringify(await runRosterCheck({ select })); }
+    catch (e) { document.title = JSON.stringify({ ok:false, error:e.message, at:e.stack?.split('\n')[2] }); }
+    return;
+  }
   const tp = new URLSearchParams(location.search).get('tools');
   if (tp) return runToolsCheck(tp.split(',').filter(Boolean));
   const ready = {};
@@ -173,7 +178,10 @@ export async function runCheck({ select }) {
   ready.base = first.polls;
   if (!first.ok) notReady.push('layout-unsettled');
   const base = layout();
-  const charts = { season: $$('.pchart svg').length, sparks: $$('.pspark svg').length };
+  const sparkCards = $$('.h-card').filter(c => c.getClientRects().length &&
+    window.__ranked.s.players.find(p => p.id === c.dataset.id)?.spark.length >= 2);
+  const charts = { season: $$('.pchart svg').length, sparks: $$('.pspark svg').length,
+    missingSparks: sparkCards.filter(c => !c.querySelector('.pspark svg')).map(c => c.dataset.id) };
   const panels = {};
   for (const [label, target] of [['player', { kind: 'player', id: window.__ranked.s.ordered[1].id }], ['boss', window.__ranked.s.boss && { kind: 'boss', id: window.__ranked.s.boss.boss.id }]]) {
     if (!target) continue;
@@ -188,7 +196,7 @@ export async function runCheck({ select }) {
   const errors = (window.__errors ?? []).slice(0, 4);
   const bad = (l) => l.pageScrolls || l.spill.length || l.clipped.length || l.cut.length || l.overlap.length || l.collide.length || l.stageBlocked.length || l.covered.length;
   const gl = webgl();
-  const ok = !bad(base) && !Object.values(panels).some(bad) && !errors.length && charts.season >= 1 && charts.sparks >= 3 && gl && !notReady.length;
+  const ok = !bad(base) && !Object.values(panels).some(bad) && !errors.length && charts.season >= 1 && !charts.missingSparks.length && gl && !notReady.length;
   document.title = JSON.stringify({ ok, art: document.documentElement.dataset.art, scheme: document.documentElement.dataset.theme, vw: innerWidth, vh: innerHeight, ...base, panels: Object.fromEntries(Object.entries(panels).filter(([, l]) => bad(l))), errors, charts, webgl: gl, notReady, ready });
 }
 
@@ -343,4 +351,181 @@ async function runToolsCheck(players) {
   const errors = (window.__errors ?? []).slice(0, 4);
   const ok = !Object.keys(views).length && !errors.length && !notReady.length;
   document.title = JSON.stringify({ ok, mode: 'tools', art: document.documentElement.dataset.art, scheme: document.documentElement.dataset.theme, vw: innerWidth, vh: innerHeight, views, errors, notReady, ready });
+}
+
+// The driver supplies an offline board through the normal board loader. Only the strip
+// is under test for large teams: keep the three-hero stage checks in the base pass.
+async function runRosterCheck({ select }) {
+  const { hud, s } = window.__ranked;
+  const board = s.ordered;
+  const cards = () => $$('.h-card[data-id]').filter(visible);
+  const ids = () => cards().map(c => c.dataset.id);
+  const prev = () => $('[aria-label="Previous players"]');
+  const next = () => $('[aria-label="Next players"]');
+  const visible = el => Boolean(el?.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
+  const assert = (ok, why) => { if (!ok) throw Error(why); };
+  const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
+  const strip = () => $('.h-players');
+  const footprint = () => [strip(), $('.h-side'), $('#scene')].map(el => el.getBoundingClientRect().toJSON());
+  const baseline = footprint();
+  const render = players => hud.render({ ...s, players, ordered: players });
+  const inside = (r, outer) => r.left >= outer.left-1 && r.right <= outer.right+1 && r.top >= outer.top-1 && r.bottom <= outer.bottom+1;
+
+  function page(players, overflow) {
+    const list = cards(), all = players.map(p => p.id), start = all.indexOf(list[0]?.dataset.id), end = start + list.length;
+    assert(list.length && start >= 0 && same(ids(), all.slice(start,end)), 'unordered or missing cards: '+ids());
+    assert(visible(prev()) === overflow && visible(next()) === overflow, 'unexpected paging controls');
+    if (overflow) {
+      assert(strip().innerText.includes(`Players ${start+1}–${end} of ${all.length}`), 'incorrect visible range: '+strip().innerText.slice(0,50));
+      assert(prev().disabled === (start===0) && next().disabled === (end===all.length), 'incorrect end controls');
+    }
+    const rect = strip().getBoundingClientRect(), side = $('.h-side').getBoundingClientRect();
+    assert(rect.right <= side.left+1 && rect.top >= innerHeight*.6 && inside(rect,{left:0,top:0,right:innerWidth,bottom:innerHeight}), 'roster outside reserved footprint');
+    assert(document.documentElement.scrollWidth <= innerWidth+1 && document.documentElement.scrollHeight <= innerHeight+1, 'document scrolls');
+    const row = list[0].getBoundingClientRect();
+    for (const [i,c] of list.entries()) {
+      const r = c.getBoundingClientRect();
+      assert(inside(r,rect) && Math.abs(r.top-row.top)<1 && (!i || list[i-1].getBoundingClientRect().right <= r.left), 'partial or wrapped card '+c.dataset.id);
+      for (const sel of ['.hud-top','.hud-top .lv','.count','.exp','.exp .to','.hud-stats span','.h-work']) {
+        const els = [...c.querySelectorAll(sel)];
+        assert(els.length, 'missing '+sel);
+        for (const el of els) {
+          const b = el.getBoundingClientRect();
+          assert(visible(el) && b.width && b.height && inside(b,r), 'clipped '+sel+' '+c.dataset.id);
+        }
+      }
+    }
+    // Check actual text ink boxes against *all* clipping ancestors. The only
+    // permitted truncation is the display name, available in the player panel.
+    const walker = document.createTreeWalker(strip(),NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const text = walker.currentNode, el = text.parentElement;
+      if (!text.textContent.trim() || !visible(el) || el.closest('svg') ||
+          (el.matches('.hud-top > span:first-child') && getComputedStyle(el).textOverflow==='ellipsis')) continue;
+      const range = new Range(); range.selectNodeContents(text);
+      for (const r of range.getClientRects()) {
+        assert(inside(r,el.closest('.h-card')?.getBoundingClientRect() ?? rect), 'text outside card: '+text.textContent);
+        for (let a=el; a && a!==strip(); a=a.parentElement) {
+          if (/hidden|clip/.test(getComputedStyle(a).overflow) && !inside(r,a.getBoundingClientRect())) throw Error('clipped text: '+text.textContent);
+        }
+      }
+    }
+    for (const button of [prev(),next()].filter(visible)) assert(inside(button.getBoundingClientRect(),rect), 'partial pager');
+    return { start,end };
+  }
+
+  function traverse(players, overflow) {
+    // Bound every walk: a wrapping or stuck pager must fail, not hang CI.
+    for (let n=0; overflow && !prev().disabled && n<players.length; n++) prev().click();
+    let seen=[], pages=[];
+    for (let n=0;n<players.length;n++) {
+      page(players,overflow); seen.push(...ids()); pages.push(ids());
+      assert(same(footprint(),baseline) && !visible($('.h-sel')) && !location.hash, 'paging changed stage, feed, or selection');
+      if (!overflow || next().disabled) break;
+      next().click();
+    }
+    assert(same(seen,players.map(p=>p.id)), 'incomplete standings walk');
+    for (let i=pages.length-2;i>=0;i--) {
+      prev().click(); page(players,true); assert(same(ids(),pages[i]),'backward page mismatch');
+    }
+    return pages;
+  }
+
+  const fonts = await fontsReady();
+  assert(!fonts.missing.length, 'missing fonts: '+fonts.missing);
+  hud.redraw();
+  const query = new URLSearchParams(location.search), signedIn = query.get('scheme')==='dark', preselected = query.get('select');
+  assert(innerWidth===Number(query.get('width')) && document.documentElement.dataset.art===query.get('theme') && document.documentElement.dataset.theme===query.get('scheme'),'unexpected viewport/theme');
+  const initialId = preselected || (signedIn ? board.at(-2) : board[0]).id;
+  assert(board.length===24 && ids().includes(initialId) && visible($('.h-sel'))===Boolean(preselected), 'wrong initial range or automatic selection');
+  if (preselected) select(null);
+  traverse(board,true);
+  const initial = board.slice(0,3);
+  render(initial); traverse(initial,false);
+  // Discover the exact fit at this width from the rendered UI, not its CSS constants.
+  let boundary = 3;
+  for (let n=4;n<=24;n++) {
+    const group=board.slice(0,n); render(group);
+    if (visible(next())) { traverse(group,true); boundary=n-1; break; }
+    traverse(group,false);
+  }
+  const seven=board.slice(0,7); render(seven); traverse(seven,7>boundary);
+  render(board);
+  const cap=ids().length;
+  const partial=board.slice(0,cap*2+1);
+  if(partial.length===cap*2+1) { render(partial); assert(traverse(partial,true).at(-1).length===1,'last page should have one card'); }
+  render(board);
+  const last=board.at(-1);
+  hud.hover({kind:'player',id:last.id}); assert(!ids().includes(last.id),'hover changed page');
+  select({kind:'player',id:last.id});
+  assert(ids().includes(last.id) && $('.h-sel .sel')?.getAttribute('aria-label')===last.name,'stage selection not revealed');
+  const scene=window.__ranked.scene;
+  scene?.settle?.();
+  const camera=() => {
+    const state=scene?.cameraState?.(), feet=scene?.anchor?.({kind:'player',id:last.id,part:'feet'});
+    assert(state && feet, 'no rendered stage camera');
+    return [state.polar,state.azimuth,state.distance,feet.x,feet.y];
+  };
+  const beforePaging=camera(), panel=$('.h-sel .sel'), feed=$('.c-moves');
+  prev().click();
+  scene?.settle?.();
+  const afterPaging=camera();
+  assert(beforePaging.every((v,i) => Math.abs(v-afterPaging[i]) < (i<3 ? 0.0001 : 0.1)),
+    'paging moved camera: '+JSON.stringify({beforePaging,afterPaging}));
+  assert($('.h-sel .sel')===panel && $('.c-moves')===feed, 'paging replaced another panel');
+  assert(!ids().includes(last.id) && $('.h-sel .sel')?.getAttribute('aria-label')===last.name,'manual paging changed selection');
+  const work=cards()[0].querySelector('.h-work'); work.focus();
+  const anchor=cards()[0].dataset.id;
+  // Move the anchor into another standings page: keeping the same numeric
+  // page is not enough to preserve the focused Work link through a refresh.
+  const players=window.rosterBoard.players, old=players.findIndex(p=>p.id===anchor);
+  const promoted=players[old], other=players[old-cap];
+  [promoted.place,other.place]=[other.place,promoted.place];
+  [promoted.rating,other.rating]=[other.rating,promoted.rating];
+  for (const p of players) p.rating+=1;
+  const refresh = () => window.__ranked.reloadBoard({inventory:false});
+  await refresh();
+  const refreshed=window.__ranked.s.ordered;
+  assert(Number(cards().find(c=>c.dataset.id===anchor)?.querySelector('.count')?.textContent)===refreshed.find(p=>p.id===anchor).rating,'fresh score not rendered');
+  const focused = () => document.activeElement.closest('.h-card')?.dataset.id;
+  assert(focused()===anchor && document.activeElement.matches('.h-work') && !ids().includes(last.id),'refresh lost focus/place');
+  // Native key events and a real viewport resize come from the check driver.
+  const width=innerWidth, height=innerHeight;
+  await window.rosterInput({width:width===1280?1440:1280,height});
+  hud.redraw();
+  assert(focused()===anchor && ids().includes(anchor),'resize lost focus/place');
+  const before=page(refreshed,true), removed=refreshed.filter(p=>p.id!==anchor);
+  window.rosterBoard.players=window.rosterBoard.players.filter(p=>p.id!==anchor);
+  await refresh();
+  const after=page(removed,true);
+  assert(after.start<=before.start && after.end>=Math.min(before.start+1,removed.length) && ids().includes(focused()),'removed anchor lost nearest page/focus');
+  await window.rosterInput({width,height}); hud.redraw();
+  select(null); render(board);
+  for(let i=0;!prev().disabled && i<board.length;i++) prev().click();
+  assert(prev().disabled, 'could not reach first page');
+  const tabTo = async selector => {
+    for(let i=0;i<100;i++) {
+      if(document.activeElement.matches(selector)) return;
+      await window.rosterInput({key:'Tab'});
+      assert(!document.activeElement.closest('.h-card') || ids().includes(focused()),'off-page card in tab order');
+    }
+    throw Error('not keyboard reachable: '+selector);
+  };
+  await tabTo('[aria-label="Next players"]');
+  for(let i=0;!next().disabled && i<board.length;i++) {
+    assert(document.activeElement===next(),'pager lost keyboard focus');
+    const was=ids(); await window.rosterInput({key:'Enter'});
+    assert(!same(was,ids()), 'Enter did not advance: '+ids());
+    assert(strip().contains(document.activeElement) && !visible($('.h-sel')),'keyboard paging changed selection or lost focus');
+  }
+  await tabTo(`.h-card[data-id="${last.id}"]`);
+  await window.rosterInput({key:'Enter'});
+  assert($('.h-sel .sel')?.getAttribute('aria-label')===last.name && !location.hash,'keyboard selected wrong card');
+  await window.rosterInput({key:'Escape'});
+  await tabTo(`.h-card[data-id="${last.id}"] .h-work`);
+  await window.rosterInput({key:'Enter'});
+  for(let i=0;i<60 && !$('.tl-root');i++) await frame();
+  assert(location.hash==='#work/'+last.id && $('.tl-root [role="dialog"]')?.getAttribute('aria-label')?.startsWith(last.name+':') && !visible($('.h-sel')), 'Work opened wrong player or selected a card');
+  assert(!(window.__errors??[]).length,'JS errors: '+window.__errors);
+  return {ok:true, boundary, capacity:cap};
 }
