@@ -2,7 +2,8 @@
 // every event pays LP at its own time, and LP slips continuously through the day; the design notes), so the board shows
 // LP as of the request and nothing is stored. MMR, the rank target and the form are internal to scoring.js: nothing here
 // passes them on.
-import { RULES, PLAYERS, IMPACT_TIERS } from './rules.js';
+import { RULES, IMPACT_TIERS } from './rules.js';
+import { scoringRoster } from './config.js';
 import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
 import { scoreEvents, standings, weekRows } from './scoring.js';
 import { seasonRaids } from './raids.js';
@@ -25,17 +26,21 @@ export function ledgerEvents(ledger) {
 // events: ledgerEvents(). scores: [{ player, week, score }] (the weekly points). raidWeeks: the weeks a raid paid in; it pays
 // on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of.
 export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES }) {
+  const openWeek = weekOf(now);
   const firstClose = firstScoredClose();
   const firstDay = addDays(firstClose, -6);
   const weeks = [];
   for (let week = firstClose; throughWeek && week <= throughWeek; week = addWeeks(week, 1)) weeks.push(week);
-  return PLAYERS.map((player) => {
+  return scoringRoster().map((player) => {
     const own = events[player.id] ?? [];
     const first = own.length ? dayOf(own[0].at) : firstDay;
     const scored = scoreEvents(own, { seasonOf: daySeason, raidDays: raidWeeks, from: first < firstDay ? first : firstDay, now, rules });
     const weekly = new Map(scores.filter((s) => s.player === player.id).map((s) => [s.week, s.score]));
     const rows = weekRows(weeks.map((week) => ({ week, score: weekly.get(week) ?? 0 })), scored.days, { seasonOf: seasonNumber, weekOfDay, rules });
-    return { ...player, days: scored.days, events: scored.events, rows };
+    // A late award can count in a different ledger week than its event day.
+    const playedSeasons = new Set(scored.events.map((e) => e.season));
+    for (const week of weekly.keys()) if (week <= openWeek) playedSeasons.add(seasonNumber(week));
+    return { ...player, playedSeasons, days: scored.days, events: scored.events, rows };
   });
 }
 
@@ -45,7 +50,10 @@ export const seasonDays = (info) => { const weeks = seasonWeeks(info); return we
 // Pure: one season's standings. LP starts the season at 0.
 export function buildSeason({ career, seasonInfo }) {
   const labels = new Map(seasonWeeks(seasonInfo).map((week, i) => [week, i + 1]));
-  const byPlayer = career.map(({ days, events, rows, ...player }) => ({
+  // Scoreless days and weeks are synthesized for everyone. Only actual participation
+  // places a former player on a season board. Filter before assigning places.
+  const participants = career.filter((p) => p.active !== false || p.playedSeasons.has(seasonInfo.number));
+  const byPlayer = participants.map(({ days, events, rows, ...player }) => ({
     ...player,
     days: days.filter((d) => d.season === seasonInfo.number),
     events: events.filter((e) => e.season === seasonInfo.number),
@@ -248,7 +256,7 @@ function prStatus(r) {
   return r.score_pending ? 'waiting-for-score' : 'judged';
 }
 const agentPr = (r) => ({
-  ref: `${r.repo}#${r.number}`, title: r.title, url: r.url, player: PLAYERS.find((p) => p.id === r.player)?.name ?? r.player,
+  ref: `${r.repo}#${r.number}`, title: r.title, url: r.url, player: scoringRoster().find((p) => p.id === r.player)?.name ?? r.player,
   mergedAt: r.merged_at, status: prStatus(r), size: r.size, ...tierFields(r.tier), points: r.points ?? null, rationale: r.reason ?? null,
   ...(r.override_by ? { judgeSize: r.judge_size, overrideReason: r.override_reason } : {}),
   shipped: Boolean(r.ship_confirmed_at), isRevert: Boolean(r.is_revert),
@@ -286,7 +294,7 @@ export async function readAgentSummary(store, now = new Date(), { url = null } =
       weekChange: p.last ? Math.round(p.last.delta) : null, weekPoints: p.last ? Math.round(p.last.score) : null, excused: false,
     })),
     bestWeek: byPoints[0] ? { name: byPoints[0].name, points: Math.round(byPoints[0].last.score) } : null,
-    highlights: { biggestPr: biggest ? { player: PLAYERS.find((p) => p.id === biggest.player)?.name, title: biggest.title, size: biggest.type, url: biggest.url, summary: biggest.summary } : null, deals },
+    highlights: { biggestPr: biggest ? { player: scoringRoster().find((p) => p.id === biggest.player)?.name, title: biggest.title, size: biggest.type, url: biggest.url, summary: biggest.summary } : null, deals },
     raid: board.raid?.goals.length ? { beaten: board.raid.beaten, total: board.raid.total, reward: board.rules.raid, goals: board.raid.goals.map((g) => ({ goal: g.goal, state: g.state, value: g.value, target: g.target })) } : null,
     url,
   };
