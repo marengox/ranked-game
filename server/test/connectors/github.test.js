@@ -37,8 +37,8 @@ test('bots are spotted by type or name', () => {
 });
 
 test('github search maps results and drops bots later', async () => {
-  const fetch = async (url) => { assert.match(url, /is%3Apr|is:pr/); return { ok: true, json: async () => ({ items: [{ number: 5, title: 'T', body: 'B', html_url: 'u', repository_url: 'https://api.github.com/repos/northwind-labs/app', user: { login: 'a', type: 'User' }, pull_request: { merged_at: '2026-11-01T00:00:00Z' } }] }) }; };
-  const [pr] = await new GitHub({ token: 't', fetch }).mergedSince('northwind-labs', '2026-10-01');
+  const fetch = async (url) => { assert.match(url, /is%3Apr|is:pr/); return { ok: true, json: async () => ({ total_count: 1, incomplete_results: false, items: [{ number: 5, title: 'T', body: 'B', html_url: 'u', repository_url: 'https://api.github.com/repos/northwind-labs/app', user: { login: 'a', type: 'User' }, pull_request: { merged_at: '2026-11-01T00:00:00Z' } }] }) }; };
+  const [pr] = await new GitHub({ token: 't', fetch }).mergedSince('northwind-labs', '2026-10-01', '2026-12-01');
   assert.equal(pr.repo, 'northwind-labs/app');
   assert.equal(pr.mergedAt, '2026-11-01T00:00:00Z');
 });
@@ -472,4 +472,94 @@ test('parseGitHubHook validates identity, matches tracked integration branches, 
   assert.equal(parse({ ref: 'refs/heads/other', repository: { full_name: 'northwind-labs/app', default_branch: 'main' } }, 'push', { isTrackedBranch: tracked }), null);
   assert.throws(() => parse({ action: 'closed', pull_request: { merged: true } }, 'pull_request'), { status: 400 });
 
+});
+
+const searchRow = (number, at, repo = 'demo/app') => ({
+  number, title: `Change ${number}`, html_url: `https://example.test/${repo}/pull/${number}`,
+  repository_url: `https://api.github.com/repos/${repo}`, user: { login: 'player' }, pull_request: { merged_at: at },
+});
+
+// Model GitHub's 1,000-hit cap independently of the total it reports.
+function searchApi(rows, intercept = () => {}) {
+  return fakeApi({ 'GET /search/issues': ({ url }) => {
+    const { searchParams } = url;
+    const range = searchParams.get('q').match(/merged:(\S+)\.\.(\S+)/);
+    assert.ok(range, 'a bounded merged-time range is required');
+    const page = Number(searchParams.get('page'));
+    const hits = rows.filter(({ pull_request: { merged_at } }) =>
+      Date.parse(range[1]) <= Date.parse(merged_at) && Date.parse(merged_at) <= Date.parse(range[2]));
+    const result = { total_count: hits.length, incomplete_results: false,
+      items: hits.slice(0, 1000).slice((page - 1) * 100, page * 100) };
+    return intercept(result, page) ?? result;
+  } });
+}
+
+test('PR catch-up covers capped search before checkpointing and can retry after a failed subwindow', async (t) => {
+  const since = '2026-01-01T00:00:00.000Z', until = '2026-02-01T00:00:00.000Z';
+  const rows = Array.from({ length: 1100 }, (_, i) => searchRow(i + 1,
+    i < 550 ? '2026-01-02T00:00:00Z' : '2026-01-02T00:00:01Z'));
+  rows.push(searchRow(1101, until), searchRow(1, until, 'demo/ignored'), searchRow(1102, '2026-02-01T00:00:01Z'));
+  let failure;
+  const api = searchApi(rows, (result, page) => {
+    if (failure === 'missing window' && result.total_count === 550) return { ...result, total_count: 0, items: [] };
+    if (result.total_count <= 1000 && page === 2) {
+      if (failure === 'incomplete') return { ...result, incomplete_results: true };
+      if (failure === 'http') return [503, {}];
+      if (failure === 'overlap') result.items[0] = rows[0];
+    }
+  });
+  const { store, db } = await testStore(t, until);
+  const intake = createGitHubIntake({ store, github: new GitHub({ fetch: api.fetch }), org: 'demo',
+    logins: parseLogins('cleo=player'), repos: ['demo/app'], now: () => until });
+  await store.setState('prs_synced_at', since);
+  for (failure of ['incomplete', 'http', 'overlap', 'missing window']) {
+    await assert.rejects(intake.reconcilePrs(), failure === 'http' ? /503/ : /Incomplete GitHub PR search/);
+    assert.equal(await store.getState('prs_synced_at'), since);
+  }
+  failure = null;
+  assert.equal((await intake.reconcilePrs()).seen, 1101);
+  assert.equal(await store.getState('prs_synced_at'), until);
+  assert.equal((await intake.reconcilePrs()).seen, 1, 'overlap sees the boundary PR again');
+  const imported = (await db.query('SELECT repo, number FROM prs ORDER BY number')).rows;
+  assert.deepEqual(imported, rows.slice(0, 1101).map(({ number }) => ({ repo: 'demo/app', number })));
+});
+
+test('exactly 1,000 PRs in one second are pageable; more leave the checkpoint pending', async () => {
+  const at = '2026-01-02T00:00:00Z';
+  const rows = Array.from({ length: 1000 }, (_, i) => searchRow(i + 1, at));
+  const api = searchApi(rows), github = new GitHub({ fetch: api.fetch });
+  assert.equal((await github.mergedSince('demo', at, at)).length, 1000);
+  assert.equal(api.calls.length, 10);
+  rows.push(searchRow(1001, at));
+  let checkpoint = at;
+  const store = { getState: () => checkpoint, setState: (_, value) => { checkpoint = value; } };
+  const intake = createGitHubIntake({ github, org: 'demo', store, now: () => '2026-01-03T00:00:00Z' });
+  await assert.rejects(intake.reconcilePrs(), /exceeds 1,000 results in one second/);
+  assert.equal(checkpoint, at);
+});
+
+test('direct commit reads use the deployment GraphQL endpoint while REST stays on its own base', async () => {
+  for (const base of ['https://source.example/api/v3', 'https://source.example/api/v3/', 'https://api.github.com']) {
+    const enterprise = base.includes('source.example');
+    const graphql = enterprise ? 'https://source.example/api/graphql' : 'https://api.github.com/graphql';
+    const rest = base.replace(/\/$/, '');
+    const fetch = async (url, init) => {
+      assert.equal(init.headers.Authorization, 'Bearer demo-token');
+      if (!init.method) {
+        assert.equal(url, `${rest}/orgs/demo/repos?type=all&per_page=100&page=1`);
+        return Response.json([{ full_name: 'demo/app', default_branch: 'main' }]);
+      }
+      assert.equal(url, graphql);
+      assert.equal(init.method, 'POST');
+      const { variables } = JSON.parse(init.body);
+      const branch = variables.ref === 'refs/heads/integration';
+      const target = { oid: branch ? 'integration-sha' : 'main-sha', committedDate: '2026-01-02T00:00:00Z',
+        parents: { totalCount: 0, nodes: [] }, associatedPullRequests: { totalCount: 0 } };
+      return Response.json({ data: { repository: { [branch ? 'ref' : 'defaultBranchRef']: { target } } } });
+    };
+    const github = new GitHub({ token: 'demo-token', apiUrl: base, fetch });
+    const [{ repo }] = await github.activeRepos('demo');
+    assert.equal((await github.directCommits(repo, '2026-01-01'))[0].sha, 'main-sha');
+    assert.equal((await github.directCommits(repo, '2026-01-01', { branch: 'integration' }))[0].sha, 'integration-sha');
+  }
 });
