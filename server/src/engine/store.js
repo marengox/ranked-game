@@ -159,7 +159,7 @@ export class Store {
     return this.tx(async (db) => {
       const { rows } = await db.query(
         `UPDATE prs SET size = $3, judge_size = $3, summary = $4, reason = $5, prompt_version = $6, model = $7, judged_at = $8, judge_error = NULL
-         WHERE repo = $1 AND number = $2 AND size IS NULL RETURNING player, merged_at`,
+         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, merged_at`,
         [repo, number, ruling.size, ruling.summary, ruling.reason, ruling.promptVersion, ruling.model, db.now()]);
       if (!rows.length) return false;
       await db.award({ player: rows[0].player, eventAt: rows[0].merged_at, points: ruling.points ?? sizePoints(ruling.size), kind: 'pr', ref: `${repo}#${number}` });
@@ -173,7 +173,7 @@ export class Store {
       const at = db.now();
       const { rows } = await db.query(
         `UPDATE prs SET size = 'none', judge_size = 'none', work_kind = COALESCE(work_kind, 'direct_group'), summary = $3, prompt_version = $4, model = $5, judged_at = $6, judge_error = NULL
-         WHERE repo = $1 AND number = $2 AND size IS NULL RETURNING player, author_login, url, merged_at, branch`,
+         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, author_login, url, merged_at, branch`,
         [repo, number, `Split into ${features.length}`, promptVersion, model, at]);
       if (!rows.length) return false;
       const group = rows[0];
@@ -237,9 +237,12 @@ export class Store {
   async applyRevert(target, revert) {
     const [repo, number] = [target.slice(0, target.lastIndexOf('#')), Number(target.slice(target.lastIndexOf('#') + 1))];
     return this.tx(async (db) => {
-      const pr = await db.getPr(repo, number);
-      if (!pr || pr.reverted_at || pr.is_revert) return false;
-      await db.query('UPDATE prs SET reverted_by = $3, reverted_at = $4 WHERE repo = $1 AND number = $2', [repo, number, `${revert.repo}#${revert.number}`, revert.mergedAt]);
+      // Both this update and applyRuling guard the same PR row. The winner holds
+      // its lock through the ledger write; a waiting update rechecks eligibility.
+      const { rows: [pr] } = await db.query(`UPDATE prs SET reverted_by = $3, reverted_at = $4
+        WHERE repo = $1 AND number = $2 AND reverted_at IS NULL AND NOT is_revert RETURNING player, size`,
+      [repo, number, `${revert.repo}#${revert.number}`, revert.mergedAt]);
+      if (!pr) return false;
       if (pr.size !== null) {
         const earned = Number((await db.query("SELECT COALESCE(sum(points), 0) AS points FROM ledger WHERE ref = $1 AND kind IN ('pr', 'ship') OR kind = 'override' AND split_part(ref, '@', 1) = $1", [target])).rows[0].points);
         await db.award({ player: pr.player, eventAt: revert.mergedAt, points: -earned, kind: 'revert', ref: target, note: `Reverted by ${revert.repo}#${revert.number}` });
