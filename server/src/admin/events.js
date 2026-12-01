@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
+import { prRef, outreachRef, outreachLedgerRef, outreachVerdictRef } from '../engine/event-index.js';
 import { Store } from '../engine/store.js';
 import { IMPACT_TIERS, PLAYERS } from '../engine/rules.js';
 import { weekOf } from '../engine/weeks.js';
@@ -34,31 +35,33 @@ export function parseEventId(id) {
 // The prefix every correction of an event carries in its ledger ref (before the first '@').
 export const eventKey = (type, kind, ref) => (type === 'l' && kind === 'pr' ? ref : `${type === 'v' ? 'verdict:' : ''}${kind}:${ref.replaceAll('@', '%40')}`);
 
-const LEDGER_SELECT = `
+const ledgerSelect = (source) => `
   SELECT l.id, l.player, l.week::text AS week, l.points::float8 AS base_points, l.kind, l.ref, l.note, l.event_at, l.created_at,
          v.kind AS v_kind, v.ref AS v_ref, v.tier AS v_tier, v.points AS v_points, v.rationale, v.relevant, v.category, v.score_pending,
          v.gate_model, v.score_model, v.decided_at, v.evidence IS NOT NULL AS has_evidence,
          p.title AS pr_title, p.url AS pr_url, p.size AS pr_size, p.reason AS pr_reason, p.summary AS pr_summary, p.reverted_at,
          o.prospect, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage
-    FROM ledger l
-    LEFT JOIN prs p ON l.kind = 'pr' AND p.repo || '#' || p.number = l.ref
-    LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND o.entry_key || ':' || o.stage = split_part(l.ref, '@', 1) LIMIT 1) o ON true
+    FROM ${source} l
+    LEFT JOIN prs p ON l.kind = 'pr' AND ${prRef} = l.ref
+    LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND ${outreachRef} = ${outreachLedgerRef} LIMIT 1) o ON true
     LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE
-        (l.kind = 'pr' AND v.kind IN ('pr', 'direct') AND v.ref = l.ref)
-        OR (l.kind = 'outreach' AND v.kind = 'outreach' AND v.ref = o.source || ':' || o.ref)
-        OR (l.kind NOT IN ('pr', 'outreach') AND v.kind = l.kind AND v.ref = l.ref)
+        v.ref = CASE WHEN l.kind = 'outreach' THEN ${outreachVerdictRef} ELSE l.ref END
+        AND v.kind = ANY(CASE WHEN l.kind = 'pr' THEN ARRAY['pr','direct'] ELSE ARRAY[l.kind] END)
       ORDER BY v.decided_at DESC LIMIT 1) v ON true`;
 const LEDGER_EVENT = `l.kind <> ALL($1::text[]) AND l.ref NOT LIKE '%@restored@%'`;
 
+// A bounded scalar lookup keeps PostgreSQL from hashing the entire scored history before reading a single page.
 const VERDICT_SELECT = `
   SELECT v.kind, v.ref, v.tier, v.points, v.rationale, v.relevant, v.category, v.score_pending, v.gate_model, v.score_model, v.decided_at,
          v.evidence->>'player' AS player, COALESCE(v.evidence->>'title', v.evidence->>'summary', v.evidence->>'subject') AS title,
          v.evidence->>'url' AS url, COALESCE(v.evidence->>'at', v.evidence->>'occurredAt', v.evidence->>'mergedAt') AS at
     FROM verdicts v
-   WHERE NOT EXISTS (SELECT 1 FROM ledger l WHERE
-        (v.kind IN ('pr', 'direct') AND l.kind = 'pr' AND l.ref = v.ref)
-        OR (v.kind NOT IN ('pr', 'direct', 'outreach') AND l.kind = v.kind AND l.ref = v.ref)
-        OR (v.kind = 'outreach' AND l.kind = 'outreach' AND EXISTS (SELECT 1 FROM outreach o WHERE o.source || ':' || o.ref = v.ref AND split_part(l.ref, '@', 1) = o.entry_key || ':' || o.stage)))`;
+   WHERE (CASE WHEN v.kind = 'outreach' THEN (
+           SELECT 1 FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND ${outreachLedgerRef} = ${outreachRef}
+            WHERE ${outreachVerdictRef} = v.ref LIMIT 1)
+         ELSE (
+           SELECT 1 FROM ledger l WHERE l.ref = v.ref AND l.kind = CASE WHEN v.kind = 'direct' THEN 'pr' ELSE v.kind END LIMIT 1)
+         END) IS NULL`;
 
 const evidenceNote = (note) => { try { const e = JSON.parse(note); return e && typeof e === 'object' ? e : {}; } catch { return {}; } };
 const playerName = (id) => PLAYERS.find((p) => p.id === id)?.name ?? id;
@@ -110,6 +113,16 @@ async function annotations(db, keys, refs) {
 // Where an event's overrides and disputes are filed: ledger events by their ledger kind, verdict-only ones as 'verdict:<kind>'.
 const fileKind = (ev) => (ev.type === 'v' ? `verdict:${ev.kind}` : ev.kind);
 
+// Jump between distinct leading keys of the (kind, ref) indexes. A DISTINCT
+// scan of the full ledger and verdict history would dominate a 100-row page.
+const kindKeys = (table) => `
+  (SELECT kind FROM ${table} ORDER BY kind LIMIT 1)
+  UNION ALL
+  SELECT next.kind FROM ${table}_kinds prev CROSS JOIN LATERAL
+    (SELECT kind FROM ${table} WHERE kind > prev.kind ORDER BY kind LIMIT 1) next`;
+const EVENT_KINDS = `WITH RECURSIVE ledger_kinds AS (${kindKeys('ledger')}), verdicts_kinds AS (${kindKeys('verdicts')})
+  SELECT kind FROM ledger_kinds WHERE kind <> ALL($1::text[]) UNION SELECT kind FROM verdicts_kinds ORDER BY 1`;
+
 // filters: { player, kind, week, view: 'scored' | 'unscored', offset }.
 export async function listEvents(db, { player = null, kind = null, week = null, view = 'scored', offset = 0, limit = PAGE } = {}) {
   if (week !== null && !/^\d{4}-\d{2}-\d{2}$/.test(week)) throw new ValidationError({ week: 'must be a date (YYYY-MM-DD)' });
@@ -118,9 +131,10 @@ export async function listEvents(db, { player = null, kind = null, week = null, 
   const lim = Math.min(Math.max(Number(limit) || PAGE, 1), PAGE);
   let events;
   if (view === 'scored') {
-    const { rows } = await db.query(`${LEDGER_SELECT}
+    const { rows } = await db.query(`WITH page AS MATERIALIZED (SELECT * FROM ledger l
       WHERE ${LEDGER_EVENT} AND ($2::text IS NULL OR l.player = $2) AND ($3::text IS NULL OR l.kind = $3) AND ($4::date IS NULL OR l.week = $4::date)
-      ORDER BY l.event_at DESC, l.id DESC LIMIT $5 OFFSET $6`, [CORRECTION_KINDS, player, kind, week, lim + 1, off]);
+      ORDER BY l.event_at DESC, l.id DESC LIMIT $5 OFFSET $6)
+      ${ledgerSelect('page')} ORDER BY l.event_at DESC, l.id DESC`, [CORRECTION_KINDS, player, kind, week, lim + 1, off]);
     const page = rows.slice(0, lim);
     const { corrections, latest, disputes } = await annotations(db, page.map((r) => eventKey('l', r.kind, r.ref)), page.map((r) => [r.kind, r.ref]));
     events = { list: page.map((r) => ledgerEvent(r, corrections, latest, disputes)), more: rows.length > lim };
@@ -132,7 +146,7 @@ export async function listEvents(db, { player = null, kind = null, week = null, 
     if (week) list = list.filter((e) => e.week === week).slice(off, off + lim + 1);
     events = { list: list.slice(0, lim), more: list.length > lim };
   }
-  const kinds = (await db.query(`SELECT DISTINCT kind FROM ledger WHERE kind <> ALL($1::text[]) UNION SELECT DISTINCT kind FROM verdicts ORDER BY 1`, [CORRECTION_KINDS])).rows.map((r) => r.kind);
+  const kinds = (await db.query(EVENT_KINDS, [CORRECTION_KINDS])).rows.map((r) => r.kind);
   return { events: events.list, nextOffset: events.more ? off + lim : null, kinds, players: PLAYERS.map((p) => ({ id: p.id, name: p.name })), tiers: IMPACT_TIERS };
 }
 
@@ -141,7 +155,7 @@ export async function getEvent(db, id) {
   const ev = parseEventId(id);
   let event, verdict = null;
   if (ev.type === 'l') {
-    const { rows } = await db.query(`${LEDGER_SELECT} WHERE ${LEDGER_EVENT} AND l.kind = $2 AND l.ref = $3`, [CORRECTION_KINDS, ev.kind, ev.ref]);
+    const { rows } = await db.query(`${ledgerSelect('ledger')} WHERE ${LEDGER_EVENT} AND l.kind = $2 AND l.ref = $3`, [CORRECTION_KINDS, ev.kind, ev.ref]);
     if (!rows.length) throw new HttpError(404, 'not_found', 'No such event');
     const { corrections, latest, disputes } = await annotations(db, [eventKey('l', ev.kind, ev.ref)], [[ev.kind, ev.ref]]);
     event = ledgerEvent(rows[0], corrections, latest, disputes);
