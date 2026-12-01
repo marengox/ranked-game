@@ -78,10 +78,10 @@ export async function recordCandidates(store, judge, events, log, pending = []) 
 }
 
 // Attribute every deal candidate across all teammates who received email involving that counterparty.
-export async function attributeDealCandidates(store, candidates, { extraMailboxes = [], dealOwner = null } = {}) {
+export async function attributeDealCandidates(store, candidates, { configuredMailboxes, extraMailboxes = [], dealOwner = null } = {}) {
   const deals = candidates.filter((c) => c.stage === 'deal');
   if (!deals.length) return candidates;
-  const evidence = store.gmailAttributionEvidence ? await store.gmailAttributionEvidence() : { signals: [], outreachRows: [], mailboxes: [] };
+  const evidence = store.gmailAttributionEvidence ? await store.gmailAttributionEvidence(configuredMailboxes) : { signals: [], outreachRows: [], mailboxes: [] };
   const mailboxes = [...(evidence.mailboxes ?? []), ...extraMailboxes];
   return candidates.map((c) => {
     if (c.stage !== 'deal') return c;
@@ -176,6 +176,7 @@ export async function runSignalPipeline({
   aliases = '',
   preloadedSigned = null,
   preloadedStatus = null,
+  configuredMailboxes,
   extraMailboxes = [],
 }) {
   const { found, folders, unread, ingestion } = await collectSignalSources({
@@ -262,7 +263,7 @@ export async function runSignalPipeline({
     player: s.player,
   })).filter((s) => s.prospect && !excluded.has(s.prospect)).sort((a, b) => new Date(a.at) - new Date(b.at));
 
-  const candidates = await attributeDealCandidates(store, rawCandidates, { extraMailboxes, dealOwner: customers?.dealOwner ?? null });
+  const candidates = await attributeDealCandidates(store, rawCandidates, { configuredMailboxes, extraMailboxes, dealOwner: customers?.dealOwner ?? null });
   const result = await recordCandidates(store, judge, candidates, log, pending);
   counted += result.counted;
   failed += result.failed ?? 0;

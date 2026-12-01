@@ -158,7 +158,7 @@ function sources(ctx) {
     if (payload.player && !rt.mailboxes.some((m) => m.id === payload.player)) return {};
     const handlers = createGoogleHandlers({
       store: ctx.store, judge: ctx.judge, createSource: rt.mailboxes.length ? rt.createSource : null, attendance: rt.attendance,
-      drive: rt.drive, customers: rt.customers, aliases: aliasesOf(ctx.settings.customerAliases), now: ctx.now, log: ctx.log,
+      configuredMailboxes: rt.mailboxes, drive: rt.drive, customers: rt.customers, aliases: aliasesOf(ctx.settings.customerAliases), now: ctx.now, log: ctx.log,
     });
     if (!handlers[prefix]) return {};
     const started = ctx.now();

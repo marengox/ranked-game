@@ -2,6 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { testStore, TEST_PLAYERS } from '../../engine/helpers.js';
+import { loadEngine } from '../../../src/engine/config.js';
+import { mailboxesOf } from '../../../src/connectors/google/index.js';
 import { OutreachSource } from '../../../src/connectors/google/outreach.js';
 import { syncSignals, createGoogleHandlers as createSourceHandlers } from '../../../src/connectors/google/sync.js';
 import { prospectKey, counterpartyMatches, findMatchingEmailPlayers } from '../../../src/engine/counterparty-intake.js';
@@ -64,10 +66,17 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
 });
 
 test('a customers-folder deal no mailbox explains goes to the deal owner; one a mailbox saw goes to that player', async (t) => {
-  const { store } = await testStore(t, '2026-11-18T12:00:00Z');
-  await store.setState('gmail_mailbox:cleo@northwind.example', JSON.stringify({
+  const { store, db, users } = await testStore(t, '2026-11-18T12:00:00Z');
+  await db.query("INSERT INTO players (id, name, lane) VALUES ('unlinked', 'Unlinked', 'engineering')");
+  const { players } = await loadEngine(db);
+  const email = 'deals@northwind.example';
+  const configuredMailboxes = await mailboxesOf({
+    settings: {}, players: () => players,
+    connections: async () => [{ playerId: 'cleo', userId: users.cleo, email }],
+  });
+  await store.setState(`gmail_mailbox:${email}`, JSON.stringify({
     v: 2, consumed: '10', outreach: {}, signed: {},
-    replies: { t1: { prospect: 'finestone.example', at: '2026-11-10T10:00:00Z', title: 'Pilot with Finestone', messages: [{ from: 'Joseph Finestone <joe@finestone.example>', to: 'cleo@northwind.example', subject: 'Pilot', text: 'Ready to sign' }] } },
+    replies: { t1: { prospect: 'finestone.example', at: '2026-11-10T10:00:00Z', title: 'Pilot with Finestone', messages: [{ from: 'Joseph Finestone <joe@finestone.example>', to: email, subject: 'Pilot', text: 'Ready to sign' }] } },
   }));
   const drive = { get: async () => ({ files: [
     { id: 'f1', name: 'Finestone', createdTime: '2026-11-12T10:00:00Z' },
@@ -75,7 +84,9 @@ test('a customers-folder deal no mailbox explains goes to the deal owner; one a 
     { id: 'f3', name: '_Archive', createdTime: '2026-11-13T10:00:00Z' },
   ] }) };
   const judge = { classifySignal: async ({ subject }) => ({ stage: 'deal', counterparty: subject.includes('Finestone') ? 'Finestone' : 'West Mountain Partners', reason: 'New customer.', promptVersion: 'v', model: 'm' }) };
-  const res = await syncSignals({ store, drive, customers: { folderId: 'folder', dealOwner: 'ben' }, judge, now: '2026-11-18T12:00:00Z' });
+  const run = () => syncSignals({ store, drive, configuredMailboxes, customers: { folderId: 'folder', dealOwner: 'ben' }, judge, now: '2026-11-18T12:00:00Z' });
+  const res = await run();
+  assert.equal((await run()).counted, 0);
   assert.equal(res.folders, 2, 'names starting with _ are ignored');
   assert.equal(res.counted, 2);
   assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { cleo: 50, ben: 50 });
