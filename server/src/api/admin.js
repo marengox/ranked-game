@@ -1,4 +1,4 @@
-// Admin API: settings, secrets, members and invites, audit. Later phases add players, seasons, rules, AI, connectors.
+// Admin overview, settings, secrets, members, invites and audit.
 import { HttpError } from '../http/util.js';
 import { readSettings, updateSettings, settingsSchema, ValidationError } from '../core/settings.js';
 import { listSecrets, putSecret, deleteSecret } from '../core/secrets.js';
@@ -6,7 +6,42 @@ import { listMembers, inviteMember, revokeInvite, updateMember } from '../core/u
 import { readAudit } from '../core/audit.js';
 import { PROVIDERS, callbackUrl } from '../auth/oauth.js';
 
+import { loadEngine } from '../engine/config.js';
+import { listEvents } from '../admin/events.js';
+import { enabledKey, loadConnectors } from '../connectors/registry.js';
+import { readStatus } from '../connectors/status.js';
+import { AI_SECRETS } from '../judges/settings.js';
+import { monthlyUsage } from '../judges/usage.js';
+
+async function overview({ db }) {
+  const registry = await loadConnectors(); // Registers connector settings before reading them.
+  const [{ settings, players, seasons }, secrets, counts, usage] = await Promise.all([
+    loadEngine(db), listSecrets(db),
+    db.query('SELECT (SELECT count(*)::int FROM users) AS members, (SELECT count(*)::int FROM invites) AS invites'),
+    monthlyUsage(db),
+  ]);
+  const enabled = registry.filter(({ id }) => settings[enabledKey(id)]);
+  const [status, { events }] = await Promise.all([
+    readStatus(db, enabled.map((c) => c.id), { errors: 0 }), listEvents(db, { limit: 10 }),
+  ]);
+  return {
+    setup: {
+      companyName: settings['company.name'], authProviders: settings['auth.providers'],
+      companyDescription: settings['company.description'], allowedDomains: settings['access.allowedDomains'],
+      ...counts.rows[0], aiKeyConfigured: secrets.some((s) => s.set && Object.hasOwn(AI_SECRETS, s.name)),
+      activePlayers: players.length, seasons: seasons.length, enabledConnectors: enabled.length,
+    },
+    connectors: enabled.map(({ id, label }) => ({
+      id, label, enabled: true, health: status[id].health, lastSyncAt: status[id].lastSyncAt, lastError: status[id].lastError,
+    })),
+    // Providers report token usage; neither invoices nor model prices are collected.
+    aiUsage: { month: usage.month, ...usage.totals, costUsd: null },
+    recentEvents: events.map(({ id, player, playerName, title, kind, points, tier, at }) => ({ id, player, playerName, title, kind, points, tier, at })),
+  };
+}
+
 export const adminRoutes = [
+  { method: 'GET', path: '/api/admin/overview', auth: 'admin', handler: overview },
   {
     method: 'GET', path: '/api/admin/settings', auth: 'admin',
     async handler(ctx) {
