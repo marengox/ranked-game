@@ -13,7 +13,9 @@ export async function openDatabase(databaseUrl) {
     return fromPGlite(pg);
   }
   const { default: pg } = await import('pg');
-  return fromPool(new pg.Pool({ connectionString: databaseUrl, max: 10 }));
+  const max = Number(process.env.PG_POOL_MAX ?? 25);
+  if (!Number.isSafeInteger(max) || max < 1) throw new Error('PG_POOL_MAX must be a positive integer');
+  return fromPool(new pg.Pool({ connectionString: databaseUrl, max }));
 }
 
 export function fromPGlite(pg) {

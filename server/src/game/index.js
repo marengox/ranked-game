@@ -22,7 +22,7 @@ import { ACTIONS, SYSTEM, runAction, holdingsOf } from './actions.js';
 import { MemoryGameStore } from './memory-store.js';
 import {
   computeInventory, launchWeekOf, GAME_LAUNCH_WEEK, ITEMS, DEFAULT_ITEMS, itemById, resolveLoadout,
-  validateAppearance, defaultAppearance, defaultHome, sanitizeHome, GUESTBOOK, TROPHIES, locationsOf, DEMO_LOCATIONS,
+  validateAppearance, defaultAppearance, defaultHome, sanitizeHome, GUESTBOOK, trophiesOf, locationsOf, DEMO_LOCATIONS,
 } from './shared.js';
 
 export { ACTIONS, SYSTEM, runAction, replay } from './actions.js';
@@ -82,7 +82,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
   // One write at a time in this process (the database's head lock covers other processes).
   let queue = Promise.resolve();
   const serial = (work) => { const run = queue.then(work, work); queue = run.catch(() => {}); return run; };
-  let lastPass = -Infinity, passing = null;
+  let lastPass = -Infinity, passing = null, readable = null;
   // seed(act): optional first writes (the demo game's locations), done before the first read, through the same action pipeline.
   const run = (actor, request) => runAction(db, registry, { ...request, actor }, { now: now(), players: playerSet });
   const act = (actor, request) => serial(() => run(actor, request));
@@ -90,7 +90,8 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
 
   async function grantPass() {
     const inventory = computeInventory(await board(), { launchWeek: launchWeekNow() });
-    const have = new Set((await db.grants()).map((g) => `${g.player}|${g.item}`));
+    const grants = await db.grants();
+    const have = new Set(grants.map((g) => `${g.player}|${g.item}`));
     const todo = Object.entries(inventory).filter(([player]) => playerSet.has(player)).flatMap(([player, list]) => list.filter((g) => g.week !== null && !have.has(`${player}|${g.item}`)).map((g) => ({ player, ...g })))
       .sort((a, b) => a.week.localeCompare(b.week) || a.player.localeCompare(b.player) || catalogIndex.get(a.item) - catalogIndex.get(b.item));
     let granted = 0;
@@ -98,19 +99,26 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
       const result = await runAction(db, registry, { actor: SYSTEM, type: 'grant', key: `grant:${g.player}:${g.item}`, payload: { ...g, launchWeek: launchWeekNow() } }, { now: now(), players: playerSet });
       if (result.event && !result.duplicate) granted += 1;
     }
-    await trophyPass(playerIds());
+    await trophyPass(playerIds(), grants.concat(todo));
     lastPass = Date.now();
     return { granted };
   }
   // Every earned trophy that was never placed in its owner's home is placed (one 'home.trophies' event each, key
   // trophy:<player>:<trophy>, so a second pass places nothing twice). A trophy the owner put away is never put back.
-  async function trophyPass(players) {
+  async function trophyPass(players, grants) {
+    const byPlayer = new Map();
+    for (const g of grants) {
+      if (!byPlayer.has(g.player)) byPlayer.set(g.player, []);
+      byPlayer.get(g.player).push(g);
+    }
+    const homes = new Map((players.length === 1 ? [await db.home(players[0])].filter(Boolean) : await db.homes())
+      .map((h) => [h.player, h]));
     let placed = 0;
     for (const player of players) {
-      const { earned } = await holdingsOf(db, player);
-      const state = await db.home(player);
+      const earned = trophiesOf(byPlayer.get(player));
+      const state = homes.get(player);
       const ever = new Set([...(state?.placed ?? []), ...(state?.home.objects ?? []).filter((o) => o.kind === 'trophy').map((o) => o.ref)]);
-      for (const trophy of TROPHIES.map((t) => t.id).filter((id) => earned.includes(id) && !ever.has(id))) {
+      for (const trophy of earned.filter((id) => !ever.has(id))) {
         const result = await runAction(db, registry, { actor: SYSTEM, type: 'home.trophies', key: `trophy:${player}:${trophy}`, payload: { player, trophy } }, { now: now(), players: playerSet });
         if (result.event && !result.duplicate) placed += 1;
       }
@@ -120,8 +128,12 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
   const refreshGrants = () => serial(grantPass);
   async function ensureFresh() {
     if (Date.now() - lastPass < freshMs) return;
-    passing ??= refreshGrants().catch((error) => { lastPass = Date.now(); log('ranked_game_grants_failed', { error: error.message }); }).finally(() => { passing = null; });
-    await passing;
+    // An empty install needs its first inventory. A persisted inventory can be served
+    // while one shared refresh runs; its new game version invalidates stale readers.
+    readable ??= db.hasGrants().catch(() => false); // on probe failure use the guarded initial refresh
+    const staleAvailable = await readable;
+    passing ??= refreshGrants().catch((error) => { lastPass = Date.now(); log('ranked_game_grants_failed', { error: error.message }); }).finally(() => { passing = null; readable = null; });
+    if (!staleAvailable) await passing;
   }
   async function state(me = null) {
     await seeded;
@@ -129,7 +141,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
     const [grants, choices, seen, appearances, portraits, locations] = await Promise.all([db.grants(), db.choices(), me ? db.seen(me) : [], db.appearances(), db.portraits(), db.locations()]);
     return gameState({ launchWeek: launchWeekNow(), version, me, grants, choices, seen, appearances, portraits, locations, ids: playerIds() });
   }
-  const settle = (owner) => serial(() => trophyPass([owner]));
+  const settle = (owner) => serial(async () => trophyPass([owner], await db.grants()));
   async function home(owner, me = null) {
     const gameVersion = await db.head();
     const [state, guestbook, { earned }] = await Promise.all([db.home(owner), db.guestbook(owner, { limit: GUESTBOOK.shown }), holdingsOf(db, owner)]);

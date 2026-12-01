@@ -4,13 +4,13 @@ export function createLiveClient({
   enabled = true, fetchFn = (...args) => fetch(...args), EventSource: Source = globalThis.EventSource,
   page = globalThis, document: doc = globalThis.document,
   setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
-  pollMs = 20000, reconnectMs = 60000, requestMs = 12000,
+  jitterMs = page.window === page ? 400 : 0, pollMs = 20000, reconnectMs = 60000, requestMs = 12000,
   onBoard = async () => {}, onGame = async () => {}, onActivity = async () => {}, onStatus = () => {},
 } = {}) {
   if (!enabled) return { stop() {} };
   const consumers = { boardVersion: onBoard, gameVersion: onGame, activityVersion: onActivity };
   const seen = {}, pending = {};
-  let source = null, timer = null, retrySource = false, retryTicks = 0;
+  let source = null, timer = null, jitterTimer = null, retrySource = false, retryTicks = 0;
   let stopped = false, suspended = false, generation = 0, checking = null, applying = null, abort = null;
   const visible = () => !stopped && !suspended && doc?.visibilityState !== 'hidden';
   const status = (state) => { if (visible()) onStatus(state); };
@@ -42,12 +42,16 @@ export function createLiveClient({
     })().finally(() => { applying = null; });
     return applying;
   }
-  function accept(tuple) {
+  function accept(tuple, jitter = false) {
     if (!tuple || !Object.keys(consumers).every((key) => typeof tuple[key] === 'string' && tuple[key].length > 0)) {
       status('unavailable'); return;
     }
     for (const key of Object.keys(consumers)) pending[key] = tuple[key];
     status(source ? 'live' : 'polling');
+    if (jitter && jitterMs > 0) {
+      if (jitterTimer === null) jitterTimer = later(() => { jitterTimer = null; void apply(); }, Math.random() * jitterMs);
+      return;
+    }
     return apply();
   }
   function connect() {
@@ -57,7 +61,7 @@ export function createLiveClient({
       source = current;
       current.addEventListener('invalidate', (event) => {
         if (source !== current || !visible()) return;
-        try { accept(JSON.parse(event.data)); } catch { status('unavailable'); }
+        try { accept(JSON.parse(event.data), true); } catch { status('unavailable'); }
       });
       current.onopen = () => { if (source === current) { retrySource = false; status('live'); } };
       current.onerror = () => {
@@ -93,6 +97,8 @@ export function createLiveClient({
     schedule();
   }
   function pause() {
+    if (jitterTimer !== null) cancel(jitterTimer);
+    jitterTimer = null;
     generation++; close(); clearTimer(); abort?.abort();
   }
   function resume() {

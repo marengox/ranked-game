@@ -29,6 +29,7 @@ export class MemoryGameStore {
   async countEvents({ actor, type, week }) { return this.s.events.filter((e) => e.actor === actor && e.type === type && e.week === week).length; }
   async events({ since = 0, limit = 1000 } = {}) { return this.s.events.filter((e) => e.version > since).slice(0, limit).map((e) => structuredClone(e)); }
 
+  async hasGrants() { return this.s.grants.size > 0; }
   async hasGrant(player, item) { return this.s.grants.has(`${player}|${item}`); }
   async grants() {
     return [...this.s.grants.values()].sort((a, b) => a.week.localeCompare(b.week) || a.player.localeCompare(b.player) || a.item.localeCompare(b.item)).map((g) => ({ ...g }));
@@ -59,6 +60,7 @@ export class MemoryGameStore {
   async portrait(player) { const p = this.s.portraits.get(player); return p ? { ...p, png: Buffer.from(p.png) } : null; }
   async setPortrait({ player, look, png, sha, version }) { this.s.portraits.set(player, { player, look, sha, png: Buffer.from(png), version }); }
 
+  async homes() { return structuredClone([...this.s.homes.values()]); }
   async home(player) { const h = this.s.homes.get(player); return h ? structuredClone(h) : null; }
   async homeVersion(player) { return this.s.homes.get(player)?.version ?? 0; }
   async setHome({ player, home, placed, version }) { this.s.homes.set(player, { player, home: structuredClone(home), placed: [...placed], version }); }

@@ -65,27 +65,27 @@ export function createProcessing({ store, game = null, feed = null, handlers = {
     if (publishing) return publishing;
     publishing = (async () => {
       await initialize();
-      for (;;) {
-        if (closed) return;
-        const at = stamp(now);
-        const { rows } = await store.query(`UPDATE processing_head SET lease_owner=$1, lease_until=$2
-          WHERE id=1 AND board_version > published_version
-          AND (lease_owner IS NULL OR lease_until < $3)
-          RETURNING board_version::text AS version`, [owner, new Date(+new Date(at) + leaseMs), at]);
-        if (!rows.length) return;
-        const version = rows[0].version;
-        try {
-          await timed(log, 'grants', version, () => game?.refreshGrants());
-          // Freeze message payloads before acknowledging publication. Sending is a different worker.
-          await timed(log, 'materialize', version, () => feed?.materialize?.({ now: now() }));
-          await store.query(`UPDATE processing_head SET published_version=GREATEST(published_version,$2),
-            lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1`, [owner, version]);
-          log('ranked_published', { version });
-        } catch (error) {
-          await store.query('UPDATE processing_head SET lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1', [owner]);
-          log('ranked_publication_failed', { error: error.message });
-          return; // durable head remains dirty; next tick retries
-        }
+      // Claim one watermark per poll. Concurrent writes stay dirty for the next
+      // cycle instead of triggering a back-to-back full materialization.
+      if (closed) return;
+      const at = stamp(now);
+      const { rows } = await store.query(`UPDATE processing_head SET lease_owner=$1, lease_until=$2
+        WHERE id=1 AND board_version > published_version
+        AND (lease_owner IS NULL OR lease_until < $3)
+        RETURNING board_version::text AS version`, [owner, new Date(+new Date(at) + leaseMs), at]);
+      if (!rows.length) return;
+      const version = rows[0].version;
+      try {
+        await timed(log, 'grants', version, () => game?.refreshGrants());
+        // Freeze message payloads before acknowledging publication. Sending is a different worker.
+        await timed(log, 'materialize', version, () => feed?.materialize?.({ now: now() }));
+        await store.query(`UPDATE processing_head SET published_version=GREATEST(published_version,$2),
+          lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1`, [owner, version]);
+        log('ranked_published', { version });
+      } catch (error) {
+        await store.query('UPDATE processing_head SET lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1', [owner]);
+        log('ranked_publication_failed', { error: error.message });
+        return; // durable head remains dirty; next tick retries
       }
     })().finally(() => { publishing = null; });
     return publishing;
