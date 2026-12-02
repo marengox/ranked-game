@@ -18,7 +18,7 @@ export default function Login() {
   useEffect(() => { api('/api/auth/options').then(setOptions).catch(() => setOptions({ providers: [] })); }, []);
   if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/me'} replace />;
   if (!options || user === undefined) return <Loading />;
-  if (options.setupComplete === false) return <Navigate to="/" replace />;
+  if (options.setupComplete === false && !error) return <Navigate to="/" replace />;
 
   const devSignIn = async (e) => {
     e.preventDefault();

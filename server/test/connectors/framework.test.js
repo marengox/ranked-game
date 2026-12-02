@@ -239,7 +239,7 @@ test('per-user OAuth: connect, encrypted tokens, refresh, actions, disconnect', 
   assert.match((await cleo.get(`/connect/oauthdemo/callback?code=good-code&state=wrong`)).location, /error=state_mismatch/);
   const again = new URL((await cleo.get('/connect/oauthdemo')).location).searchParams.get('state');
   r = await cleo.get(`/connect/oauthdemo/callback?code=good-code&state=${again}`);
-  assert.equal(r.location, '/me?connected=oauthdemo');
+  assert.equal(r.location, '/me/connections?connected=oauthdemo');
   assert.notEqual(state, again);
 
   const stored = (await app.db.query("SELECT tokens, external_id, email, scopes FROM connections WHERE connector = 'oauthdemo'")).rows[0];

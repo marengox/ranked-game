@@ -7,6 +7,7 @@ import { BrandMark, useBranding } from './branding.jsx';
 import Setup from './pages/Setup.jsx';
 import Login from './pages/Login.jsx';
 import Me from './pages/Me.jsx';
+import Connections from './pages/Connections.jsx';
 import AdminLayout from './pages/admin/AdminLayout.jsx';
 import Overview from './pages/admin/Overview.jsx';
 import Company from './pages/admin/Company.jsx';
@@ -64,6 +65,7 @@ export default function App() {
       <Route path="/setup" element={<Setup />} />
       <Route path="/login" element={<Login />} />
       <Route path="/me" element={<RequireUser><Me /></RequireUser>} />
+      <Route path="/me/connections" element={<RequireUser><Connections /></RequireUser>} />
       <Route path="/admin" element={<RequireUser admin><AdminLayout /></RequireUser>}>
         <Route index element={<Overview />} />
         <Route path="company" element={<Company />} />

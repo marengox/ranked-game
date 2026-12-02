@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api.js';
 import { Button, Card, Copy, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
 
@@ -152,7 +152,7 @@ function ConnectorCard({ connector: c, players, onSaved }) {
             setHandle(''); toast('Account linked');
           });
         }}>
-          <Field label="Link a player account" hint="Confirm who owns the account before assigning scoring credit.">
+          <Field label="Link an account for a player (admin)" hint="Members link their own on their Connections page. Use this only when you have confirmed who owns the account.">
             <select value={player} onChange={(e) => setPlayer(e.target.value)}>
               <option value="">Select a player</option>
               {players.filter((p) => p.userId).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -186,8 +186,13 @@ export default function Connectors() {
     <div className="stack">
       <header className="page-head">
         <h1>Connectors</h1>
-        <p className="muted">Where work comes from. Turn a connector on, give it credentials, and test it. Connectors only read.</p>
+        <p className="muted">Where work comes from, for the whole team. Turn a connector on, give it credentials, and test it. Connectors only read.</p>
       </header>
+      <div className="note">
+        <p>Each member links their own accounts (their GitHub login, their mailbox, their handles) on their Connections page. Share this link:</p>
+        <Copy value={`${window.location.origin}/me/connections`} />
+        <p className="small"><Link to="/me/connections">Link your own accounts</Link></p>
+      </div>
       {setup && <div className="note">Guided setup finished for {setup}. Check the settings below, then Test.</div>}
       {failed && <div className="note note-error">Guided setup did not finish ({failed}). Try again or fill in the settings by hand.</div>}
       {data.connectors.length === 0 && <p className="muted">No connectors are installed.</p>}

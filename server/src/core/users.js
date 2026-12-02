@@ -12,6 +12,20 @@ const STATUSES = ['active', 'disabled'];
 
 export const normalizeEmail = (email) => String(email ?? '').trim().toLowerCase();
 
+// Adds a verified identity to a signed-in user (a member who signed in with Google verifies their GitHub account, so the
+// connectors can trust the login). Refused when the account already belongs to someone else. Returns { ok } or { denied }.
+export async function attachIdentity(db, user, { provider, subject, email = null }) {
+  return db.tx(async (t) => {
+    const owner = (await t.query('SELECT user_id FROM identities WHERE provider = $1 AND subject = $2', [provider, subject])).rows[0];
+    if (owner && owner.user_id !== user.id) return { denied: 'already_connected' };
+    if (!owner) {
+      await t.query('INSERT INTO identities (provider, subject, user_id, email) VALUES ($1, $2, $3, $4)', [provider, subject, user.id, email ? normalizeEmail(email) : null]);
+      await audit(t, user, 'identity.verified', user.email, { provider });
+    }
+    return { ok: true };
+  });
+}
+
 // Signs a verified identity in. Returns { user } or { denied: 'not_invited' | 'disabled' | 'setup_link_invalid' }.
 export async function signIn(db, { provider, subject, email, name = null, avatarUrl = null }, { setupToken = null } = {}) {
   email = normalizeEmail(email);

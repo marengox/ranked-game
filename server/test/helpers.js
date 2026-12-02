@@ -27,6 +27,8 @@ export function fakeProviders(people) {
     const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     if (u.pathname === '/token' || u.pathname === '/login/oauth/access_token') {
       const code = new URLSearchParams(String(init.body)).get('code');
+      // a secret that does not belong to the client, as Google answers it
+      if (new URLSearchParams(String(init.body)).get('client_secret') === 'GOCSPX-mistyped') return json(401, { error: 'invalid_client', error_description: 'The provided client secret is invalid.' });
       return people[code] ? json(200, { access_token: code, token_type: 'bearer' }) : json(400, { error: 'bad_verification_code' });
     }
     const token = String(init.headers?.Authorization ?? '').replace('Bearer ', '');

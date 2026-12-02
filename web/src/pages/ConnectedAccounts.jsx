@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Badge, Button, Card, ErrorNote, Loading, useResource, useToast } from '../ui.jsx';
@@ -10,6 +10,7 @@ const CONNECT_ERRORS = {
   connector_unavailable: 'That connector is not available.',
   connector_not_configured: 'Your admin has not finished setting up this connector yet.',
   already_connected: 'That account is already connected by someone else.',
+  no_verified_email: 'That account has no verified email address.',
   provider_error: 'The provider returned an error. Try again, or ask your admin to check the connector.',
   expired: 'The connection expired. Connect again.',
 };
@@ -30,7 +31,11 @@ function IdentityForm({ c, onDone }) {
         <input aria-label={c.fieldLabel} value={value} placeholder={c.placeholder || c.fieldLabel} onChange={(e) => setValue(e.target.value)} />
         <Button type="submit" kind="secondary" busy={busy === 'value'} disabled={!value.trim()}>Link</Button>
       </div>}
-      {!c.manualLink && !c.fromSignIn && <p className="muted small">Ask your admin to link your handle on the Connectors page.</p>}
+      {c.verify && <div className="stack-tight">
+        <div><a className="btn btn-secondary" href={`/auth/login/${c.verify}?link=1`}>Verify with {c.label}</a></div>
+        <span className="muted small">Sign in to {c.label} once to prove the account is yours; it is linked here straight after.</span>
+      </div>}
+      {!c.manualLink && !c.fromSignIn && !c.verify && <p className="muted small">Ask your admin to link your handle on the Connectors page.</p>}
       {c.fromSignIn && <div><Button type="button" kind="ghost" busy={busy === 'signin'} onClick={() => link({ fromSignIn: true }, 'signin')}>Use the {c.label} account I sign in with</Button></div>}
       {error && <span className="field-error">{error.fields?.value || error.fields?.fromSignIn || error.message}</span>}
     </form>
@@ -49,6 +54,18 @@ export default function ConnectedAccounts({ productName }) {
   };
   const failed = params.get('error');
   const connected = params.get('connected');
+  // Back from verifying an account (/auth/login/<provider>?link=1): link it to that provider's connector once.
+  const verified = params.get('verified');
+  const linkedOnce = useRef(false);
+  useEffect(() => {
+    if (!verified || !data || linkedOnce.current) return;
+    const c = data.connections.find((x) => x.kind === 'identity' && x.fromSignIn === verified && !x.connection);
+    if (!c) return;
+    linkedOnce.current = true;
+    api(`/api/me/connections/${c.id}`, { method: 'POST', body: { fromSignIn: true } })
+      .then((next) => { set(next); toast(`${c.label} linked`); })
+      .catch((err) => toast(err.message, 'error'));
+  }, [verified, data, set, toast]);
   return (
     <Card title="Connected accounts" description={`Connect the accounts your work happens in. ${productName} only reads; you can disconnect at any time.`}>
       {connected && <div className="note">Connected.</div>}

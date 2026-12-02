@@ -10,6 +10,8 @@ export default function Setup() {
   const { branding } = useBranding();
   const [params] = useSearchParams();
   const token = params.get('token') || '';
+  // A failed sign-in from the admin step comes back here (server/src/api/auth.js) with ?error=.
+  const signInError = params.get('error');
   const [status, setStatus] = useState(null);
   const [current, setCurrent] = useState(null);
   const [error, setError] = useState(null);
@@ -24,7 +26,8 @@ export default function Setup() {
         if (!token) throw new ApiError(403, { message: SIGN_IN_ERRORS.setup_link_invalid });
         const check = await api('/api/setup/check', { method: 'POST', body: { token } });
         setCurrent(check);
-        if (check.company.name) setStep(Object.values(check.login).some((l) => l.enabled && l.secretSet) ? 2 : 1);
+        // A rejected client means the saved credentials are wrong: open the sign-in step to fix them.
+        if (check.company.name) setStep(signInError === 'client_rejected' || !Object.values(check.login).some((l) => l.enabled && l.secretSet) ? 1 : 2);
       } catch (e) {
         setError(e);
       }
@@ -64,6 +67,7 @@ export default function Setup() {
             </li>
           ))}
         </ol>
+        {signInError && <div className="note note-error">Sign-in did not finish. {SIGN_IN_ERRORS[signInError] || 'Try again.'}</div>}
         {step === 0 && <CompanyStep token={token} initial={current.company} onDone={(company) => { setCurrent({ ...current, company }); setStep(1); }} />}
         {step === 1 && <LoginStep token={token} status={status} initial={current.login} onDone={(provider, signInUrl) => { setCurrent({ ...current, provider, signInUrl }); setStep(2); }} />}
         {step === 2 && <AdminStep token={token} status={status} current={current} />}

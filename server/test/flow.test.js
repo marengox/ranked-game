@@ -11,6 +11,7 @@ const PEOPLE = {
   carl: googlePerson('carl@acme.com', 'Carl'),
   unverified: { google: { sub: 'u1', email: 'x@acme.com', email_verified: false } },
   bo: githubPerson('bo@acme.com', 'bo-dev', 4242),
+  carlgh: githubPerson('carl@personal.dev', 'carl-gh', 5151),
 };
 
 test('first run to a working team', async (t) => {
@@ -46,7 +47,14 @@ test('first run to a working team', async (t) => {
   assert.equal(authUrl.searchParams.get('client_id'), 'gid.apps.googleusercontent.com');
   assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
   assert.equal(authUrl.searchParams.get('redirect_uri'), `${app.base}/auth/callback/google`);
-  assert.equal((await admin.get('/auth/callback/google?code=ana&state=forged')).location, '/login?error=state_mismatch');
+  assert.equal((await admin.get('/auth/callback/google?code=ana&state=forged')).location, `/setup?token=${token}&error=state_mismatch`);
+
+  // A rejected client secret during setup returns to the wizard with the link and the reason, not to /login (which
+  // would send an unfinished install to the landing page); the link still works and the secret can be fixed.
+  assert.equal((await admin.post('/api/setup/login', { token, provider: 'google', clientId: 'gid.apps.googleusercontent.com', clientSecret: 'GOCSPX-mistyped' })).status, 200);
+  assert.equal((await admin.oauth(`/auth/login/google?setup=${token}`, 'ana')).location, `/setup?token=${token}&error=client_rejected`);
+  assert.equal((await admin.post('/api/setup/check', { token })).data.ok, true);
+  assert.equal((await admin.post('/api/setup/login', { token, provider: 'google', clientId: 'gid.apps.googleusercontent.com', clientSecret: 'GOCSPX-supersecret' })).status, 200);
 
   // Signing in through the setup link makes Ana admin and completes setup.
   r = await admin.oauth(`/auth/login/google?setup=${token}`, 'ana');
@@ -96,6 +104,15 @@ test('first run to a working team', async (t) => {
   await admin.patch('/api/admin/settings', { values: { 'access.allowedDomains': ['acme.com'] } });
   const carl = app.client();
   assert.equal((await carl.oauth('/auth/login/google', 'carl')).location, '/me');
+
+  // A member who signed in with Google verifies their GitHub account (to link it to the GitHub connector): it joins
+  // their identities without switching sessions. Only when signed in, and never an account someone else holds.
+  assert.equal((await anon.get('/auth/login/github?link=1')).location, '/login?next=%2Fme%2Fconnections');
+  assert.equal((await carl.oauth('/auth/login/github?link=1', 'carlgh')).location, '/me/connections?verified=github');
+  assert.equal((await carl.get('/api/me')).data.user.email, 'carl@acme.com');
+  assert.deepEqual((await carl.get('/api/me')).data.signIns.map((s) => s.provider).sort(), ['github', 'google']);
+  assert.equal((await carl.oauth('/auth/login/github?link=1', 'bo')).location, '/me/connections?error=already_connected');
+  assert.equal((await carl.oauth('/auth/login/github?link=1', 'carlgh')).location, '/me/connections?verified=github', 'verifying again is harmless');
 
   // There is always an active admin.
   let members = (await admin.get('/api/admin/members')).data;

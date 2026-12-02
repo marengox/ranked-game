@@ -5,6 +5,7 @@ import { HttpError, cookie, readBody, SECURITY_HEADERS } from '../http/util.js';
 import { readSettings, updateSettings, ValidationError } from '../core/settings.js';
 import { listSecrets, putSecret, deleteSecret } from '../core/secrets.js';
 import { readSession, SESSION_COOKIE } from '../core/sessions.js';
+import { providerCredentials } from '../auth/providers.js';
 import { audit } from '../core/audit.js';
 import { engineFor } from '../engine/service.js';
 import { loadConnectors, getConnector, settingKey, enabledKey } from '../connectors/registry.js';
@@ -123,6 +124,8 @@ const meView = async (ctx) => {
       provider: u.provider ?? c.label, field: u.field ?? null, fieldLabel: u.label ?? null, placeholder: u.placeholder ?? '',
       manualLink: u.kind === 'identity' && ctx.user.role === 'admin',
       fromSignIn: u.kind === 'identity' && u.fromSignIn && signIns.has(u.fromSignIn) ? u.fromSignIn : null,
+      // Not signed in with that provider yet: verify the account there (/auth/login/<provider>?link=1), when it has a client.
+      verify: u.kind === 'identity' && u.fromSignIn && !signIns.has(u.fromSignIn) && (await providerCredentials(ctx.db, ctx.keys, u.fromSignIn)) ? u.fromSignIn : null,
       scopes: u.kind === 'oauth' ? await oauthScopes(c, cctx) : [],
       ready: u.kind === 'oauth' ? Boolean(await oauthClient(c, cctx)) : true,
       privacy: u.privacy ?? null,
@@ -266,10 +269,10 @@ export const connectorRoutes = [
       if (!user) return ctx.redirect(`/login?next=${encodeURIComponent(`/connect/${ctx.params.id}`)}`);
       const connector = await getConnector(ctx.params.id);
       const settings = await readSettings(ctx.db);
-      if (!connector || connector.user?.kind !== 'oauth' || settings[enabledKey(connector.id)] !== true) return ctx.redirect('/me?error=connector_unavailable');
+      if (!connector || connector.user?.kind !== 'oauth' || settings[enabledKey(connector.id)] !== true) return ctx.redirect('/me/connections?error=connector_unavailable');
       const cctx = await engineOf(ctx).connectors.contextFor(connector);
       const client = await oauthClient(connector, cctx);
-      if (!client) return ctx.redirect('/me?error=connector_not_configured');
+      if (!client) return ctx.redirect('/me/connections?error=connector_not_configured');
       const scopes = await oauthScopes(connector, cctx);
       const { url, state, verifier } = authorizeUrl(connector.user, { clientId: client.clientId, redirectUri: cctx.callbackUrl, scopes });
       ctx.setCookie(cookie(STATE_COOKIE, ctx.keys.sign({ id: connector.id, state, verifier, user: user.id, scopes }, STATE_TTL_MS), { maxAgeMs: STATE_TTL_MS, path: '/connect', secure: ctx.config.secure }));
@@ -281,7 +284,7 @@ export const connectorRoutes = [
     async handler(ctx) {
       const fail = (code) => {
         ctx.setCookie(cookie(STATE_COOKIE, '', { maxAgeMs: 0, path: '/connect', secure: ctx.config.secure }));
-        return ctx.redirect(`/me?error=${encodeURIComponent(code)}&connector=${encodeURIComponent(ctx.params.id)}`);
+        return ctx.redirect(`/me/connections?error=${encodeURIComponent(code)}&connector=${encodeURIComponent(ctx.params.id)}`);
       };
       const user = await currentUser(ctx);
       if (!user) return ctx.redirect('/login');
@@ -305,7 +308,7 @@ export const connectorRoutes = [
         return fail(error instanceof ConnectError ? error.code : error instanceof Conflict ? 'already_connected' : 'provider_error');
       }
       ctx.setCookie(cookie(STATE_COOKIE, '', { maxAgeMs: 0, path: '/connect', secure: ctx.config.secure }));
-      return ctx.redirect(`/me?connected=${encodeURIComponent(connector.id)}`);
+      return ctx.redirect(`/me/connections?connected=${encodeURIComponent(connector.id)}`);
     },
   },
 

@@ -1,4 +1,4 @@
-import { NavLink, Outlet, Link } from 'react-router-dom';
+import { NavLink, Outlet } from 'react-router-dom';
 import { useSession } from '../../session.jsx';
 import { Button } from '../../ui.jsx';
 import { BrandMark, useBranding } from '../../branding.jsx';
@@ -38,7 +38,8 @@ export default function AdminLayout() {
           <div className="world">World: <b>{world.name}</b></div>
           <div className="small"><strong>{user.name || user.email}</strong></div>
           <div className="row">
-            <Link className="btn btn-ghost btn-sm" to="/me">My account</Link>
+            <NavLink className="btn btn-ghost btn-sm" to="/me" end>Profile</NavLink>
+            <NavLink className="btn btn-ghost btn-sm" to="/me/connections">My connections</NavLink>
             <Button kind="ghost" className="btn btn-ghost btn-sm" onClick={signOut}>Sign out</Button>
           </div>
         </div>

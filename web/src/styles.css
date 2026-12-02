@@ -233,6 +233,11 @@ label.check input { width: 18px; }
 
 /* a player's own page */
 .page-narrow { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; display: flex; flex-direction: column; gap: 20px; }
+/* the member's tabs (Profile / Connections), as the game's tools-panel tabs */
+.subnav { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 2px solid var(--line); padding-bottom: 8px; }
+.subnav a { font: 9px/1 var(--f-head); padding: 10px 16px; border: 2px solid var(--line); color: var(--muted); text-decoration: none !important; }
+.subnav a:hover { color: var(--text); border-color: var(--text); }
+.subnav a.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 4px 0; }
 
 .toasts { position: fixed; bottom: 20px; right: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }

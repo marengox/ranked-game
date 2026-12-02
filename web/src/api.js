@@ -27,5 +27,6 @@ export const SIGN_IN_ERRORS = {
   cancelled: 'Sign-in was cancelled.',
   provider_unavailable: 'That sign-in method is not available.',
   provider_error: 'The sign-in provider returned an error. Check the client ID, secret and callback URL.',
+  client_rejected: 'The sign-in provider rejected the client ID and secret. Paste the client secret again (or create a new one) and make sure it belongs to this client ID.',
   setup_link_invalid: 'This setup link is invalid, used or expired. Run "npm run setup-link" on the server for a new one.',
 };

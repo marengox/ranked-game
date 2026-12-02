@@ -12,7 +12,9 @@ export class OAuthError extends Error {
 
 async function readJson(response, what) {
   const body = await response.json().catch(() => null);
-  if (!response.ok || !body) throw new OAuthError('provider_error', `${what} failed (${response.status})`);
+  // invalid_client: the provider does not accept this client ID and secret pair (a mistyped or rotated secret).
+  if (body?.error === 'invalid_client') throw new OAuthError('client_rejected', `${what} failed (${response.status}): invalid_client${body.error_description ? ` (${body.error_description})` : ''}`);
+  if (!response.ok || !body) throw new OAuthError('provider_error', `${what} failed (${response.status})${body?.error ? `: ${body.error}` : ''}`);
   return body;
 }
 
