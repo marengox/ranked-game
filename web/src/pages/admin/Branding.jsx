@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../../api.js';
-import { accentVars, BrandMark, contrast, useBranding } from '../../branding.jsx';
+import { accentVars, BrandMark, contrast, DEFAULT_BRANDING, useBranding } from '../../branding.jsx';
 import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
 
 const TYPE_BY_EXT = { png: 'image/png', svg: 'image/svg+xml', ico: 'image/x-icon', webp: 'image/webp' };
@@ -125,6 +125,8 @@ export default function Branding() {
   const valid = HEX.test(form.accentColor);
   const onWhite = valid ? contrast(form.accentColor, '#ffffff') : 0;
   const onDark = valid ? contrast(form.accentColor, DARK_PANEL) : 0;
+  // The default accent is not a colour of its own: the dashboards and the game wear the season's palette.
+  const seasonal = form.accentColor.toLowerCase() === DEFAULT_BRANDING.accentColor;
   const logoUrl = data.branding.logoUrl;
   return (
     <div className="stack-lg">
@@ -139,19 +141,22 @@ export default function Branding() {
               <Field label="Product name" hint="Shown in the page title, the sign-in page and the dashboards." error={f['branding.productName']}>
                 <input value={form.productName} maxLength={40} onChange={(e) => setForm({ ...form, productName: e.target.value })} />
               </Field>
-              <Field label="Accent colour" hint="Buttons, links and the brand mark." error={f['branding.accentColor'] || (!valid ? 'Use a colour like #4f46e5' : null)}>
+              <Field label="Accent colour" hint="Buttons, links and the brand mark. #4f46e5 (the default) follows the season." error={f['branding.accentColor'] || (!valid ? 'Use a colour like #4f46e5' : null)}>
                 <div className="color-input">
                   <input type="color" value={valid ? form.accentColor : '#4f46e5'} onChange={(e) => setForm({ ...form, accentColor: e.target.value })} aria-label="Pick accent colour" />
                   <input value={form.accentColor} maxLength={7} onChange={(e) => setForm({ ...form, accentColor: e.target.value.trim() })} />
                 </div>
               </Field>
             </div>
-            {valid && onWhite < 4.5 && <div className="note note-warn">White text on this colour is hard to read (contrast {onWhite.toFixed(1)}:1, aim for 4.5:1). Pick a darker shade.</div>}
-            {valid && onDark < 3 && <div className="note note-warn">This colour is hard to see on dark backgrounds (contrast {onDark.toFixed(1)}:1, aim for 3:1). People using dark mode may struggle.</div>}
-            <div className="grid-2">
-              <Preview color={form.accentColor} productName={form.productName} logoUrl={logoUrl} />
-              <Preview color={form.accentColor} productName={form.productName} logoUrl={logoUrl} dark />
-            </div>
+            {seasonal && <div className="note">Using each season's own colours, like the game. Pick another colour to brand buttons and links with it instead.</div>}
+            {valid && !seasonal && onWhite < 4.5 && <div className="note note-warn">White text on this colour is hard to read (contrast {onWhite.toFixed(1)}:1, aim for 4.5:1). Pick a darker shade.</div>}
+            {valid && !seasonal && onDark < 3 && <div className="note note-warn">This colour is hard to see on dark backgrounds (contrast {onDark.toFixed(1)}:1, aim for 3:1). People using dark mode may struggle.</div>}
+            {!seasonal && (
+              <div className="grid-2">
+                <Preview color={form.accentColor} productName={form.productName} logoUrl={logoUrl} />
+                <Preview color={form.accentColor} productName={form.productName} logoUrl={logoUrl} dark />
+              </div>
+            )}
             {saveError && !Object.keys(f).length && <ErrorNote error={saveError} />}
             <div className="row-end"><Button busy={busy} disabled={!valid}>Save changes</Button></div>
           </div>

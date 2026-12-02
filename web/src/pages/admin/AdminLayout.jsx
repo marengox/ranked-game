@@ -2,6 +2,7 @@ import { NavLink, Outlet, Link } from 'react-router-dom';
 import { useSession } from '../../session.jsx';
 import { Button } from '../../ui.jsx';
 import { BrandMark, useBranding } from '../../branding.jsx';
+import { WORLDS, worldOfDate } from '../../theme.js';
 
 const NAV = [
   { to: '/admin', label: 'Overview', end: true },
@@ -24,14 +25,17 @@ const NAV = [
 export default function AdminLayout() {
   const { user, signOut } = useSession();
   const { branding } = useBranding();
+  const world = WORLDS[document.documentElement.dataset.art] ?? WORLDS[worldOfDate()];
   return (
     <div className="admin">
       <aside className="sidebar">
         <div className="brand"><BrandMark small /> {branding.productName} <span className="badge badge-neutral">Admin</span></div>
+        <a className="btn btn-primary btn-play" href="/play/">Play</a>
         <nav>
           {NAV.map((n) => <NavLink key={n.to} to={n.to} end={n.end} className="nav-link">{n.label}</NavLink>)}
         </nav>
         <div className="sidebar-foot">
+          <div className="world">World: <b>{world.name}</b></div>
           <div className="small"><strong>{user.name || user.email}</strong></div>
           <div className="row">
             <Link className="btn btn-ghost btn-sm" to="/me">My account</Link>

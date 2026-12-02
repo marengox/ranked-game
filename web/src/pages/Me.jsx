@@ -13,6 +13,7 @@ export default function Me() {
       <header className="topbar">
         <div className="brand"><BrandMark small /> {branding.productName}</div>
         <div className="row">
+          <a className="btn btn-primary btn-play" href="/play/">Play</a>
           {user.role === 'admin' && <Link className="btn btn-ghost" to="/admin">Admin</Link>}
           <Button kind="ghost" onClick={signOut}>Sign out</Button>
         </div>

@@ -10,16 +10,16 @@ export const DEFAULT_BRANDING = Object.freeze({
 const BrandingContext = createContext({ branding: DEFAULT_BRANDING, refresh: async () => {} });
 export const useBranding = () => useContext(BrandingContext);
 
-// Inline style for an element (or the page) that should use this accent. --accent-soft is a tint of the accent over
-// the panel colour, so it follows light and dark mode.
-export const accentVars = (color) => ({ '--accent': color, '--accent-soft': `color-mix(in srgb, ${color} 14%, var(--panel))` });
+// Inline style for an element (or the page) that should use this accent instead of the season's (the game's palette,
+// see theme.js). --accent-soft is a tint of the accent over the panel colour, so it follows light and dark mode; text
+// on a custom accent is white (the Branding page checks that contrast).
+export const accentVars = (color) => ({ '--accent': color, '--accent-soft': `color-mix(in srgb, ${color} 16%, var(--surface))`, '--on-accent': '#fff' });
 
 function apply(branding) {
   const root = document.documentElement.style;
   if (branding.accentColor.toLowerCase() === DEFAULT_BRANDING.accentColor) {
-    // The stylesheet has tuned light and dark values for the default accent.
-    root.removeProperty('--accent');
-    root.removeProperty('--accent-soft');
+    // The default accent means "the season's": the game's palette (theme.js) has tuned light and dark values.
+    for (const k of Object.keys(accentVars(branding.accentColor))) root.removeProperty(k);
   } else {
     for (const [k, v] of Object.entries(accentVars(branding.accentColor))) root.setProperty(k, v);
   }
