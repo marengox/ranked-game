@@ -17,12 +17,22 @@
 import { esc, UP, fmt, $$ } from './dom.js';
 import { svg } from '../pixel/engine.js';
 import { gem } from '../assets/icons/index.js';
+import { spotlight } from '../data/stage-roster.js';
 
 export const chartHTML = (cls = '') => `<div class="pchart ${cls}"></div>`;
 export const sparkHTML = (id, cls = '') => `<div class="pspark ${cls}" data-id="${esc(id)}"></div>`;
 
-// The colour key for the chart's header row: a dot in each player's line colour and the name, tiny.
-export const keyHTML = (ch) => '<span class="pc-key">' + (ch?.series ?? []).map((sr) => '<span data-id="' + esc(sr.id) + '"><i style="background:var(--p-' + esc(sr.id) + ')"></i>' + esc(UP(sr.name)) + '</span>').join('') + '</span>';
+// The season chart draws at most CHART_LINES players: the top of the standings plus the viewer (src/data/stage-roster.js);
+// more lines than that are an unreadable tangle and an unbounded key. hidden: how many players were left out.
+export const CHART_LINES = 5;
+export function seasonChart(ch, me) {
+  if (!ch) return ch;
+  const series = spotlight(ch.series ?? [], { me, limit: CHART_LINES });
+  return { ...ch, series, hidden: (ch.series?.length ?? 0) - series.length };
+}
+// The colour key for the chart's header row: a dot in each player's line colour and the name, tiny; "+N" when players are left out.
+export const keyHTML = (ch) => '<span class="pc-key">' + (ch?.series ?? []).map((sr) => '<span data-id="' + esc(sr.id) + '"><i style="background:var(--p-' + esc(sr.id) + ')"></i>' + esc(UP(sr.name)) + '</span>').join('')
+  + (ch?.hidden > 0 ? '<span class="pc-more" title="' + ch.hidden + ' more players are not drawn: the chart shows the top of the standings and you">+' + ch.hidden + '</span>' : '') + '</span>';
 
 const css = (cs, name, dflt) => (cs.getPropertyValue(name) || '').trim() || dflt;
 

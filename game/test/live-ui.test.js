@@ -34,7 +34,7 @@ test('HUD live redraw keeps selected player and preserves wardrobe while disposi
   try {
     const { createHud } = await browserModule('../src/hud/hud.js', {
       './art.js': art,
-      './charts.js': 'export const chartHTML=()=>"", sparkHTML=()=>"", keyHTML=()=>"", mountCharts=()=>{};',
+      './charts.js': 'export const chartHTML=()=>"", sparkHTML=()=>"", keyHTML=()=>"", mountCharts=()=>{}, seasonChart=(c)=>c;',
       './player-panel.js': 'export const openPlayerPanel=()=> (options)=>globalThis.__livePanelCloses.push(options);',
       './boss-panel.js': 'export const openBossPanel=()=>()=>{};',
     });
@@ -89,7 +89,7 @@ test('actual HUD/player/equipment redraw reuses wardrobe, preserves draft and cl
     const playerPanel = await browserSource('../src/hud/player-panel.js', { './art.js': art, './equipment/summary.js': summary });
     const { createHud } = await browserModule('../src/hud/hud.js', {
       './art.js': art, './player-panel.js': playerPanel,
-      './charts.js': 'export const chartHTML=()=>"",sparkHTML=()=>"",keyHTML=()=>"",mountCharts=()=>{};',
+      './charts.js': 'export const chartHTML=()=>"",sparkHTML=()=>"",keyHTML=()=>"",mountCharts=()=>{},seasonChart=(c)=>c;',
       './boss-panel.js': 'export const openBossPanel=()=>()=>{};',
     });
     const listeners = new Set();

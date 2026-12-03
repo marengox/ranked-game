@@ -56,3 +56,16 @@ test('a direct 1,500-player layout keeps the exact podium and distinct, well-spa
     assert.ok(Math.hypot(p.x - q.x, p.z - q.z) >= RING.chord - 1e-8);
   }
 });
+
+test('the season chart draws the top of the standings plus the viewer, and counts the rest', async () => {
+  const { seasonChart, keyHTML, CHART_LINES } = await import('../src/hud/charts.js');
+  const ch = { series: Array.from({ length: 24 }, (_, i) => ({ id: `p${i}`, name: `P${i}` })) };
+  const out = seasonChart(ch, 'p20');
+  assert.deepEqual(out.series.map((s) => s.id), ['p0', 'p1', 'p2', 'p3', 'p20']);
+  assert.equal(out.hidden, 24 - CHART_LINES);
+  assert.match(keyHTML(out), /pc-more[^>]*>\+19</);
+  assert.equal(seasonChart(ch, 'absent').series.length, CHART_LINES);
+  const small = seasonChart({ series: ch.series.slice(0, 3) }, 'p0');
+  assert.equal(small.hidden, 0);
+  assert.doesNotMatch(keyHTML(small), /pc-more/);
+});

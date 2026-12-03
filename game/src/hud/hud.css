@@ -43,7 +43,39 @@ body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-f
   --card-min:calc(2 * (var(--bw) + var(--pad-x,8px)) + var(--portrait-w) + 17px + 22 * var(--fs-xs))}
 .h-roster-cards{display:grid;flex:1;min-width:0;gap:var(--gap);grid-template-columns:repeat(var(--slots,1),minmax(0,1fr));grid-auto-columns:var(--card-min)}
 .h-roster-nav{flex:none;width:clamp(96px,10vw,145px);display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:6px;padding:3px;font:var(--fs-xs)/1.5 var(--f-head);text-align:center}
-.h-roster-nav output{grid-column:span 2;color:var(--ink);background:var(--panel-solid)}
+.h-roster-nav .h-all{grid-column:span 2;display:flex;flex-direction:column;gap:4px;padding:6px 4px;line-height:1.3}
+.h-roster-nav .h-all b{font-weight:400;color:var(--accent)}
+.h-roster-nav .h-all output{color:var(--ink2)}
+.h-roster-nav .h-all:hover,.h-roster-nav .h-all:focus-visible{border-color:var(--accent);outline:none}
+/* the all-players page (roster-page.js), over everything, like the tools panel */
+.rp-root{position:fixed;inset:0;z-index:24;display:flex;align-items:center;justify-content:center;padding:clamp(10px,2.4vh,26px)}
+.rp-scrim{position:absolute;inset:0;background:rgba(5,3,12,.66)}
+html[data-theme=light] .rp-scrim{background:rgba(40,34,60,.4)}
+.rp{position:relative;width:min(760px,100%);max-height:100%;display:flex;flex-direction:column;gap:10px;--pad-x:14px;--pad-y:12px;animation:tl-in .16s steps(3)}
+.rp-head{display:flex;align-items:center;gap:12px}
+.rp-head h2{margin:0;font:var(--fs-md)/1 var(--f-head);color:var(--ink);white-space:nowrap}
+.rp-head h2 span{color:var(--accent)}
+.rp-find{flex:1;min-width:0;font:clamp(15px,2vh,18px)/1.2 var(--f-body);color:var(--ink);background:color-mix(in srgb,var(--panel-solid) 72%,#000);border:2px solid var(--rule);padding:6px 10px;outline:none}
+html[data-theme=light] .rp-find{background:color-mix(in srgb,var(--panel-solid) 90%,#fff)}
+.rp-find:focus{border-color:var(--accent)}
+.rp-x{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2);background:none;border:2px solid transparent;cursor:pointer;padding:8px 10px}
+.rp-x:hover,.rp-x:focus-visible{color:var(--accent);border-color:var(--rule);outline:none}
+.rp-list{list-style:none;margin:0;padding:0 4px 0 0;flex:1 1 auto;min-height:0;display:flex;flex-direction:column;gap:4px}
+.rp-row{width:100%;display:grid;grid-template-columns:3ch 36px minmax(0,1fr) 7ch 8ch 11ch 11ch;align-items:center;gap:10px;padding:5px 8px;text-align:left;cursor:pointer;
+  font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink);background:transparent;border:2px solid transparent;border-bottom:var(--row-line,1px solid var(--rule))}
+.rp-row:hover,.rp-row:focus-visible{border-color:var(--accent);outline:none}
+.rp-row.me{background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.rp-row.on{border-color:var(--accent)}
+.rp-place{color:var(--ink2);text-align:right}
+.rp-face{width:36px;height:36px;display:block;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
+.rp-name{color:var(--pc,var(--ink));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-name em{font-style:normal;color:var(--ink2)}
+.rp-rank{display:flex;align-items:center;gap:5px;color:var(--ink2)}
+.rp-rank .gem{width:14px;height:15px}
+.rp-lp b{font:400 clamp(20px,3vh,26px)/.8 var(--f-num)}
+.rp-mv{color:var(--ink2);white-space:nowrap}.rp-mv b{font-weight:400}.rp-mv .up{color:var(--up)}.rp-mv .dn{color:var(--dn)}
+.rp-none{padding:20px;text-align:center;font:var(--fs-xs)/1.4 var(--f-head);color:var(--ink2)}
+@media (max-width:640px){.rp-row{grid-template-columns:3ch 32px minmax(0,1fr) 8ch}.rp-rank,.rp-mv{display:none}}
 .h-roster-nav button{min-height:34px;font:inherit;cursor:pointer;background:var(--panel-solid);color:var(--ink);border:2px solid var(--rule)}
 .h-roster-nav button:disabled{opacity:.6;cursor:default}
 .h-roster-nav button:focus-visible{outline:2px solid var(--accent)}
@@ -134,6 +166,7 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .lead-lp b{font:400 clamp(28px,4.8vh,46px)/.8 var(--f-num);align-self:baseline}
 .lead-vs{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px;font:var(--fs-xs)/1.3 var(--f-head)}
 .lead-vs b{font-weight:400;color:var(--up)}
+.lead-vs .me{color:var(--accent)}.lead-vs .more{color:var(--ink2);opacity:.8}
 
 /* chart: the season LP chart (src/hud/charts.js). VT323 like the tools panel's chart: narrow, so the labels stay legible at this size */
 .c-chart{display:flex;flex-direction:column}
@@ -152,10 +185,17 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .pc-y span{position:absolute;right:0;width:var(--gem-w,12px);line-height:0}
 .pc-y .px{display:block;width:100%;height:auto;aspect-ratio:12/11}
 /* the colour key in the panel's header row: a tiny square in the line colour + the name */
-.c-chart .mh{white-space:nowrap;gap:6px}
+.c-chart .mh{gap:6px}
+.c-chart .mh>span:not(.pc-key){white-space:nowrap}
 .pc-key{display:flex;gap:6px;align-items:center;white-space:nowrap}
 .pc-key>span{display:inline-flex;align-items:center;gap:2px;color:var(--ink2)}
 .pc-key i{display:block;width:5px;height:5px;flex:none}
+/* the key never pushes DAY n/m out of the header: it shrinks and clips, and +N says how many players are not drawn */
+/* the key wraps rather than clip or push the panel wider: under the header when there is a +N, else beside LP while it fits */
+.c-chart .mh{flex-wrap:wrap;row-gap:4px}
+.c-chart .mh>.pc-key{flex:1 1 auto;flex-wrap:wrap;row-gap:3px;min-width:0}
+.c-chart .mh:has(.pc-more)>.pc-key{order:3;flex-basis:100%}
+.pc-key .pc-more{color:var(--ink);flex:none}
 .pc-plot{position:relative;min-width:0;min-height:0;cursor:crosshair}
 .pc-svg{position:absolute;inset:0}.pc-svg svg{display:block}
 .pc-x{position:relative;height:1.1em}

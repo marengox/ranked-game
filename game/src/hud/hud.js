@@ -13,7 +13,11 @@ import './themes/volcano.css';
 import { esc, UP, fmt, tierAbbr, monthName, $, $$, wait } from './dom.js';
 import { gameZone, zoneAbbr } from '../data/zone.js';
 import { gemSvg, portraitHtml } from './art.js';
-import { chartHTML, sparkHTML, keyHTML, mountCharts } from './charts.js';
+import { chartHTML, sparkHTML, keyHTML, mountCharts, seasonChart } from './charts.js';
+import { spotlight } from '../data/stage-roster.js';
+
+// The leader's gap list: the next challengers plus the viewer, then "+N MORE"; the full standings are on the player cards.
+const VS_LIMIT = 8;
 import { openPlayerPanel } from './player-panel.js';
 import { openBossPanel } from './boss-panel.js';
 import { uiIcon } from '../assets/icons/ui.js';
@@ -110,6 +114,7 @@ export function createHud(root, { onSelect, onLayout }) {
     }
   }
 
+  const vsList = (vs) => spotlight(vs, { me: ctx.me, limit: VS_LIMIT });
   const leader = (s) => {
     const { leader: l, season } = s;
     const at = s.board.dayClosesAt ?? s.board.closesAt;
@@ -118,7 +123,7 @@ export function createHud(root, { onSelect, onLayout }) {
       <div class="lead-row"><div class="lead-face">${portraitHtml(l.id)}</div><div>
         <div class="lead-name">LEADER ${esc(UP(l.name))}</div>
         <div class="lead-lp"><b class="count" data-count="${l.rating}" data-dec="0">${Math.round(l.rating)}</b>LP <span class="lead-rank"><span class="gem">${gemSvg(l.rank)}</span>${esc(UP(l.rankName))}</span></div>
-        <div class="lead-vs">${l.vs.map((v) => `<span><b>▲${fmt(v.gap, 1)}</b> VS ${esc(UP(v.name))}</span>`).join('')}</div></div></div></div>`;
+        <div class="lead-vs">${vsList(l.vs).map((v) => `<span${v.id === ctx.me ? ' class="me"' : ''}><b>▲${fmt(v.gap, 1)}</b> VS ${esc(UP(v.name))}</span>`).join('')}${l.vs.length > VS_LIMIT ? `<span class="more">+${l.vs.length - vsList(l.vs).length} MORE</span>` : ''}</div></div></div></div>`;
   };
 
   const moves = (s) => `<div class="box c-moves"><div class="mh"><span>THIS WEEK</span><span>${s.items.length} MOVE${s.items.length === 1 ? '' : 'S'}</span></div>
@@ -169,11 +174,14 @@ export function createHud(root, { onSelect, onLayout }) {
     // Dispose subscriptions before replacing the selected panel, but leave a live wardrobe draft alone.
     closePanel?.({ preserveWardrobe: true }); closePanel = null;
     const focus = rosterFocus(), initial = !S;
-    S = s; ctx = { ...ctx, ...c };
+    ctx = { ...ctx, ...c };
+    // The season chart and the leader's gap list show the top of the standings plus the viewer (charts.js seasonChart).
+    s = { ...s, chart: seasonChart(s.chart, ctx.me) };
+    S = s;
     root.innerHTML = `<div class="hud" data-sel="">
       <div class="h-left">${nav(ctx.demo, ctx.branding)}${bossPlate(s)}<div class="h-sel" hidden></div></div>
       <div class="h-players"><nav class="h-roster-nav" aria-label="Standings pages" hidden>
-        <output aria-live="polite"></output>
+        <button type="button" class="h-all" data-act="all" title="Every player, in standings order"><b>ALL PLAYERS</b><output aria-live="polite"></output></button>
         <button type="button" data-step="-1" aria-label="Previous players">◀</button>
         <button type="button" data-step="1" aria-label="Next players">▶</button>
       </nav><div class="h-roster-cards"></div></div>
@@ -184,6 +192,7 @@ export function createHud(root, { onSelect, onLayout }) {
     updateRoster({ force: true, focus, reveal: initial ? (selected?.id ?? ctx.me) : undefined });
     const pick = (el) => onSelect({ kind: el.dataset.kind, id: el.dataset.id });
     hud.addEventListener('click', (e) => {
+      if (e.target.closest('[data-act="all"]')) { import('./roster-page.js').then(({ openRosterPage }) => openRosterPage(root, { s: S, me: ctx.me, selected: selected?.kind === 'player' ? selected.id : null, onPick: (id) => onSelect({ kind: 'player', id }) })); return; }
       const button = e.target.closest('[data-step]');
       if (button) { updateRoster({ step: Number(button.dataset.step) }); return; }
       const el = e.target.closest('.h-card, .h-boss');
