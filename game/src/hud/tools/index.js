@@ -108,6 +108,11 @@ export function openTools({ board, me = null, demo = false, player, tab = 'histo
     const fn = actions[button.dataset.act];
     if (fn) { event.preventDefault(); fn({ ...button.dataset }); }
   });
+  // the all-players menu in the header (views.js pickMenu)
+  root.addEventListener('change', (event) => {
+    const pick = event.target.closest?.('select[data-act=pick]');
+    if (pick?.value) api2.setPlayer(pick.value);
+  });
   // the chart: a day's numbers under it
   const showWeek = (target) => {
     const rect = target.closest?.('.hit');

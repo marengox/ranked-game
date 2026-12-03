@@ -29,6 +29,10 @@ html[data-theme=light] .tl-scrim{background:rgba(40,34,60,.4)}
 .tl-switch button{display:flex;align-items:center;gap:7px;padding:5px 9px 5px 5px;font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);background:transparent;border:2px solid var(--rule);cursor:pointer}
 .tl-switch button:hover,.tl-switch button:focus-visible{color:var(--ink);border-color:var(--ink);outline:none}
 .tl-switch button[aria-pressed=true]{color:var(--pc);border-color:var(--pc);background:color-mix(in srgb,var(--pc) 14%,transparent)}
+.tl-switch{align-items:center;justify-content:flex-end;min-width:0}
+.tl .tl-pick{font-family:var(--f-head);font-size:var(--fs-xs);line-height:1;color:var(--ink2);background:var(--tl-well);border:2px solid var(--rule);border-radius:0;padding:0 6px;height:40px;max-width:160px;cursor:pointer}
+.tl-pick:hover,.tl-pick:focus-visible{color:var(--ink);border-color:var(--accent);outline:none}
+.tl-pick option{background:var(--panel-solid);color:var(--ink)}
 .tl-mini{display:block;width:26px;height:26px;position:relative;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden;flex:none}
 .tl-x{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2);background:none;border:2px solid transparent;cursor:pointer;padding:9px 10px}
 .tl-x:hover,.tl-x:focus-visible{color:var(--accent);border-color:var(--rule);outline:none}

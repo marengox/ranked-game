@@ -123,9 +123,9 @@ async function start() {
   hud.render(s, { game, me: data.me, demo: data.demo, branding });
   push();
   const wireScene = () => {
-    if (scene) labels = createLabels(document.getElementById('tags'), scene, s);
+    if (scene) labels = createLabels(document.getElementById('tags'), scene, s, { me: data.me });
     scene?.on('select', (t) => select(t?.kind ? t : null));
-    scene?.on('hover', (t) => { hud.hover(t); canvas.classList.toggle('pick', Boolean(t)); });
+    scene?.on('hover', (t) => { hud.hover(t); labels?.hover(t); canvas.classList.toggle('pick', Boolean(t)); });
   };
   wireScene();
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && selected) select(null); });
@@ -153,7 +153,7 @@ async function start() {
     s = next;
     root.dataset.art = s.theme;
     hud.render(s, { game, me: data.me, demo: data.demo, branding });
-    if (scene && labels) { labels.destroy(); labels = createLabels(document.getElementById('tags'), scene, s); labels.select(selected); }
+    if (scene && labels) { labels.destroy(); labels = createLabels(document.getElementById('tags'), scene, s, { me: data.me }); labels.select(selected); }
     push();
     window.__ranked.s = s;
     if (!query.has('quiet') || query.get('cards') === '1') void flashEvents(board, data.me).catch((e) => console.warn('event cards', e));

@@ -381,6 +381,12 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     stage: {
       players: LAYOUT.players, plinths,  // the scene mutates players[i] and moves plinths[i] (a Group at the plinth's centre on the ground) when it knows where each player is
       boss: LAYOUT.boss, pad: DAIS.r1 + 0.05,
+      // the raid (combat.js raidSeats): off the dais, inside the wall's ledge, round the graves
+      raid: {
+        min: DAIS.r1 + 0.8, max: WR + 1.5,
+        fits: (x, z) => Math.hypot(x, z - CZ) <= WR - 1.35, // inside the wall and its foot ledge
+        obstacles: [...graves.map(([, x, z, , s]) => ({ x, z, r: 0.95 * s })), ...lanternSpots.map(([x, z]) => ({ x, z, r: 0.7 }))],
+      },
       camera: { target: { x: 0, y: 1.9, z: LAYOUT.boss.z }, distance: 15, minDistance: 8, maxDistance: 21, minPolar: 0.7, maxPolar: 1.44, minAzimuth: -1.15, maxAzimuth: 1.15, polar: 1.0 },
     },
     // sky = { phase, daylight, weather, intensity } (docs/ranked-game.md "Sky"); the first call snaps, later ones blend

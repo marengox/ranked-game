@@ -7,16 +7,21 @@ import { gemSvg } from './art.js';
 // Name tags float above the heads (the party is scattered round the boss, so a plate on the plinth would cover the hero's legs or
 // the numeral); ?tags=plate puts them back on the plinth fronts.
 const PLATE = new URLSearchParams(location.search).get('tags') === 'plate';
-// how far a tag may be nudged (px, right / down) to get out from under a panel, nearest first
-const NUDGES = [[0, 8], [0, 16], [0, 26], [0, 36], [36, 0], [-36, 0], [36, 16], [-36, 16], [72, 0], [-72, 0], [72, 24], [-72, 24], [110, 0], [-110, 0]];
-export function createLabels(host, scene, s) {
+// how far a tag may be nudged (px, right / down) to get out from under a panel: aside first (a tag pushed down lands on its own
+// hero's head), then down, then both
+const NUDGES = [[36, 0], [-36, 0], [72, 0], [-72, 0], [0, 8], [0, 16], [0, 26], [0, 36], [36, 16], [-36, 16], [72, 24], [-72, 24], [110, 0], [-110, 0]];
+// A raid (more than CROWD players) would be a wall of tags: then only the podium, the viewer, and the selected or hovered
+// player carry one; the rest of the crowd is named on hover.
+const CROWD = 8;
+export function createLabels(host, scene, s, { me = null } = {}) {
+  const crowd = s.ordered.length > CROWD;
   const items = [
-    ...s.ordered.map((p) => ({ kind: 'player', id: p.id, html: `<span class="gem">${gemSvg(p.rank)}</span>${esc(UP(p.name))}`, color: `var(--p-${p.id})`, part: PLATE ? 'plate' : undefined })),
+    ...s.ordered.map((p, i) => ({ kind: 'player', id: p.id, always: !crowd || i < 3 || p.id === me, html: `<span class="gem">${gemSvg(p.rank)}</span>${esc(UP(p.name))}`, color: `var(--p-${p.id})`, part: PLATE ? 'plate' : undefined })),
     ...(s.boss ? [{ kind: 'boss', id: s.boss.boss.id, html: esc(UP(s.boss.short)), color: 'var(--ink)', boss: true }] : []),
   ];
   host.innerHTML = items.map((i) => `<div class="h-tag${i.boss ? ' boss' : ''}" data-kind="${i.kind}" data-id="${esc(i.id)}" style="--pc:${i.color}" hidden>${i.html}</div>`).join('');
   const els = [...host.children];
-  let raf = 0, selected = null, stopped = false, boxes = [], boxesAt = -1e9;
+  let raf = 0, selected = null, hovered = null, stopped = false, boxes = [], boxesAt = -1e9;
   const panelRects = (now) => {
     if (now - boxesAt > 300) { boxesAt = now; boxes = [...document.querySelectorAll('.hud .box')].filter((b) => b.getClientRects().length && !b.closest('[hidden]') && !b.parentElement.closest('.box')).map((b) => b.getBoundingClientRect()); }
     return boxes;
@@ -24,6 +29,8 @@ export function createLabels(host, scene, s) {
   const place = (now) => {
     const w = innerWidth, h = innerHeight;
     els.forEach((el, i) => {
+      const it = items[i], is = (t) => Boolean(t) && t.kind === it.kind && t.id === it.id;
+      if (it.kind === 'player' && !it.always && !is(selected) && !is(hovered)) { el.hidden = true; return; }
       const a = scene.anchor?.({ kind: items[i].kind, id: items[i].id, part: items[i].part });
       if (!a || a.x < -20 || a.y < -20 || a.x > w + 20 || a.y > h + 20) { el.hidden = true; return; }
       el.hidden = false;
@@ -42,6 +49,7 @@ export function createLabels(host, scene, s) {
   raf = requestAnimationFrame(tick);
   return {
     select(t) { selected = t; },
+    hover(t) { hovered = t?.kind ? t : null; },
     update() { boxesAt = -1e9; place(performance.now()); }, // place the tags now (the layout check)
     destroy() { stopped = true; cancelAnimationFrame(raf); host.innerHTML = ''; },
   };

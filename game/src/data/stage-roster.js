@@ -1,7 +1,8 @@
 // A bounded spotlight on the standings: reserve room for the viewer and the inspected player, then fill from the top.
-// Returns the chosen players in standings order. The diorama seats eight voxel rigs; the HUD uses the same rule for the
-// season chart's lines and the leader's gap list, so a large team never crowds or clips them.
-const HERO_LIMIT = 8;
+// Returns the chosen players in standings order. The diorama seats the whole team (the top three on the podium, everyone
+// else in the raid round it) up to HERO_LIMIT voxel rigs, a ceiling for very large companies; the HUD uses the same rule
+// for the season chart's lines, so a large team never crowds it.
+export const HERO_LIMIT = 80;
 export function spotlight(ordered, { me, selected, limit } = {}) {
   if (ordered.length <= limit) return ordered;
   const inspected = selected?.kind === 'player' ? selected.id : null;

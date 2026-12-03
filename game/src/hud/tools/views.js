@@ -5,6 +5,7 @@ import { esc, UP, fmt } from '../dom.js';
 import { uiIcon } from '../../assets/icons/ui.js';
 import { dailyChartSvg, dayReadout, dayParts } from './chart.js';
 import * as M from './model.js';
+import { spotlight } from '../../data/stage-roster.js';
 
 const link = (url, text) => (M.safeUrl(url) ? `<a class="tl-link" title="${esc(text)}" href="${esc(url)}" target="_blank" rel="noopener">${esc(text)}</a>` : `<span class="tl-link plain" title="${esc(text)}">${esc(text)}</span>`);
 const chip = (text, tone = '') => `<span class="tl-chip ${tone}">${esc(text)}</span>`;
@@ -14,6 +15,20 @@ const none = (text) => `<p class="tl-empty">${esc(text)}</p>`;
 const card = (title, meta, body, cls = '') => `<section class="tl-card ${cls}"><h3><span>${esc(title)}</span>${meta ? `<small>${esc(meta)}</small>` : ''}</h3>${body}</section>`;
 
 // ---- the frame ----
+// Whose page: a button each for a small team. A bigger one gets buttons for the podium, the viewer and the open page, and a
+// menu of everyone in standings order (it would otherwise be a row of forty names that runs out of the panel).
+const SWITCH_MAX = 4;
+const standing = (st) => [...st.board.players].sort((a, b) => (a.place ?? 1e9) - (b.place ?? 1e9) || (b.rating ?? 0) - (a.rating ?? 0));
+function switchPlayers(st, p) {
+  if (st.board.players.length <= SWITCH_MAX) return st.board.players;
+  return spotlight(standing(st), { me: st.me, selected: { kind: 'player', id: p.id }, limit: 4 });
+}
+function pickMenu(st, p) {
+  if (st.board.players.length <= SWITCH_MAX) return '';
+  return `<select class="tl-pick" data-act="pick" aria-label="Open another player's page" title="Every player">
+    <option value="">ALL ${st.board.players.length}…</option>${standing(st).map((o, i) => `<option value="${esc(o.id)}"${o.id === p.id ? ' disabled' : ''}>${i + 1}. ${esc(o.name)}</option>`).join('')}</select>`;
+}
+
 export function frame(st) {
   const p = M.playerOf(st.board, st.player);
   const mine = st.me === p.id;
@@ -21,7 +36,7 @@ export function frame(st) {
     <header class="tl-head">
       <div class="tl-who"><span class="tl-face">${st.art.portrait(p.id)}</span>
         <div><h2>${esc(UP(p.name))}${mine ? ' (YOU)' : ''}</h2><p><span class="gem">${st.art.gem(p.rank)}</span>${esc(UP(p.rankName))} · ${fmt(p.rating, 1)} LP</p></div></div>
-      <nav class="tl-switch" aria-label="Whose page">${st.board.players.map((o) => `<button type="button" data-act="player" data-id="${esc(o.id)}" style="--pc:var(--p-${esc(o.id)})" aria-pressed="${o.id === p.id}" title="${esc(o.name)}'s page"><span class="tl-mini">${st.art.portrait(o.id)}</span>${esc(UP(o.name))}</button>`).join('')}</nav>
+      <nav class="tl-switch" aria-label="Whose page">${switchPlayers(st, p).map((o) => `<button type="button" data-act="player" data-id="${esc(o.id)}" style="--pc:var(--p-${esc(o.id)})" aria-pressed="${o.id === p.id}" title="${esc(o.name)}'s page"><span class="tl-mini">${st.art.portrait(o.id)}</span>${esc(UP(o.name))}</button>`).join('')}${pickMenu(st, p)}</nav>
       <button type="button" class="tl-x" data-act="close" aria-label="Close the tools" title="Close (Esc)">X</button>
     </header>
     <div class="tl-tabs" role="tablist" aria-label="Tools">${M.TABS.map(([id, label]) => `<button type="button" role="tab" id="tl-tab-${id}" data-act="tab" data-tab="${id}" aria-selected="${st.tab === id}" aria-controls="tl-pane">${label}</button>`).join('')}

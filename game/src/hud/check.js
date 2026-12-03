@@ -353,50 +353,46 @@ async function runToolsCheck(players) {
   document.title = JSON.stringify({ ok, mode: 'tools', art: document.documentElement.dataset.art, scheme: document.documentElement.dataset.theme, vw: innerWidth, vh: innerHeight, views, errors, notReady, ready });
 }
 
-// The driver supplies an offline board through the normal board loader. Only the strip
-// is under test for large teams: keep the three-hero stage checks in the base pass.
+// The driver supplies an offline board through the normal board loader. For a large team the strip under the stage is the
+// podium (the top three cards, always) and an ALL PLAYERS button that opens every player (roster-page.js).
 async function runRosterCheck({ select }) {
   const { hud, s } = window.__ranked;
   const board = s.ordered;
+  const visible = el => Boolean(el?.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
   const cards = () => $$('.h-card[data-id]').filter(visible);
   const ids = () => cards().map(c => c.dataset.id);
-  const prev = () => $('[aria-label="Previous players"]');
-  const next = () => $('[aria-label="Next players"]');
-  const visible = el => Boolean(el?.getClientRects().length) && getComputedStyle(el).visibility !== 'hidden';
+  const all = () => $('.h-all');
   const assert = (ok, why) => { if (!ok) throw Error(why); };
   const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
   const strip = () => $('.h-players');
-  const footprint = () => [strip(), $('.h-side'), $('#scene')].map(el => el.getBoundingClientRect().toJSON());
-  const baseline = footprint();
   const render = players => hud.render({ ...s, players, ordered: players });
   const inside = (r, outer) => r.left >= outer.left-1 && r.right <= outer.right+1 && r.top >= outer.top-1 && r.bottom <= outer.bottom+1;
 
-  function page(players, overflow) {
-    const list = cards(), all = players.map(p => p.id), start = all.indexOf(list[0]?.dataset.id), end = start + list.length;
-    assert(list.length && start >= 0 && same(ids(), all.slice(start,end)), 'unordered or missing cards: '+ids());
-    assert(visible(prev()) === overflow && visible(next()) === overflow, 'unexpected paging controls');
-    if (overflow) {
-      assert(strip().innerText.includes(`Players ${start+1}–${end} of ${all.length}`), 'incorrect visible range: '+strip().innerText.slice(0,50));
-      assert(prev().disabled === (start===0) && next().disabled === (end===all.length), 'incorrect end controls');
-    }
+  // The strip shows exactly the top three (fewer for a smaller team), whole and unclipped, and the button only past three.
+  function podium(players) {
+    const want = players.slice(0,3).map(p => p.id);
+    assert(same(ids(), want), 'strip is not the podium: '+ids());
+    assert(visible(all()) === players.length > 3, 'ALL PLAYERS button '+(players.length > 3 ? 'missing' : 'shown for a small team'));
+    if (players.length > 3) assert(all().innerText.includes(players.length+' PLAYERS'), 'button does not count the team: '+all().innerText);
     const rect = strip().getBoundingClientRect(), side = $('.h-side').getBoundingClientRect();
     assert(rect.right <= side.left+1 && rect.top >= innerHeight*.6 && inside(rect,{left:0,top:0,right:innerWidth,bottom:innerHeight}), 'roster outside reserved footprint');
     assert(document.documentElement.scrollWidth <= innerWidth+1 && document.documentElement.scrollHeight <= innerHeight+1, 'document scrolls');
-    const row = list[0].getBoundingClientRect();
+    const list = cards(), row = list[0].getBoundingClientRect();
     for (const [i,c] of list.entries()) {
       const r = c.getBoundingClientRect();
       assert(inside(r,rect) && Math.abs(r.top-row.top)<1 && (!i || list[i-1].getBoundingClientRect().right <= r.left), 'partial or wrapped card '+c.dataset.id);
+      // name, LP and Work are always there; a narrow card may drop its EXP bar and this week's change by design (hud.css
+      // container rules), and what it shows must still be whole
       for (const sel of ['.hud-top','.hud-top .lv','.count','.exp','.exp .to','.hud-stats span','.h-work']) {
-        const els = [...c.querySelectorAll(sel)];
+        const els = [...c.querySelectorAll(sel)], need = ['.hud-top','.count','.h-work'].includes(sel);
         assert(els.length, 'missing '+sel);
         for (const el of els) {
-          const b = el.getBoundingClientRect();
-          assert(visible(el) && b.width && b.height && inside(b,r), 'clipped '+sel+' '+c.dataset.id);
+          if (!need && !el.getClientRects().length) continue;
+          const b = el.getBoundingClientRect(); assert(visible(el) && b.width && b.height && inside(b,r), 'clipped '+sel+' '+c.dataset.id);
         }
       }
     }
-    // Check actual text ink boxes against *all* clipping ancestors. The only
-    // permitted truncation is the display name, available in the player panel.
+    // Text ink boxes against every clipping ancestor; only a long display name may be truncated (it is whole in the player panel).
     const walker = document.createTreeWalker(strip(),NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const text = walker.currentNode, el = text.parentElement;
@@ -404,128 +400,69 @@ async function runRosterCheck({ select }) {
           (el.matches('.hud-top > span:first-child') && getComputedStyle(el).textOverflow==='ellipsis')) continue;
       const range = new Range(); range.selectNodeContents(text);
       for (const r of range.getClientRects()) {
-        assert(inside(r,el.closest('.h-card')?.getBoundingClientRect() ?? rect), 'text outside card: '+text.textContent);
-        for (let a=el; a && a!==strip(); a=a.parentElement) {
-          if (/hidden|clip/.test(getComputedStyle(a).overflow) && !inside(r,a.getBoundingClientRect())) throw Error('clipped text: '+text.textContent);
-        }
+        assert(inside(r,(el.closest('.h-card') ?? el.closest('.h-all') ?? strip()).getBoundingClientRect()), 'text outside its box: '+text.textContent);
+        for (let x=el; x && x!==strip(); x=x.parentElement) if (/hidden|clip/.test(getComputedStyle(x).overflow) && !inside(r,x.getBoundingClientRect())) throw Error('clipped text: '+text.textContent);
       }
     }
-    for (const button of [prev(),next()].filter(visible)) assert(inside(button.getBoundingClientRect(),rect), 'partial pager');
-    return { start,end };
   }
-
-  function traverse(players, overflow) {
-    // Bound every walk: a wrapping or stuck pager must fail, not hang CI.
-    for (let n=0; overflow && !prev().disabled && n<players.length; n++) prev().click();
-    let seen=[], pages=[];
-    for (let n=0;n<players.length;n++) {
-      page(players,overflow); seen.push(...ids()); pages.push(ids());
-      assert(same(footprint(),baseline) && !visible($('.h-sel')) && !location.hash, 'paging changed stage, feed, or selection');
-      if (!overflow || next().disabled) break;
-      next().click();
-    }
-    assert(same(seen,players.map(p=>p.id)), 'incomplete standings walk');
-    for (let i=pages.length-2;i>=0;i--) {
-      prev().click(); page(players,true); assert(same(ids(),pages[i]),'backward page mismatch');
-    }
-    return pages;
-  }
+  const openAll = async () => { all().click(); for (let i=0;i<60 && !$('.rp-root');i++) await frame(); assert($('.rp-root'), 'all-players page did not open'); };
 
   const fonts = await fontsReady();
   assert(!fonts.missing.length, 'missing fonts: '+fonts.missing);
   hud.redraw();
-  const query = new URLSearchParams(location.search), signedIn = query.get('scheme')==='dark', preselected = query.get('select');
+  const query = new URLSearchParams(location.search), preselected = query.get('select');
   assert(innerWidth===Number(query.get('width')) && document.documentElement.dataset.art===query.get('theme') && document.documentElement.dataset.theme===query.get('scheme'),'unexpected viewport/theme');
-  const initialId = preselected || (signedIn ? board.at(-2) : board[0]).id;
-  assert(board.length===24 && ids().includes(initialId) && visible($('.h-sel'))===Boolean(preselected), 'wrong initial range or automatic selection');
+  assert(board.length===24 && visible($('.h-sel'))===Boolean(preselected), 'wrong board or automatic selection');
   if (preselected) select(null);
-  traverse(board,true);
-  const initial = board.slice(0,3);
-  render(initial); traverse(initial,false);
-  // Discover the exact fit at this width from the rendered UI, not its CSS constants.
-  let boundary = 3;
-  for (let n=4;n<=24;n++) {
-    const group=board.slice(0,n); render(group);
-    if (visible(next())) { traverse(group,true); boundary=n-1; break; }
-    traverse(group,false);
-  }
-  const seven=board.slice(0,7); render(seven); traverse(seven,7>boundary);
-  render(board);
-  const cap=ids().length;
-  const partial=board.slice(0,cap*2+1);
-  if(partial.length===cap*2+1) { render(partial); assert(traverse(partial,true).at(-1).length===1,'last page should have one card'); }
-  render(board);
-  const last=board.at(-1);
-  hud.hover({kind:'player',id:last.id}); assert(!ids().includes(last.id),'hover changed page');
+  podium(board);
+  for (const n of [1,2,3,4]) { render(board.slice(0,n)); podium(board.slice(0,n)); }
+  render(board); podium(board);
+
+  // Selecting someone far down the standings opens their panel and leaves the podium alone.
+  const last = board.at(-1), top = ids();
   select({kind:'player',id:last.id});
-  assert(ids().includes(last.id) && $('.h-sel .sel')?.getAttribute('aria-label')===last.name,'stage selection not revealed');
-  const scene=window.__ranked.scene;
-  scene?.settle?.();
-  const camera=() => {
-    const state=scene?.cameraState?.(), feet=scene?.anchor?.({kind:'player',id:last.id,part:'feet'});
-    assert(state && feet, 'no rendered stage camera');
-    return [state.polar,state.azimuth,state.distance,feet.x,feet.y];
-  };
-  const beforePaging=camera(), panel=$('.h-sel .sel'), feed=$('.c-moves');
-  prev().click();
-  scene?.settle?.();
-  const afterPaging=camera();
-  assert(beforePaging.every((v,i) => Math.abs(v-afterPaging[i]) < (i<3 ? 0.0001 : 0.1)),
-    'paging moved camera: '+JSON.stringify({beforePaging,afterPaging}));
-  assert($('.h-sel .sel')===panel && $('.c-moves')===feed, 'paging replaced another panel');
-  assert(!ids().includes(last.id) && $('.h-sel .sel')?.getAttribute('aria-label')===last.name,'manual paging changed selection');
-  const work=cards()[0].querySelector('.h-work'); work.focus();
-  const anchor=cards()[0].dataset.id;
-  // Move the anchor into another standings page: keeping the same numeric
-  // page is not enough to preserve the focused Work link through a refresh.
-  const players=window.rosterBoard.players, old=players.findIndex(p=>p.id===anchor);
-  const promoted=players[old], other=players[old-cap];
-  [promoted.place,other.place]=[other.place,promoted.place];
-  [promoted.rating,other.rating]=[other.rating,promoted.rating];
-  for (const p of players) p.rating+=1;
-  const refresh = () => window.__ranked.reloadBoard({inventory:false});
-  await refresh();
-  const refreshed=window.__ranked.s.ordered;
-  assert(Number(cards().find(c=>c.dataset.id===anchor)?.querySelector('.count')?.textContent)===refreshed.find(p=>p.id===anchor).rating,'fresh score not rendered');
-  const focused = () => document.activeElement.closest('.h-card')?.dataset.id;
-  assert(focused()===anchor && document.activeElement.matches('.h-work') && !ids().includes(last.id),'refresh lost focus/place');
-  // Native key events and a real viewport resize come from the check driver.
+  assert(same(ids(),top) && $('.h-sel .sel')?.getAttribute('aria-label')===last.name,'selecting a deep player changed the strip or opened the wrong panel');
+  select(null);
+
+  // The all-players page: everyone in order, a filter, Esc back to the button, and a pick selects that player.
+  all().focus(); await openAll();
+  const rows = () => $$('.rp-row').map(r => r.dataset.id);
+  assert(same(rows(), board.map(p => p.id)), 'all-players page is not the standings: '+rows().length);
+  const panel = $('.rp').getBoundingClientRect();
+  assert(inside(panel,{left:0,top:0,right:innerWidth,bottom:innerHeight}) && document.documentElement.scrollHeight <= innerHeight+1, 'all-players page outside the window');
+  const find = $('.rp-find'); find.value = last.name; find.dispatchEvent(new Event('input'));
+  assert(rows().includes(last.id) && rows().length < board.length, 'filter did not narrow the list');
+  await window.rosterInput({key:'Escape'});
+  assert(!$('.rp-root') && document.activeElement===all(), 'Esc did not close the page back to its button');
+  await openAll();
+  $(`.rp-row[data-id="${last.id}"]`).click();
+  for (let i=0;i<10;i++) await frame();
+  assert(!$('.rp-root') && $('.h-sel .sel')?.getAttribute('aria-label')===last.name && same(ids(),top), 'picking a row did not select that player');
+  select(null);
+
+  // A refresh keeps the focused Work link on its card; a resize keeps the podium.
+  const anchor = cards()[0].dataset.id; cards()[0].querySelector('.h-work').focus();
+  for (const p of window.rosterBoard.players) p.rating += 1;
+  await window.__ranked.reloadBoard({inventory:false});
+  assert(document.activeElement.matches('.h-work') && document.activeElement.closest('.h-card')?.dataset.id===anchor, 'refresh lost focus');
   const width=innerWidth, height=innerHeight;
-  await window.rosterInput({width:width===1280?1440:1280,height});
-  hud.redraw();
-  assert(focused()===anchor && ids().includes(anchor),'resize lost focus/place');
-  const before=page(refreshed,true), removed=refreshed.filter(p=>p.id!==anchor);
-  window.rosterBoard.players=window.rosterBoard.players.filter(p=>p.id!==anchor);
-  await refresh();
-  const after=page(removed,true);
-  assert(after.start<=before.start && after.end>=Math.min(before.start+1,removed.length) && ids().includes(focused()),'removed anchor lost nearest page/focus');
+  await window.rosterInput({width:width===1280?1440:1280,height}); hud.redraw(); podium(window.__ranked.s.ordered);
   await window.rosterInput({width,height}); hud.redraw();
-  select(null); render(board);
-  for(let i=0;!prev().disabled && i<board.length;i++) prev().click();
-  assert(prev().disabled, 'could not reach first page');
+
+  // Keyboard: the button opens the page; a card's Work link opens Work.
   const tabTo = async selector => {
-    for(let i=0;i<100;i++) {
-      if(document.activeElement.matches(selector)) return;
-      await window.rosterInput({key:'Tab'});
-      assert(!document.activeElement.closest('.h-card') || ids().includes(focused()),'off-page card in tab order');
-    }
+    for (let i=0;i<100;i++) { if (document.activeElement.matches(selector)) return; await window.rosterInput({key:'Tab'}); }
     throw Error('not keyboard reachable: '+selector);
   };
-  await tabTo('[aria-label="Next players"]');
-  for(let i=0;!next().disabled && i<board.length;i++) {
-    assert(document.activeElement===next(),'pager lost keyboard focus');
-    const was=ids(); await window.rosterInput({key:'Enter'});
-    assert(!same(was,ids()), 'Enter did not advance: '+ids());
-    assert(strip().contains(document.activeElement) && !visible($('.h-sel')),'keyboard paging changed selection or lost focus');
-  }
-  await tabTo(`.h-card[data-id="${last.id}"]`);
-  await window.rosterInput({key:'Enter'});
-  assert($('.h-sel .sel')?.getAttribute('aria-label')===last.name && !location.hash,'keyboard selected wrong card');
+  document.activeElement?.blur?.();
+  await tabTo('.h-all'); await window.rosterInput({key:'Enter'});
+  for (let i=0;i<60 && !$('.rp-root');i++) await frame();
+  assert($('.rp-root'), 'Enter on ALL PLAYERS did not open the page');
   await window.rosterInput({key:'Escape'});
-  await tabTo(`.h-card[data-id="${last.id}"] .h-work`);
-  await window.rosterInput({key:'Enter'});
-  for(let i=0;i<60 && !$('.tl-root');i++) await frame();
-  assert(location.hash==='#work/'+last.id && $('.tl-root [role="dialog"]')?.getAttribute('aria-label')?.startsWith(last.name+':') && !visible($('.h-sel')), 'Work opened wrong player or selected a card');
+  const third = ids()[2];
+  await tabTo(`.h-card[data-id="${third}"] .h-work`); await window.rosterInput({key:'Enter'});
+  for (let i=0;i<60 && !$('.tl-root');i++) await frame();
+  assert(location.hash==='#work/'+third && !visible($('.h-sel')), 'Work opened wrong player or selected a card');
   assert(!(window.__errors??[]).length,'JS errors: '+window.__errors);
-  return {ok:true, boundary, capacity:cap};
+  return {ok:true};
 }

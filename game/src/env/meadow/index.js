@@ -403,6 +403,14 @@ export function createEnvironment({ THREE, scene, camera, colorScheme = 'dark', 
   const stage = {
     players: L.LAYOUT.players, plinths,
     boss: L.LAYOUT.boss, pad: Math.max(L.DAIS.rx, L.DAIS.rz) + 0.05,
+    // the raid (combat.js raidSeats): off the pedestal, out of the pond and clear of the trees, bushes, lamps, sign, fence and cottage
+    raid: {
+      min: Math.max(L.DAIS.rx, L.DAIS.rz) + 0.9, max: 9.5,
+      fits: (x, z) => Math.hypot(x - L.DAIS.x, z - L.DAIS.z) <= 9.5 && Math.hypot(x - L.POND.x, z - L.POND.z) > L.POND.r + 1.0
+        && !(x > L.FENCE.x0 - 0.6 && x < L.FENCE.x1 + 0.6 && Math.abs(z - L.FENCE.z) < 0.7),
+      obstacles: [...S.oaks, ...S.pines].map((t) => ({ x: t.x, z: t.z, r: 0.9 + 0.5 * (t.s ?? 1) })).concat(S.bushes.map((b) => ({ x: b.x, z: b.z, r: 0.5 + 0.6 * (b.s ?? 1) })),
+        L.LAMPS.map((l) => ({ ...l, r: 0.7 })), [{ x: L.SIGN.x, z: L.SIGN.z, r: 0.8 }, { x: L.HOUSE.x, z: L.HOUSE.z, r: 3.2 }]),
+    },
     camera: { target: { x: 0, y: 1.5, z: L.LAYOUT.boss.z }, distance: 15, minDistance: 8, maxDistance: 19, minPolar: 0.8, maxPolar: 1.42, minAzimuth: -0.85, maxAzimuth: 0.85, polar: 1.0 },
   };
 

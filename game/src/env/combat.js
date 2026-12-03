@@ -3,7 +3,9 @@
 // longitude, the bearing round the globe). Two players in the same city stand close together, a player on the other side of the world stands
 // on the other side of the boss. Every hero faces the boss.
 //
-//   ringLayout(locations, places, { x, z, boss, bossWidth }) -> { players, plinths, boss, angles, rotation, gap }   (pure, test/ring-layout.test.js)
+//   ringLayout(locations, places, { x, z, boss, bossWidth, raid }) -> { players, plinths, boss, angles, rotation, gap }   (pure, test/ring-layout.test.js)
+//              raid: { min, max, fits(x, z), obstacles: [{ x, z, r }] } where places 4 and below may stand, in world units (stage.raid,
+//              each environment's own floor; see raidSeats)
 //   combatLayout({ x, z, boss })                  -> the same for players with no place yet (what an environment builds before the game says)
 //
 //   locations  { [player id]: { lat, lon } | null }   rounded to one decimal; only the longitude is used
@@ -118,7 +120,42 @@ export function ringRotation(spread, clearAt = RING.boss) {
 // The sideways distance from a boss's axis at which a hero stands clear of its body: half its width plus the hero's and some air, never less than RING.boss.
 export const clearOf = (bossWidth) => (Number.isFinite(bossWidth) ? Math.max(RING.boss, bossWidth / 2 + 0.9) : RING.boss);
 
-export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0, bossWidth } = {}) {
+// Seats for the raid round the podium: everyone below third place stands on the ground, scattered all round the boss and at
+// every distance the floor allows: from just outside the boss's dais (min) out to max, wherever the environment's own floor test
+// says a hero may stand (fits(dx, dz), relative to the boss: inside the walls, off the lava, out of the pond) and clear of its
+// props (avoid: [{ x, z, r }]). Each environment says its own: stage.raid. Each player's spot comes from their id (a stable pseudo-random bearing and distance),
+// so a player keeps their spot from one visit to the next and a newcomer does not reshuffle the crowd. Better ranks are seated
+// first and lean nearer the boss; a spot that is taken (closer than RAID.gap to someone, or on a podium plinth) is drawn again.
+// Pure: (ids in standings order, { min, max, fits, avoid }) -> [{ r, angle }] in the same order.
+export const RAID = Object.freeze({ min: 3.0, max: 6.6, gap: 1.35, plinth: 1.45 });
+const unit = (text, salt) => { // FNV-1a of the text, mixed (murmur3's finaliser) so ids one letter apart land far apart; [0, 1)
+  let h = 2166136261 ^ salt;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+};
+export function raidSeats(ids, { min = RAID.min, max = RAID.max, fits = () => true, avoid = [] } = {}) {
+  const seats = [], taken = [], lo = Math.min(min, max), hi = Math.max(min, max);
+  const clear = (x, z, gap) => fits(x, z) && taken.every(([u, w]) => Math.hypot(x - u, z - w) >= gap) && avoid.every((p) => Math.hypot(x - p.x, z - p.z) >= (p.r ?? RAID.plinth));
+  for (const [i, id] of ids.entries()) {
+    // how far out a rank may reach: 4th place stays near the dais (a small team stands together, all in the picture), 28th and
+    // below anywhere on the floor (by rank alone, so a newcomer at the bottom moves nobody)
+    const reach = 0.3 + 0.7 * Math.min(1, i / 24);
+    let spot = null;
+    for (let n = 0, gap = RAID.gap; !spot; n++) {
+      if (n && n % 120 === 0) gap *= 0.9; // a crowd bigger than the floor: stand a little closer
+      const angle = unit(String(id), 2 * n + 1) * 360, u = unit(String(id), 2 * n + 2) * reach;
+      const r = Math.sqrt(lo * lo + u * (hi * hi - lo * lo)); // even over the area, not bunched at the middle
+      const rad = angle * RAD, x = r * Math.sin(rad), z = -r * Math.cos(rad);
+      if (clear(x, z, gap) || n > 3000) spot = { r, angle, x, z };
+    }
+    taken.push([spot.x, spot.z]);
+    seats.push({ r: spot.r, angle: spot.angle });
+  }
+  return seats;
+}
+
+export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0, bossWidth, raid = {} } = {}) {
   // Reserve valid places, then assign guests (including ranks far below the spotlight) free slots.
   const ids = Object.keys(places), taken = new Set(), placeOf = new Map();
   for (const id of ids) { const p = places[id]; if (Number.isInteger(p) && p >= 1 && p <= Math.max(3, ids.length) && !taken.has(p)) { taken.add(p); placeOf.set(id, p); } }
@@ -128,8 +165,7 @@ export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0
     while (taken.has(free)) free++;
     taken.add(free); placeOf.set(id, free);
   }
-  // Only the podium needs the longitude/visibility search. Guests get evenly spaced seats
-  // on an outer ring with enough radius to clear both the podium and their neighbours.
+  // Only the podium needs the longitude/visibility search; everyone else joins the raid (raidSeats).
   const items = [], guests = ids.length - 3;
   for (const [id, place] of placeOf) if (place <= 3) items.push({ id, place, lon: Number.isFinite(locations?.[id]?.lon) ? locations[id].lon : NaN });
   items.sort((p, q) => p.place - q.place);
@@ -152,11 +188,16 @@ export function ringLayout(locations = {}, places = {}, { x = 0, z = 0, boss = 0
     plinths[i] = { x: x + r * Math.sin(rad), z: z - r * Math.cos(rad), h: PLINTH.heights[i], n: i + 1, id: null, angle: a, r };
   }
   if (guests > 0) {
-    const r = Math.max(RING.r + RING.chord, guests > 1 ? RING.chord / (2 * Math.sin(Math.PI / guests)) : 0);
+    // The raid: everyone below the podium stands on the ground (h 0, no plinth), scattered round the boss (raidSeats).
+    const guestIds = [...placeOf].filter(([, n]) => n > 3).sort((p, q) => p[1] - q[1]).map(([id]) => id);
+    // the podium plinths and the environment's own props on the floor (raid.obstacles, world x/z) are no place to stand
+    const avoid = [...plinths.slice(0, 3).filter(Boolean).map((p) => ({ x: p.x, z: p.z })), ...(raid.obstacles ?? [])].map((p) => ({ x: p.x - x, z: p.z - z, r: p.r }));
+    const fits = raid.fits ? (dx, dz) => raid.fits(x + dx, z + dz) : undefined;
+    const seats = raidSeats(guestIds, { min: raid.min, max: raid.max, fits, avoid });
     for (const [id, n] of placeOf) if (n > 3) {
-      const angle = wrap360(90 + 360 * (n - 4) / guests), rad = angle * RAD;
+      const { r, angle } = seats[n - 4], rad = angle * RAD;
       angles[id] = angle;
-      plinths[n - 1] = { x: x + r * Math.sin(rad), z: z - r * Math.cos(rad), h: PLINTH.heights[2] / 2, n, id, angle, r };
+      plinths[n - 1] = { x: x + r * Math.sin(rad), z: z - r * Math.cos(rad), h: 0, n, id, angle, r };
     }
   }
   return { plinths, players: plinths.map((p) => ({ x: p.x, y: p.h, z: p.z })), boss: { x, y: boss, z }, angles, rotation };

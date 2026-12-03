@@ -29,9 +29,9 @@ body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-f
 .mh{display:flex;justify-content:space-between;gap:8px;font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);margin:2px 0 clamp(4px,.9vh,8px)}
 
 /* the leader header: season on the left, the week and when it closes on the right; the right side wraps into two lines (never mid-phrase) when a theme's thick frame or the closing time leaves too little room */
-.c-lead .mh{flex-wrap:wrap;gap:3px 8px;line-height:1.15}
+.c-lead .mh{flex-wrap:wrap;justify-content:space-between;gap:5px 10px;line-height:1.3;margin-bottom:clamp(6px,1vh,10px)}
 .c-lead .mh>span{white-space:nowrap}
-.c-lead .mh .wk{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:3px 8px;margin-left:auto}
+.c-lead .mh .closes{flex-basis:100%;color:var(--ink2);white-space:normal}
 
 /* layout */
 .h-left{position:absolute;left:var(--edge);top:var(--edge);bottom:calc(var(--cards-h) + var(--edge) * 2);width:clamp(250px,20.5vw,340px);display:flex;flex-direction:column;gap:var(--gap);min-height:0}
@@ -42,8 +42,8 @@ body{font-family:var(--f-body);background:var(--page);color:var(--ink);-webkit-f
   /* Frame and padding, portrait, column gaps, and 22 pixel-font cells for TODAY / THIS WK. */
   --card-min:calc(2 * (var(--bw) + var(--pad-x,8px)) + var(--portrait-w) + 17px + 22 * var(--fs-xs))}
 .h-roster-cards{display:grid;flex:1;min-width:0;gap:var(--gap);grid-template-columns:repeat(var(--slots,1),minmax(0,1fr));grid-auto-columns:var(--card-min)}
-.h-roster-nav{flex:none;width:clamp(96px,10vw,145px);display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:6px;padding:3px;font:var(--fs-xs)/1.5 var(--f-head);text-align:center}
-.h-roster-nav .h-all{grid-column:span 2;display:flex;flex-direction:column;gap:4px;padding:6px 4px;line-height:1.3}
+.h-roster-nav{flex:none;width:clamp(86px,7.6vw,128px);display:grid;grid-template-columns:1fr 1fr;align-content:stretch;gap:6px;padding:3px;font:var(--fs-xs)/1.5 var(--f-head);text-align:center}
+.h-roster-nav .h-all{grid-column:span 2;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:6px 4px;line-height:1.35}
 .h-roster-nav .h-all b{font-weight:400;color:var(--accent)}
 .h-roster-nav .h-all output{color:var(--ink2)}
 .h-roster-nav .h-all:hover,.h-roster-nav .h-all:focus-visible{border-color:var(--accent);outline:none}
@@ -138,7 +138,14 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .h-work:focus-visible{box-shadow:0 0 0 2px var(--accent)}
 .h-work:active{transform:translateY(1px)}
 .h-card.me .h-work{color:var(--panel-solid);background:var(--accent);border-color:color-mix(in srgb,var(--accent) 60%,#000)}
-.h-card .body{min-width:0}
+/* three cards share the strip: a narrow card shortens its stats line. The body's font is the stats' (--fs-xs, which grows with
+   the window's height), so the thresholds are in characters: THIS WK becomes WK, then TODAY becomes DAY and the sparkline goes */
+.h-card .body{min-width:0;container-type:inline-size;font-size:var(--fs-xs)}
+@container (max-width:26em){.hud-stats .lg{display:none}}
+@container (max-width:21em){.hud-stats .lg2{display:none}.hud-mid .pspark{visibility:hidden}}
+/* a small window (under the layout check's sizes): the name, LP and today's change only; the rest is in the player's panel */
+@container (max-width:16em){.h-card .lv .lvt,.h-card .hp.exp,.hud-stats .wk{display:none}.hud-top .lv{gap:0}}
+.h-card .lv i{font-style:normal}
 .h-card .hud-top>span:first-child{color:var(--pc);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .h-card .hud-top .lv{flex:none;white-space:nowrap}
 .hud-mid{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:end;gap:8px;margin-top:clamp(2px,.5vh,5px)}
@@ -148,7 +155,7 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 .hp.exp{gap:9px;margin-top:clamp(3px,.6vh,6px)}
 .hp.exp .to{font:var(--fs-xs)/1 var(--f-head);color:var(--ink2);white-space:nowrap}
 .hud-stats{display:flex;justify-content:space-between;gap:8px;margin:clamp(3px,.6vh,6px) 0 0;font:var(--fs-xs)/1.2 var(--f-head);color:var(--ink2);white-space:nowrap}
-.hud-stats b{font-weight:400;color:var(--ink)}
+.hud-stats b{font-weight:400;color:var(--ink)}.hud-stats i{font-style:normal}
 .hud-stats .placing{color:var(--accent)}
 .hud-stats b.up,.up{color:var(--up)}.hud-stats b.dn,.dn{color:var(--dn)}
 .h-card:hover,.h-card.hover,.h-card.on,.h-boss:hover,.h-boss.hover,.h-boss.on{filter:brightness(1.08)}
@@ -158,15 +165,18 @@ html[data-theme=light] .h-work{background:color-mix(in srgb,var(--panel-solid) 9
 
 /* leader */
 .lead-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center}
-.lead-face{height:clamp(40px,7.4vh,64px);aspect-ratio:1;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
-.lead-name{font:var(--fs-sm)/1 var(--f-head);color:var(--ink2)}
-.lead-lp{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:6px;font:var(--fs-xs)/1 var(--f-head)}
+.lead-txt{min-width:0;display:flex;flex-direction:column;gap:clamp(4px,.7vh,7px)}
+.lead-face{height:clamp(34px,5.6vh,48px);aspect-ratio:1;background:var(--face-bg);box-shadow:var(--face-ring);overflow:hidden}
+.lead-name{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 6px;min-width:0;font:var(--fs-sm)/1 var(--f-head);color:var(--ink)}
+.lead-name small{font-size:var(--fs-xs);color:var(--ink2);flex:none}
+.lead-name span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lead-lp{display:flex;align-items:baseline;gap:4px 8px;font:var(--fs-xs)/1 var(--f-head);white-space:nowrap}
+.lead-lp small{font:inherit;color:var(--ink2)}
 /* the rank wraps under the LP as a whole when a long name (CHALLENGER) and a three-digit LP don't fit */
-.lead-rank{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-.lead-lp b{font:400 clamp(28px,4.8vh,46px)/.8 var(--f-num);align-self:baseline}
-.lead-vs{display:flex;flex-wrap:wrap;gap:3px 12px;margin-top:6px;font:var(--fs-xs)/1.3 var(--f-head)}
-.lead-vs b{font-weight:400;color:var(--up)}
-.lead-vs .me{color:var(--accent)}.lead-vs .more{color:var(--ink2);opacity:.8}
+.lead-rank{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;margin-left:auto;color:var(--ink2)}
+.lead-rank .gem{width:16px;height:18px}
+.lead-lp b{font:400 clamp(24px,3.8vh,36px)/.8 var(--f-num)}
+
 
 /* chart: the season LP chart (src/hud/charts.js). VT323 like the tools panel's chart: narrow, so the labels stay legible at this size */
 .c-chart{display:flex;flex-direction:column}

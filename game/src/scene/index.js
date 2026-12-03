@@ -144,13 +144,14 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
   const PODIUM_FRONT = PLINTH.front; // how far a plinth front is in front of the player's spot (world units)
   const V3 = (x, y, z) => new THREE.Vector3(x, y, z);
   const bossSize = () => bossEnt ? { w: bossEnt.width, h: bossEnt.height } : { w: 3, h: 3 };
-  // feet, head, and the two ends of the name tag above it (a wide tag must not slide under a panel either)
-  const playerPoints = (s, head) => [V3(s.x - 0.55, s.y, s.z), V3(s.x + 0.55, s.y, s.z), V3(s.x, s.y + head, s.z), V3(s.x - 0.75, s.y + head + 0.5, s.z), V3(s.x + 0.75, s.y + head + 0.5, s.z)];
+  // feet, head, and the name tag above it: both ends at its foot and its top (a wide tag must not slide under a panel or a corner badge either)
+  const playerPoints = (s, head) => [V3(s.x - 0.55, s.y, s.z), V3(s.x + 0.55, s.y, s.z), V3(s.x, s.y + head, s.z), V3(s.x - 0.75, s.y + head + 0.5, s.z), V3(s.x + 0.75, s.y + head + 0.5, s.z), V3(s.x - 0.75, s.y + head + 0.95, s.z), V3(s.x + 0.75, s.y + head + 0.95, s.z)];
   const bossSpot = () => { const b = stage.boss, f = fit0; return { x: b.x, y: b.y + f.dy, z: b.z + f.dz }; }; // where the boss stands: the stage's spot and the scene's offset
   const bossPoints = () => { const b = bossSpot(), { w, h } = bossSize(); return [V3(b.x - w * 0.42, b.y, b.z), V3(b.x + w * 0.42, b.y, b.z), V3(b.x, b.y + h + 0.85, b.z)]; }; // + hearts and tag
-  function stagePoints() {
+  // podium: only the boss and the top three (the raid behind them may spill towards the edges of the picture)
+  function stagePoints(podium = false) {
     const pts = [];
-    for (const s of stage.players) {
+    for (const s of podium ? stage.players.slice(0, 3) : stage.players) {
       pts.push(...playerPoints(s, 2.05));
       for (const dx of [-0.5, 0, 0.5]) pts.push(V3(s.x + dx, s.y * 0.12, s.z + PODIUM_FRONT), V3(s.x + dx, s.y * 0.9, s.z + PODIUM_FRONT)); // the plaque
     }
@@ -170,8 +171,15 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     if (!stage || !renderer) return;
     const W = Math.max(1, canvas.clientWidth), H = Math.max(1, canvas.clientHeight);
     const free = freeRect(insets, W, H, { padTop: TAG_PAD, padBottom: PLINTH_PAD });
-    const U = uOf(targetVec(cam().target), stagePoints()), box = uBox(U);
+    // Fit everyone, unless the raid is so big that the podium would shrink below RAID_ZOOM of its own fit: then frame the
+    // podium at that size and let the crowd fill the picture out to its edges.
+    const T = targetVec(cam().target), RAID_ZOOM = 0.7;
+    let U = uOf(T, stagePoints()), box = uBox(U);
     let fr = fitFrame(box, free, (H / 2) * 1.8);
+    if (stage.players.length > 8) { // a raid: a small team is always framed whole
+      const Up = uOf(T, stagePoints(true)), pbox = uBox(Up), pod = fitFrame(pbox, free, (H / 2) * 1.8);
+      if (fr.k < pod.k * RAID_ZOOM) { const k = pod.k * RAID_ZOOM; U = Up; box = pbox; fr = { k, axisX: free.cx - ((box.x0 + box.x1) / 2) * k, axisY: free.cy + ((box.y0 + box.y1) / 2) * k }; }
+    }
     // The corner badges are not a band, so the fit does not know about them: if a hero, tag or numeral would land under one (a hero by the top-left of the ring),
     // the picture zooms out about the middle of the free area until it clears (at most 30 percent, never to leave the stage smaller than that).
     if (corner.w > 0 && corner.h > 0) {
@@ -336,8 +344,10 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     trimGuestPlinths(ring.players.length);
     while (stage.plinths.length < ring.players.length) {
       const { x, y, z } = ring.players[stage.plinths.length];
-      const g = new THREE.Group(), pad = new THREE.Mesh(new THREE.BoxGeometry(PLINTH.w, y, PLINTH.d), new THREE.MeshStandardMaterial({ color: 0x656171 }));
-      pad.position.y = y / 2; g.add(pad); g.position.set(x, 0, z);
+      // the raid stands on the ground: an empty group keeps the plinth list in step with the spots
+      const g = new THREE.Group();
+      if (y > 0) { const pad = new THREE.Mesh(new THREE.BoxGeometry(PLINTH.w, y, PLINTH.d), new THREE.MeshStandardMaterial({ color: 0x656171 })); pad.position.y = y / 2; g.add(pad); }
+      g.position.set(x, 0, z);
       env.root.add(g); stage.plinths.push(g);
     }
   }
@@ -346,7 +356,7 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     const places = {};
     for (const e of players.values()) places[e.id] = e.place;
     const b = stage.boss;
-    ring = ringLayout(state.locations ?? {}, places, { x: b.x, z: b.z, boss: b.y, bossWidth: bossEnt ? bossEnt.width : undefined });
+    ring = ringLayout(state.locations ?? {}, places, { x: b.x, z: b.z, boss: b.y, bossWidth: bossEnt ? bossEnt.width : undefined, raid: stage.raid });
     syncPlinths();
     stage.players.forEach((t, i) => {
       plinthAt[i] ??= new THREE.Vector3(t.x, 0, t.z);

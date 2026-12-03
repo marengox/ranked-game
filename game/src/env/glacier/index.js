@@ -176,9 +176,10 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
   if (!low) root.add(instanced(keep(hull(THREE, pineGeo, 0.07)), pineInk, pineList));
 
   // ----- crystals (instanced, glowing) -----
-  const crGeo = keep(crystalGeometry(THREE)), crList = [], glints = [];
+  const crGeo = keep(crystalGeometry(THREE)), crList = [], glints = [], crystalSpots = []; // crystalSpots: where the raid may not stand
   const cluster = (cx0, cz, items, onPlate = true) => {
     const cx = fit(cx0, cz, 1.5);
+    crystalSpots.push({ x: cx, z: cz, r: 0.6 + Math.max(...items.map(([dx, dz, , w]) => Math.hypot(dx, dz) + w)) });
     const base = onPlate ? 0 : groundY(cx, cz);
     for (const [dx, dz, h, w, tilt] of items) {
       const x = cx + dx, z = cz + dz, ry = hash3(x, z, 1) * 6.28;
@@ -297,6 +298,7 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
     stage: {
       players: LAYOUT.players, plinths,
       boss: { ...BOSS }, pad: PED.stepR + 0.05,
+      raid: { min: PED.stepR + 0.85, max: PLATE_R, fits: (x, z) => Math.hypot(x, z) <= PLATE_R - 0.7, obstacles: crystalSpots }, // the raid (combat.js raidSeats): on the plate, off the pedestal's step and the crystals
       // Centred on the fight: the scene offsets the view for the HUD (scene.setInsets), so environments stay HUD-agnostic.
       camera: { target: { x: 0, y: 1.5, z: 0 }, distance: 15, minDistance: 7, maxDistance: 20, polar: 1.0, minPolar: 0.7, maxPolar: 1.5, minAzimuth: -0.95, maxAzimuth: 0.95 },
     },

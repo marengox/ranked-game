@@ -276,6 +276,13 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
   const stage = {
     players: LAYOUT.players, plinths: PLINTHS.map((p) => { const g = new THREE.Group(); g.position.set(p.x, 0, p.z); root.add(g); return g; }), // a group at each plinth's centre on the ground; the scene moves them
     boss: LAYOUT.boss, pad: ISLAND.r + 0.1,
+    // the raid (combat.js raidSeats): on the crust, clear of the lava pool, inside the column wall, short of the river, off the braziers and rocks
+    raid: {
+      min: BAY.r + 0.8, max: 10,
+      fits: (x, z) => z > RIVER_Z + 1.0 && (x / 11.3) ** 2 + ((z + 1.2) / 10.3) ** 2 < 0.78 ** 2,
+      // read when the scene lays the raid out (the braziers are declared further down)
+      get obstacles() { return [...BRAZ.map(([x, z]) => ({ x, z, r: 1.0 })), ...COLS.filter((k) => !k.wall).map((k) => ({ x: k.x, z: k.z, r: 0.7 + 0.4 * (k.s ?? 1) }))]; },
+    },
     camera: { target: { x: 0, y: 1.6, z: ISLAND.z }, distance: 16, polar: 1.0, minDistance: 8, maxDistance: 19, minPolar: 0.7, maxPolar: 1.45, minAzimuth: -0.95, maxAzimuth: 0.95 },
   };
   { // one merged body (sides tiled at 16 px a unit, the front painted to size) and one merged top plate per tier
