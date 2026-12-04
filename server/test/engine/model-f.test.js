@@ -110,7 +110,7 @@ test('the agent summary keeps its shape: standings with LP, weekly change and po
 test('the public rules carry the parameters players may see, and nothing hidden or of the old models', () => {
   const rules = publicRules();
   assert.deepEqual([rules.scale, rules.placement], [20, 14]);
-  for (const gone of ['blocks', 'cap', 'earlyDays', 'earlyFactor', 'window', 'par', 'margin', 'mmrHalfLife', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in rules), gone);
+  for (const gone of ['blocks', 'cap', 'earlyDays', 'earlyFactor', 'window', 'par', 'margin', 'mmrHalfLife', 'mmrWeight', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in rules), gone);
 });
 
 test('the board never carries the MMR, the median or the points, on a player or a day; a day shows LP lines only', async (t) => {

@@ -149,14 +149,108 @@ test('only players on the roster that day are in the median: former players coun
   assert.equal(scoreRoster([{ id: 'ada', events: [event(DAY, 1, 8)] }, { id: 'new', from: DAY, events: [] }], { now: END(DAY) }).ada.days.at(-1).median, 4);
 });
 
-test('the multiplier is 1 until MMR sets it: a multiplier hook scales every LP change', () => {
+test('a multiplier hook replaces the MMR multiplier on every LP change', () => {
   const roster = [{ id: 'ada', events: [event(DAY, 1, 8)] }, { id: 'ben', events: [event(DAY, 2, 2)] }, { id: 'cleo', events: [] }];
   const plain = scoreRoster(roster, { now: END(DAY) });
   const calls = [];
   const doubled = scoreRoster(roster, { now: END(DAY), multiplier: (change, context) => { calls.push(context); return 2; } });
   assert.equal(round(doubled.ada.days[0].lp, 6), round(2 * plain.ada.days[0].lp, 6));
-  assert.ok(calls.every((c) => c.player && c.day === DAY && 'lp' in c && 'placing' in c));
+  assert.ok(calls.every((c) => c.player && c.day === DAY && 'lp' in c && 'placing' in c && 'mmr' in c && 'standing' in c));
   assert.ok(calls.some((c) => c.line === 'close') && calls.some((c) => c.line === 'event'));
+});
+
+// ---- MMR ----
+// Five players with a season-1 history that orders their MMR ada > ben > cleo > dan > eve (daily gaps +20, +10, 0, −10, −20;
+// eve's rows are 0-point work, so she has played).
+// Season 2 starts on 2026-11-07 with every LP back at 0. Placement is off, so the multiplier applies at once.
+const MMR_RULES = { ...RULES, placement: 0 };
+const C = MMR_RULES.mmrWeight;
+const seasonTwo = (day) => (day < '2026-11-07' ? 1 : 2);
+const history = { ada: 40, ben: 30, cleo: 20, dan: 10, eve: 0 };
+const ladder = (extra = {}) => Object.entries(history).map(([id, pts]) => ({ id, events: [...N(5).map((d) => event(d, 1, pts)), ...(extra[id] ?? [])] }));
+
+test('the rules: MMR has a 14-day half-life and an admin weight c', () => {
+  assert.equal(RULES.mmrHalfLife, 14);
+  assert.equal(RULES.mmrWeight, 1);
+});
+
+test('MMR is a moving average of daily gaps with a 14-day half-life', () => {
+  // ada is 30 ahead on day one, then everyone is level for 14 days
+  const days = N(15);
+  const out = play({ ada: [event(days[0], 1, 30), ...days.slice(1).map((d) => event(d, 1, 5))], ben: days.slice(1).map((d) => event(d, 1, 5)), cleo: [] }, { rules: MMR_RULES, now: END(days.at(-1)) });
+  const alpha = 1 - 2 ** (-1 / 14);
+  // a day row carries the MMR it ran on (from before its close): 0 on the first day, then the first gap's share
+  assert.equal(out.ada.days[0].mmr, 0);
+  assert.equal(round(out.ada.days[1].mmr, 6), round(alpha * 30, 6));
+  assert.equal(out.ben.days[1].mmr, 0, 'the median of 30, 0 and 0 is 0: ben was on it');
+  // fourteen level days later it has halved
+  const after = play({ ada: [event(days[0], 1, 30), ...days.slice(1).map((d) => event(d, 1, 5))], ben: days.slice(1).map((d) => event(d, 1, 5)), cleo: days.slice(1).map((d) => event(d, 1, 5)) }, { rules: MMR_RULES, now: END(addDays(days.at(-1), 1)) });
+  assert.equal(round(after.ada.days.at(-1).mmr, 6), round(alpha * 30 / 2, 6));
+});
+
+test('MMR carries over a season reset while LP starts again at 0', () => {
+  const { ada, eve } = scoreRoster(ladder(), { rules: MMR_RULES, seasonOf: seasonTwo, now: END('2026-11-07') });
+  const [last, first] = [ada.days.find((d) => d.day === '2026-11-06'), ada.days.find((d) => d.day === '2026-11-07')];
+  assert.ok(last.lp > 0);
+  assert.equal(first.season, 2);
+  assert.equal(first.lp, 0);
+  assert.ok(first.mmr > 0 && first.mmr > last.mmr, 'the MMR the new season runs on is last season\'s, after its final day');
+  assert.ok(eve.days.at(-1).mmr < 0);
+});
+
+test('under-ranked players gain more and over-ranked players gain less: m = exp(c · (rank by MMR − rank by LP))', () => {
+  // on the first day of season 2 every LP is 0 (a tie), so only the MMR ranks differ: ada is top (1), eve bottom (0), the
+  // rest tied on LP sit in the middle (0.5). ada and eve each score 10 while the median stays 0.
+  const extra = { ada: [event('2026-11-07', 1, 10)], eve: [event('2026-11-07', 2, 10)] };
+  const { ada, eve } = scoreRoster(ladder(extra), { rules: MMR_RULES, seasonOf: seasonTwo, now: at('2026-11-07', 3) });
+  assert.equal(round(ada.events.at(-1).gain, 6), round(f(10) * Math.exp(C * 0.5), 6));
+  assert.equal(round(eve.events.at(-1).gain, 6), round(f(10) * Math.exp(-C * 0.5), 6));
+  // c is the admin's: 0 switches MMR off
+  const off = scoreRoster(ladder(extra), { rules: { ...MMR_RULES, mmrWeight: 0 }, seasonOf: seasonTwo, now: at('2026-11-07', 3) });
+  assert.equal(round(off.ada.events.at(-1).gain, 6), round(f(10), 6));
+});
+
+test('under-ranked players lose less and over-ranked players lose more: the inverse multiplier on losses', () => {
+  // a raid lifts everyone to the same LP on day one of season 2; on day two ada and eve do nothing while the rest score 10
+  const extra = { ben: [event('2026-11-08', 1, 10)], cleo: [event('2026-11-08', 1, 10)], dan: [event('2026-11-08', 1, 10)] };
+  const { ada, eve } = scoreRoster(ladder(extra), { rules: MMR_RULES, seasonOf: seasonTwo, raidDays: ['2026-11-07'], now: END('2026-11-08') });
+  const [adaDay, eveDay] = [ada.days.at(-1), eve.days.at(-1)];
+  assert.equal(adaDay.median, 10);
+  assert.equal(round(adaDay.close, 6), round(f(-10) / Math.exp(C * 0.5), 6));
+  assert.equal(round(eveDay.close, 6), round(f(-10) / Math.exp(-C * 0.5), 6));
+  assert.ok(Math.abs(adaDay.close) < Math.abs(f(-10)) && Math.abs(eveDay.close) > Math.abs(f(-10)));
+});
+
+test('a placing day runs at m = 1 while MMR keeps updating', () => {
+  const extra = { ada: [event('2026-11-07', 1, 10)] };
+  const { ada } = scoreRoster(ladder(extra), { rules: { ...RULES, placement: 30 }, seasonOf: seasonTwo, now: END('2026-11-07') });
+  assert.equal(ada.days.at(-1).placing, true);
+  assert.equal(round(ada.events.at(-1).gain, 6), round(f(10), 6));
+  assert.ok(ada.days.at(-1).mmr > 0);
+});
+
+test('an away day (PTO) does not move MMR', () => {
+  const days = N(3);
+  const roster = [{ id: 'ada', events: [event(days[0], 1, 30)] }, { id: 'ben', events: days.map((d) => event(d, 1, 10)) }, { id: 'cleo', events: [] }];
+  const { ada } = scoreRoster(roster, { rules: MMR_RULES, now: END(days[2]), away: (player, day) => player === 'ada' && day === days[1] });
+  assert.equal(ada.days[2].mmr, ada.days[1].mmr);
+});
+
+test('at launch MMR starts from the old hidden level, rescaled to gap units; before it the multiplier is 1', () => {
+  // the old level: the mean of a player's first placement days of points, then a 14-day moving average of the day's points,
+  // a day counting at most 30. Steady players keep a level equal to their daily points (dan's 50 counts as 30).
+  const launch = '2026-11-25';
+  const before = N(23); // 2026-11-02 to 2026-11-24
+  const steady = { ada: 10, ben: 20, cleo: 0, dan: 50 };
+  const roster = Object.entries(steady).map(([id, pts]) => ({ id, events: pts ? before.map((d) => event(d, 1, pts)) : [] }));
+  const out = scoreRoster(roster, { launch, now: END(launch) });
+  // rescaled to gap units: the level minus the roster's median level (median of 10, 20, 0, 30 is 15)
+  const seed = Object.fromEntries(Object.keys(steady).map((id) => [id, out[id].days.find((d) => d.day === launch).mmr]));
+  assert.deepEqual(Object.fromEntries(Object.entries(seed).map(([id, v]) => [id, round(v, 6)])), { ada: -5, ben: 5, cleo: -15, dan: 15 });
+  assert.ok(out.ada.days.filter((d) => d.day < launch).every((d) => d.mmr == null), 'no MMR before launch');
+  // before launch the multiplier is 1, even past placement
+  const flat = scoreRoster(roster, { launch, now: END(before.at(-1)), multiplier: () => 1 });
+  for (const id of Object.keys(steady)) assert.equal(out[id].days.find((d) => d.day === before.at(-1)).lp, flat[id].days.at(-1).lp);
 });
 
 test('an away player (the PTO seam) has no match: out of the median, and no LP change', () => {
@@ -187,7 +281,8 @@ test('LP starts each season at 0; placement is a player\'s first days from their
   const { ada } = play({ ada: N(10).map((d) => event(d, 1, 8)), ben: [] }, { rules, seasonOf, now: END(N(10).at(-1)) });
   assert.deepEqual(ada.days.map((d) => d.placing), [true, true, true, false, false, false, false, false, false, false]);
   const firstOfTwo = ada.days.find((d) => d.season === 2);
-  assert.equal(round(firstOfTwo.lp, 6), round(f(4), 6), 'the median of 8 and 0 is 4');
+  // the median of 8 and 0 is 4; ada's MMR carried over (above ben's) while both LP restarted at 0, so she is under-ranked
+  assert.equal(round(firstOfTwo.lp, 6), round(f(4) * Math.exp(RULES.mmrWeight * 0.5), 6));
   // a player who has not worked yet is placing; quiet days before the first event do not count towards placement
   const late = play({ ada: [event('2026-11-05', 1, 8)], ben: [event('2026-11-02', 1, 1)] }, { rules, now: END('2026-11-09') }).ada;
   assert.deepEqual(late.days.map((d) => d.placing), [true, true, true, true, true, true, false, false]);

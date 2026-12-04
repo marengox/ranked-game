@@ -21,8 +21,11 @@ export const DEFAULT_RULES = Object.freeze({
   // moves the day to f(gap final). scale is s, par is p. LP starts each season at 0 and never goes below 0.
   scale: 20,
   par: 15,
-  // Kept for the MMR (a moving average of daily gaps with this half-life, in days).
+  // MMR: a hidden moving average of each player's daily gaps with this half-life (in days), carried across seasons. It
+  // scales LP lines by m = exp(mmrWeight × (rank by MMR − rank by LP)) on gains and 1 ÷ m on losses (ranks as a share of
+  // the roster below, 0 to 1), so under-ranked players climb and over-ranked players fall back. mmrWeight is c; 0 turns MMR off.
   mmrHalfLife: 14,
+  mmrWeight: 1,
   // A player's first days ever, counted from their first work event.
   placement: 14,
   // A raid win adds this to every player's LP on the day it pays.
@@ -84,7 +87,7 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numbersIn = (obj, keys) => keys.every((k) => isNum(obj?.[k]) && obj[k] >= 0);
 export function checkRules(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be an object';
-  const scalars = ['dealCooldownDays', 'dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'placement', 'raid', 'target', 'demotionBuffer'];
+  const scalars = ['dealCooldownDays', 'dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'mmrWeight', 'placement', 'raid', 'target', 'demotionBuffer'];
   const bad = scalars.find((k) => !isNum(v[k]) || v[k] < 0);
   if (bad) return `${bad} must be a number of at least 0`;
   if (v.par <= 0 || v.mmrHalfLife <= 0) return 'par and mmrHalfLife must be above 0';

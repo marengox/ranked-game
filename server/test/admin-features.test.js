@@ -211,6 +211,12 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(r.data.scoring.raid, 110);
   assert.equal((await admin.del('/api/admin/rules?part=nope')).status, 400);
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
+
+  // Rules saved before a parameter existed show its default, so they can be saved again.
+  await app.db.query(`UPDATE settings SET value = value - 'mmrWeight' WHERE key = 'rules.scoring'`);
+  r = await admin.get('/api/admin/rules');
+  assert.equal(r.data.scoring.mmrWeight, 1);
+  assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {
