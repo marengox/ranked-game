@@ -144,7 +144,7 @@ test('a PR reverted before it was judged is never judged and costs nothing', asy
 
 test('a prospect scores each stage once, whichever source saw it first', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
-  const row = { prospect: 'acme.com', stage: 'reply', at: '2026-11-17T12:00:00Z', source: 'gmail', ref: 't', title: 'Hi' };
+  const row = { prospect: 'acme.com', stage: 'reply', at: '2026-11-17T12:00:00Z', source: 'email', ref: 't', title: 'Hi' };
   assert.equal(await store.recordAutomatic(row), true);
   assert.equal(await store.recordAutomatic({ ...row, at: '2026-11-18T12:00:00Z' }), false);
   assert.equal(await store.recordAutomatic({ ...row, stage: 'meeting' }), true);
@@ -271,7 +271,7 @@ test('a failed correction rolls back completely', async (t) => {
 test('excluding a prospect takes back its points in the weeks they were earned, and undoing gives them back', async (t) => {
   const { store, clock } = await testStore(t, '2026-10-20T12:00:00Z');
   await store.recordAutomatic({ prospect: 'investor.vc', stage: 'meeting', at: '2026-10-20T12:00:00Z', source: 'calendar', ref: 'e', title: 'Intro' });
-  await store.recordAutomatic({ prospect: 'investor.vc', stage: 'reply', at: '2026-10-20T12:00:00Z', source: 'gmail', ref: 't', title: 'Hi' });
+  await store.recordAutomatic({ prospect: 'investor.vc', stage: 'reply', at: '2026-10-20T12:00:00Z', source: 'email', ref: 't', title: 'Hi' });
   await store.recordAutomatic({ prospect: 'real.com', stage: 'meeting', at: '2026-10-20T12:00:00Z', source: 'calendar', ref: 'e', title: 'Demo' });
   assert.equal(await scoreOf(store, 'ada', '2026-10-23'), 11);
   clock.at = new Date('2026-11-05T12:00:00Z');
@@ -304,17 +304,28 @@ test('an excused week (retired): the store still holds it, one per season, and s
   assert.equal((await store.excusedWeeks()).length, 0);
 });
 
+test('a candidate stored before launch carries no key: it counts once per company, never once per thread', async (t) => {
+  const { store } = await testStore(t, '2026-11-12T12:00:00Z');
+  const old = { prospect: 'acme.com', stage: 'reply', source: 'email', title: 'Re: pilot', perThread: true, player: 'ada' };
+  assert.equal(await store.recordAutomatic({ ...old, at: '2026-11-10T10:00:00Z', ref: 't1' }), true);
+  assert.equal(await store.recordAutomatic({ ...old, at: '2026-11-11T10:00:00Z', ref: 't2' }), false);
+});
+
 test('a prospect\'s history lists what earned points before a moment, without the event\'s own thread', async (t) => {
   const { store } = await testStore(t, '2026-11-12T12:00:00Z');
   await store.recordAutomatic({ prospect: 'northwind.io', stage: 'meeting', at: '2026-10-10T10:00:00Z', source: 'calendar', ref: 'm1', title: 'Intro call', player: 'ben' });
-  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'reply', at: '2026-10-12T10:00:00Z', source: 'gmail', ref: 't1', title: 'Re: pilot', perThread: true, player: 'ada' });
-  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'reply', at: '2026-10-14T10:00:00Z', source: 'gmail', ref: 't2', title: 'Re: drawings', perThread: true, player: 'ada' });
-  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'outreach', at: '2026-10-01T10:00:00Z', source: 'gmail', ref: 't3:outreach', title: 'Worth nothing', perThread: true, player: 'ada', points: 0 });
+  // Thread t1 with Pat earned the outreach and the reply; t2 is with Kim; t3 earned nothing.
+  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'outreach', at: '2026-10-02T10:00:00Z', source: 'email', ref: 't1:outreach', title: 'Pilot', key: 'pat@northwind.io', player: 'ada' });
+  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'reply', at: '2026-10-12T10:00:00Z', source: 'email', ref: 't1', title: 'Re: pilot', key: 'pat@northwind.io', player: 'ada' });
+  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'reply', at: '2026-10-14T10:00:00Z', source: 'email', ref: 't2', title: 'Re: drawings', key: 'kim@northwind.io', player: 'ada' });
+  await store.recordAutomatic({ prospect: 'northwind.io', stage: 'outreach', at: '2026-10-01T10:00:00Z', source: 'email', ref: 't3:outreach', title: 'Worth nothing', key: 'lee@northwind.io', player: 'ada', points: 0 });
   await store.recordAutomatic({ prospect: 'other.co', stage: 'deal', at: '2026-10-20T10:00:00Z', source: 'signed', ref: 'gmail:s1', title: 'Order form signed', player: 'ada' });
-  const history = await store.prospectHistory({ parties: ['northwind.io', 'other.co', 'unknown.example'], before: '2026-10-13T00:00:00Z', ref: 'gmail:t1' });
+  const history = await store.prospectHistory({ parties: ['northwind.io', 'other.co', 'unknown.example'], before: '2026-10-13T00:00:00Z', ref: 'email:t1' });
   assert.deepEqual(Object.keys(history), ['northwind.io'], 'later events, other threads after the moment and unknown parties are absent');
   assert.deepEqual(history['northwind.io'].map((r) => [r.stage, r.title, r.player]), [['meeting', 'Intro call', 'ben']], 'not its own thread, and not a row that earned nothing');
   const all = await store.prospectHistory({ parties: ['northwind.io', 'other.co'] });
-  assert.deepEqual(all['northwind.io'].map((r) => r.stage), ['reply', 'reply', 'meeting']); assert.equal(all['other.co'][0].stage, 'deal');
+  assert.deepEqual(all['northwind.io'].map((r) => r.stage), ['reply', 'reply', 'meeting', 'outreach']); assert.equal(all['other.co'][0].stage, 'deal');
+  // A signed notice's ref holds its own colon: its notice is still its own.
+  assert.deepEqual(await store.prospectHistory({ parties: ['other.co'], ref: 'signed:gmail:s1' }), {});
   assert.deepEqual(await store.prospectHistory({ parties: [] }), {});
 });

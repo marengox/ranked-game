@@ -19,10 +19,10 @@ export function directNumber(repo, player, day, week, branch = null) {
 export const featureNumber = (groupNumber, index) => -parseInt(createHash('sha256').update(`${groupNumber}:${index}`).digest('hex').slice(0, 7), 16) - 1;
 export const playerByEmail = (email) => PLAYERS.find((p) => p.email === String(email ?? '').trim().toLowerCase()) ?? null;
 const EXCLUDED = 'Excluded';
-// The key of a candidate stored before the pipeline keyed candidates (no candidate.key): per thread or per company.
-const legacyEntryKey = ({ prospect, stage, ref, perThread, document }) => (['qualified', 'deal'].includes(stage)
-  ? `${prospect}#${document ?? ref ?? ''}`
-  : perThread && ref ? `${prospect}#${String(ref).replace(/:outreach$/, '')}` : prospect);
+// The key of a candidate stored before launch, when candidates carried no key: a document stage under its document, any
+// other once per company, so a candidate from before per-party dedup can never score a party twice.
+const legacyEntryKey = ({ prospect, stage, ref, document }) => (['qualified', 'deal'].includes(stage)
+  ? `${prospect}#${document ?? ref ?? ''}` : prospect);
 // A PTO day can change only while it is open or still to come.
 function openDay(now, day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || day < dayOf(now)) throw fail(400, 'Pick today or a later day');
@@ -364,9 +364,9 @@ export class Store {
   // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
   // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
   // a reminder or a re-send, adds nothing.
-  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, perThread = false, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage] }) {
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage] }) {
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
-    const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, perThread, document });
+    const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, document });
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
       const { rows } = await db.query(

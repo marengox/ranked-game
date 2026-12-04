@@ -152,7 +152,7 @@ test('a reply is qualified like every other stage: a real human is not enough, t
   assert.deepEqual(mapGateAnswers([real, category(0.1, 'customer')], 'outreach'), { relevant: true, category: 'customer' });
   assert.equal(mapGateAnswers([{ ...real, probability: 0.1 }, category(0.1, 'customer')], 'outreach').relevant, false, 'an auto-reply from a customer is still not a reply');
   for (const stage of ['outreach', 'reply']) {
-    const request = buildGateRequest({ kind: 'outreach', source: 'gmail', stage }, { company: 'Northwind Labs' });
+    const request = buildGateRequest({ kind: 'outreach', source: 'email', stage }, { company: 'Northwind Labs' });
     assert.match(request.questions[1].instructions, /about Northwind Labs business/);
     assert.match(request.questions[1].instructions, /vendor/);
     assert.match(request.questions[0].choices.find((c) => c.value === 'not_relevant').description, /introduction we make between two outside parties/);
@@ -171,14 +171,14 @@ test('the gate reads every outside party with its profile, memory and history, o
     history: async (query) => { histories.push(query); return { 'contoso.example': [{ stage: 'meeting', at: '2026-10-20T10:00:00Z', title: 'Contoso intro call', player: 'ben' }] }; },
   });
   // An introducer opens the thread; the prospect she introduces answers. Both are looked up, neither is assumed.
-  const thread = { kind: 'outreach', ref: 'gmail:t1', source: 'gmail', stage: 'reply', prospect: 'intro.example#t1', at: '2026-11-02T10:00:00Z', title: 'Ana <> Ben', conversation: {
+  const thread = { kind: 'outreach', ref: 'email:t1', source: 'email', stage: 'reply', prospect: 'intro.example', at: '2026-11-02T10:00:00Z', title: 'Ana <> Ben', conversation: {
     channel: 'email', ref: 't1',
     participants: [{ role: 'party', identity: 'iva@intro.example', name: 'Iva' }, { role: 'player', identity: 'ben@northwind.example' }, { role: 'party', identity: 'ana@contoso.example', name: 'Ana Lee' }],
     messages: [{ sender: 'iva@intro.example', at: '2026-11-01T10:00:00Z', text: 'Meet Ana.' }, { sender: 'ana@contoso.example', at: '2026-11-02T10:00:00Z', text: 'Keen to talk about our new site.' }],
   } };
   const verdict = await evaluator.evaluate(thread);
   assert.deepEqual(looked, ['intro.example', 'contoso.example']); assert.deepEqual(asked, ['intro.example', 'contoso.example']);
-  assert.deepEqual(histories, [{ parties: ['intro.example', 'contoso.example'], before: '2026-11-02T10:00:00Z', ref: 'gmail:t1' }]);
+  assert.deepEqual(histories, [{ parties: ['intro.example', 'contoso.example'], before: '2026-11-02T10:00:00Z', ref: 'email:t1' }]);
   const contoso = verdict.parties.find((p) => p.party === 'contoso.example');
   assert.deepEqual(contoso, { party: 'contoso.example', people: ['Ana Lee <ana@contoso.example>'], role: 'wrote 1 of 2 messages', profile, memory: [{ title: 'Contoso', type: 'company', text: 'Prospect met in October.' }],
     scored: { counts: { meeting: 1 }, recent: [{ stage: 'meeting', on: '2026-10-20', title: 'Contoso intro call', by: 'ben' }] } });
@@ -205,7 +205,7 @@ test('the gate reads every outside party with its profile, memory and history, o
 });
 
 test('the gate decides every pipeline stage with no scorer call; PRs and social posts keep their scorer', async () => {
-  const stages = [['gmail', 'outreach'], ['gmail', 'reply'], ['calendar', 'meeting'], ['signed', 'deal'], ['drive', 'qualified']].map(([source, stage]) => ({ kind: 'outreach', ref: `${source}:${stage}`, source, stage, prospect: 'acme.example' }));
+  const stages = [['email', 'outreach'], ['email', 'reply'], ['calendar', 'meeting'], ['signed', 'deal'], ['drive', 'qualified']].map(([source, stage]) => ({ kind: 'outreach', ref: `${source}:${stage}`, source, stage, prospect: 'acme.example' }));
   const work = [{ kind: 'social', ref: 'x:1', text: 'post' }, { kind: 'pr', ref: 'r#1', repo: 'r', number: 1, files: [] }];
   const no = fakeRunner({ gate: () => ({ category: 'not_relevant', category_probability: 0.95, real_probability: 0.05, reason: 'no' }) });
   for (const event of [...stages, ...work]) {

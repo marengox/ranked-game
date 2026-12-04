@@ -31,7 +31,7 @@ function capturingRunner() {
 }
 
 const event = {
-  kind: 'outreach', source: 'gmail', stage: 'reply', ref: 'gmail:t1', counterparty: 'globex.example',
+  kind: 'outreach', source: 'email', stage: 'reply', ref: 'email:t1', counterparty: 'globex.example',
   title: 'Re: Pilot scope', people: ['Hana Ito <hana.ito@globex.example>'],
   conversation: { channel: 'email', ref: 't1', participants: [{ role: 'party', identity: 'hana.ito@globex.example', name: 'Hana Ito' }], messages: [{ sender: 'hana.ito@globex.example', at: '2026-11-02T09:00:00.000Z', text: 'Can we start the pilot with 10 sites?' }] },
 };
@@ -62,12 +62,12 @@ test('a judged event\'s prompts contain the company context; with every source o
   // Every source off: the event is still judged, without context.
   for (const s of await listSources(db)) await updateSource(db, keys, actor, s.id, { enabled: false });
   const bare = capturingRunner();
-  const off = await createEvaluator({ runner: bare, prompts, company: 'Northwind Labs', context, contextText }).evaluate({ ...event, ref: 'gmail:t2' });
+  const off = await createEvaluator({ runner: bare, prompts, company: 'Northwind Labs', context, contextText }).evaluate({ ...event, ref: 'email:t2' });
   assert.equal(off.relevant, true);
   assert.doesNotMatch(bare.calls[0].prompt, /Company brief:|Globex \(globex/);
 
   // A failing context source never breaks judging.
   const broken = capturingRunner();
-  const failing = await createEvaluator({ runner: broken, prompts, context: async () => { throw new Error('down'); }, contextText: async () => { throw new Error('down'); } }).evaluate({ ...event, ref: 'gmail:t3' });
+  const failing = await createEvaluator({ runner: broken, prompts, context: async () => { throw new Error('down'); }, contextText: async () => { throw new Error('down'); } }).evaluate({ ...event, ref: 'email:t3' });
   assert.equal(failing.relevant, true);
 });
