@@ -133,3 +133,12 @@ test('machines on a calendar invite are marked, so they are never taken for a pa
     { email: 'calendar-invite@lu.ma.luma-mail.com', responseStatus: 'accepted' }] }], owner, '2026-11-12T00:00:00Z');
   assert.deepEqual(partiesOf({ ...meeting, kind: 'outreach', source: 'calendar', stage: 'meeting' }), [{ party: 'acme.com', people: ['Pat <pat@acme.com>'], role: 'organizer, accepted' }]);
 });
+
+test('a signed notice names its document: the id the platform prints, else the Message-ID every copy shares, else the message', () => {
+  const signed = (id, headers, body = '') => ({ id, internalDate: String(Date.parse('2026-11-16T10:00:00Z')), snippet: '',
+    payload: { mimeType: 'text/plain', body: { data: b64(body) }, headers: [{ name: 'From', value: 'dse@docusign.net' }, { name: 'Subject', value: 'Completed: Order form' }, ...headers] } });
+  const documentOf = (message) => extractThreadEvidence({ id: 't', messages: [message] }, owner).signed[0].document;
+  assert.equal(documentOf(signed('m1', [{ name: 'Message-ID', value: '<a@docusign.net>' }], 'All parties have signed. Envelope ID: 1A2B3C4D-AAAA-BBBB-CCCC-0123456789AB')), 'document:1a2b3c4d-aaaa-bbbb-cccc-0123456789ab');
+  assert.equal(documentOf(signed('m2', [{ name: 'Message-ID', value: '<Copy-1@docusign.net>' }])), 'message:copy-1@docusign.net');
+  assert.equal(documentOf(signed('m3', [])), 'gmail:m3');
+});

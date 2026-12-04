@@ -12,7 +12,7 @@ const GROUPS = [
 ];
 const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days'], ['demotionBuffer', 'Demotion buffer (LP)']];
 const LADDER = [
-  ['scale', 'Curve scale s (LP)'], ['par', 'Curve width p (points)'], ['mmrHalfLife', 'MMR half-life (days)'], ['mmrWeight', 'MMR weight c (0 turns MMR off)'], ['dealCooldownDays', 'Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
+  ['scale', 'Curve scale s (LP)'], ['par', 'Curve width p (points)'], ['mmrHalfLife', 'MMR half-life (days)'], ['mmrWeight', 'MMR weight c (0 turns MMR off)'], ['Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
 ];
 const words = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
 

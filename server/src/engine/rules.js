@@ -13,7 +13,6 @@ export const DEFAULT_RULES = Object.freeze({
   // The points table for pipeline stages: the judge only classifies a stage (valid or not), and a valid one scores these
   // points, read when its award is settled, so an edit never reprices past awards.
   outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
-  dealCooldownDays: 30,
   dealBankMinUsd: 1000,
   // PvP. Every scored piece of work adds its points to the player's game day (from the week-close time to the same time
   // the next day, weekends included), linearly and with no cap. The gap is those points minus the median of the whole
@@ -91,7 +90,7 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numbersIn = (obj, keys) => keys.every((k) => isNum(obj?.[k]) && obj[k] >= 0);
 export function checkRules(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be an object';
-  const scalars = ['dealCooldownDays', 'dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'mmrWeight', 'placement', 'raid', 'target', 'demotionBuffer'];
+  const scalars = ['dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'mmrWeight', 'placement', 'raid', 'target', 'demotionBuffer'];
   const bad = scalars.find((k) => !isNum(v[k]) || v[k] < 0);
   if (bad) return `${bad} must be a number of at least 0`;
   if (v.par <= 0 || v.mmrHalfLife <= 0) return 'par and mmrHalfLife must be above 0';

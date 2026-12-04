@@ -73,7 +73,7 @@ export async function seedDemo(db, { now = new Date(), weeks = 6, admin = false 
         if (p.lane === 'outreach') {
           const prospect = PROSPECTS[Math.floor(rand() * PROSPECTS.length)];
           const stage = rand() < 0.6 ? 'outreach' : rand() < 0.75 ? 'reply' : 'meeting';
-          if (await store.recordAutomatic({ prospect, stage, at: when, source: 'demo', ref: `demo-${number++}`, title: `Conversation with ${prospect}`, perThread: stage !== 'meeting', player: p.id })) counted++;
+          if (await store.recordAutomatic({ prospect, stage, at: when, source: 'demo', ref: `demo-${number++}`, title: `Conversation with ${prospect}`, key: `contact-${number}@${prospect}`, player: p.id })) counted++;
         } else {
           const repo = p.lane === 'design' ? 'northwind/design-system' : 'northwind/clinic-app';
           const n2 = number++;

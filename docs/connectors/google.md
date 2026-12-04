@@ -133,8 +133,8 @@ its URL) and pick a layout:
 
 Names matching **Names to ignore** (`_*`, `Template*`, `Demos` by default; `*` matches anything) are skipped. A deal is
 credited to every player whose mailbox saw the counterparty; when none did, to **Player credited for a folder deal**
-(default: the first player in the outreach lane). Deals with the same counterparty within `dealCooldownDays` (30) count
-once. The folder is read as one account: **Whose account reads the customers folder**, else the deal owner, else the
+(default: the first player in the outreach lane). A new customer counts as qualified, not as a deal: only a signed
+notice counts a deal, once per signed document. The folder is read as one account: **Whose account reads the customers folder**, else the deal owner, else the
 first connected player.
 
 **Customer aliases** (one per line, `Contoso = contoso.example, Contoso Ltd`) merge names that the judge or the folder
