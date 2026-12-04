@@ -40,7 +40,9 @@ even a valid database backup cannot recover those credentials; see [Backups](bac
   and define monthly raid goals. A season includes at least one weekly close in the company time zone.
 - **Connectors**: configure sources and follow their account-linking instructions:
   [GitHub](connectors/github.md) for code, [Google](connectors/google.md) for outreach and attendance,
-  [X](connectors/x.md) and [LinkedIn](connectors/linkedin.md) for social posts. The [Slack feed](connectors/slack.md)
+  [X](connectors/x.md) and [LinkedIn](connectors/linkedin.md) for social posts, and
+  [LinkedIn messages](connectors/unipile.md), where players link LinkedIn through Unipile (a paid third-party service
+  that holds their LinkedIn sessions). The [Slack feed](connectors/slack.md)
   publishes updates to a channel. Sign-in OAuth and source authorizations are separate.
 - **Branding**: choose the product name and accent colour, and upload a logo and favicon. Uploaded assets live
   in the database; no image rebuild is needed.

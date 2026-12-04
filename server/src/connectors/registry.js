@@ -24,9 +24,10 @@ function check(connector, folder) {
   if (connector.id !== folder || !ID.test(connector.id)) throw new Error(`connectors/${folder}: id must equal the folder name`);
   if (!connector.label || typeof connector.health !== 'function') throw new Error(`connectors/${folder}: label and health(ctx) are required`);
   const user = connector.user;
-  if (user && !['oauth', 'identity'].includes(user.kind)) throw new Error(`connectors/${folder}: user.kind must be oauth or identity`);
+  if (user && !['oauth', 'identity', 'hosted'].includes(user.kind)) throw new Error(`connectors/${folder}: user.kind must be oauth, identity or hosted`);
   if (user?.kind === 'oauth' && (!user.authorizeUrl || !user.tokenUrl)) throw new Error(`connectors/${folder}: user oauth needs authorizeUrl and tokenUrl`);
   if (user?.kind === 'identity' && !user.field) throw new Error(`connectors/${folder}: user identity needs field`);
+  if (user?.kind === 'hosted' && (typeof user.link !== 'function' || typeof user.complete !== 'function')) throw new Error(`connectors/${folder}: user hosted needs link(ctx, options) and complete(ctx, payload)`);
 }
 
 // Registers a connector's settings and secrets (once per id). Exported for tests that build connectors inline.
