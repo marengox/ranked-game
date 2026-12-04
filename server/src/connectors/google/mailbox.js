@@ -2,6 +2,7 @@
 // is only a hint (gmail_history:<email>); consumed advances only with persisted evidence. Work pages
 // and their staged evidence survive restarts, quota failures and model failures.
 import { randomUUID } from 'node:crypto';
+import { withConversation } from './gmail.js';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SCHEMA_VERSION = 2;
 const pending = () => Object.assign(new Error('Gmail checkpoint pending'), { transient: true });
@@ -102,9 +103,15 @@ function mailboxStorage(store, owner) {
   return store.query && store.tx ? new SqlMailbox(store, owner) : new KeyValueMailbox(store, owner);
 }
 
+// Rows stored before conversations existed are read as conversations too.
+async function readEvidence(storage, owner, windows) {
+  const rows = await storage.evidence(windows);
+  return Object.fromEntries(Object.entries(rows).map(([kind, list]) => [kind, list.map((row) => withConversation(row, owner))]));
+}
+
 export async function readAttributionMailboxes(store, configured) {
   return Promise.all(configured.filter(box => box.email).map(async ({id, email}) => ({
-    player: id, ...await mailboxStorage(store, email.toLowerCase()).evidence({ outreach: null, replies: null, signed: null }),
+    player: id, ...await readEvidence(mailboxStorage(store, email.toLowerCase()), email.toLowerCase(), { outreach: null, replies: null, signed: null }),
   })));
 }
 
@@ -114,7 +121,7 @@ export class MailboxCache {
     this.storage = mailboxStorage(store, owner);
   }
   read() { return this.storage.state(); }
-  evidence(windows) { return this.storage.evidence(windows); }
+  evidence(windows) { return readEvidence(this.storage, this.owner, windows); }
   async refresh() {
     const claimOwner = randomUUID();
     if (this.store.claim && !await this.store.claim('gmail_ingest', this.owner, claimOwner, 10 * 60_000)) throw pending();

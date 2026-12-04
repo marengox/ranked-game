@@ -3,27 +3,21 @@
 // A mailbox is { id: player id, email: the mailbox address }; the address decides which messages are the player's own.
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
+import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
 import {
   SIGN_SENDERS,
   isSignedNotice,
-  addressOf,
-  addressesOf,
-  prospectOf,
-  isOwnAddress,
-  isExternalAddress,
-  plainText,
+  isAutomatedAddress,
+  conversationOf,
+  signedNotice,
   outreachInThread,
   replyInThread,
   extractThreadEvidence,
-} from '../../engine/counterparty-intake.js';
+} from './gmail.js';
 
 export { GMAIL_SCOPE };
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users';
 
-export { SIGN_SENDERS, isSignedNotice, addressOf, addressesOf, prospectOf, isExternalAddress, outreachInThread, replyInThread };
-
-// Quoted history repeats earlier messages, so only each message's own new text goes to the judge.
-const ownText = (text) => text.split(/\r?\n(?:On .+wrote:|-{2,} ?Original Message|From: .+@)/)[0].split(/\r?\n/).filter((line) => !line.startsWith('>')).join('\n').trim();
 const header = (message, name) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
 
 // A meeting counts once it has ended, was not cancelled, and the calendar owner and an outside person both
@@ -45,7 +39,9 @@ export function meetingsFromEvents(events, owner, now) {
     const counts = new Map();
     for (const prospect of prospects) counts.set(prospect, (counts.get(prospect) ?? 0) + 1);
     const primary = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
-    if (primary) found.push({ prospect: primary, at: new Date(end).toISOString(), ref: event.id, title: event.summary ?? '', description: event.description ?? '', organizer: event.organizer ?? null, attendees });
+    // Machines on the invite (booking tools, group calendars) are marked, so the engine never takes them for a party.
+    const marked = attendees.map((a) => (a.email && isAutomatedAddress(String(a.email).toLowerCase()) ? { ...a, automated: true } : a));
+    if (primary) found.push({ prospect: primary, at: new Date(end).toISOString(), ref: event.id, title: event.summary ?? '', description: event.description ?? '', organizer: event.organizer ?? null, attendees: marked });
   }
   return found;
 }
@@ -150,13 +146,8 @@ export class MailboxPass {
     const found = [];
     for (const { id } of ids) {
       const message = await this.get(`${GMAIL}/me/messages/${id}?${params}`);
-      const subject = header(message, 'Subject');
-      if (!isSignedNotice(subject)) continue;
-      found.push({
-        ref: `gmail:${id}`, source: 'signed', at: new Date(Number(message.internalDate)).toISOString(),
-        sender: addressOf(header(message, 'From')), subject, snippet: message.snippet ?? '',
-        body: plainText(message.payload) || message.snippet || '',
-      });
+      if (!isSignedNotice(header(message, 'Subject'))) continue;
+      found.push(signedNotice({ ...message, id }));
     }
     return found;
   }
@@ -176,14 +167,12 @@ export class MailboxPass {
     const quoted = prospect.includes('@') ? prospect : `*@${prospect}`;
     const since = new Date(new Date(now).getTime() - 120 * 86_400_000);
     const ids = await this.messageIds(`(from:${quoted} OR to:${quoted}) after:${Math.floor(since.getTime() / 1000)}`, 100);
-    const threads = [];
+    const conversations = [];
     for (const id of [...new Set(ids.map((m) => m.threadId))].slice(0, 10)) {
-      const thread = await this.get(`${GMAIL}/me/threads/${id}?format=full`);
-      const lines = (thread.messages ?? []).map((message) => `From ${addressOf(header(message, 'From'))}, ${header(message, 'Date')}\nSubject: ${header(message, 'Subject')}\n${ownText(plainText(message.payload))}`);
-      threads.push(lines.join('\n\n'));
+      conversations.push(conversationOf(await this.get(`${GMAIL}/me/threads/${id}?format=full`), this.owner));
     }
     const meetings = (await this.meetings(since, now)).filter((m) => m.prospect === prospect).map((m) => `${m.at.slice(0, 10)}: ${m.title}`);
-    return { threads, meetings };
+    return { conversations, meetings };
   }
 }
 
@@ -276,7 +265,7 @@ export class OutreachSource {
   }
   async evidence(prospect, now) {
     const parts = await Promise.all(this.boxes.map(({ box }) => box.evidence(prospect, now)));
-    return { threads: parts.flatMap((p) => p.threads), meetings: [...new Set(parts.flatMap((p) => p.meetings))] };
+    return { conversations: parts.flatMap((p) => p.conversations), meetings: [...new Set(parts.flatMap((p) => p.meetings))] };
   }
 }
 export { CALENDAR_SCOPE };
