@@ -1,6 +1,8 @@
 // The rule book, generated from the active rules: the game's bundled book (rulebook.md is its template) with the numbers
-// an admin can change filled in from rules.scoring, rules.tiers, the week close, the seasons and the product name.
-// Served to the game at GET /play/api/rules (api/rules.js) and previewed in the admin.
+// an admin can change filled in from rules.scoring (the stage points rules.outreach, the curve's scale and par, placement,
+// social, attendance, raid, ranks), rules.tiers, the week close, the seasons and the product name.
+// Served to the game at GET /play/api/rules (api/rules.js) and previewed in the admin. The game's bundled copy
+// (game/src/hud/rules/rules.md) is renderRuleBook({ bundled: true }): regenerate it with `npm run rulebook -w server`.
 import { readFileSync } from 'node:fs';
 import { DEFAULT_RULES, DEFAULT_IMPACT_TIERS } from '../engine/rules.js';
 
@@ -13,6 +15,12 @@ const THEME_WORLDS = { haunted: 'Haunted tower', glacier: 'Frozen peak', meadow:
 const cell = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ').trim();
 const num = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100));
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const lpText = (lp) => `${lp < 0 ? '−' : '+'}${Math.abs(lp).toFixed(1)} LP`;
+
+// The LP a whole day earns at a gap, before recent form: f(gap) = scale · sign(gap) · ln(1 + |gap| ÷ par) (engine/scoring.js).
+export const curveLp = (gap, { scale, par }) => Math.sign(gap) * scale * Math.log(1 + Math.abs(gap) / par);
+// The worked example of the curve: a few gaps, ahead and behind.
+const CURVE_GAPS = [3, 8, 15, 40, 100];
 
 // '16:00' -> '4 pm', '09:30' -> '9:30 am', '00:00' -> '12 am'.
 export function clockTime(hhmm) {
@@ -23,8 +31,12 @@ export function clockTime(hhmm) {
 const dateText = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 
 // scoring, tiers: the rules (defaults when missing). weekClose: { day, time }. seasons: [{ name, start, end, theme }].
-export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS, product = 'Ranked', weekClose = { day: 'friday', time: '17:00' }, seasons = [] } = {}) {
+// bundled: the game's built-in copy, which describes the default rules rather than the ones in force.
+export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS, product = 'Ranked', weekClose = { day: 'friday', time: '17:00' }, seasons = [], bundled = false } = {}) {
   const rules = { ...DEFAULT_RULES, ...scoring };
+  const stages = { ...DEFAULT_RULES.outreach, ...rules.outreach };
+  const curveTable = ['| Gap at the close | Ahead of the median | Behind it |', '| --- | --- | --- |',
+    ...CURVE_GAPS.map((gap) => `| ${gap} points | ${lpText(curveLp(gap, rules))} | ${lpText(curveLp(-gap, rules))} |`)].join('\n');
   const ranks = rules.ranks;
   const tiersTable = ['| Tier | Points | What it means |', '| --- | --- | --- |', ...tiers.map((t) => `| ${cell(t.label)} | ${num(t.points)} | ${cell(t.description) || '-'} |`)].join('\n');
   const ranksTable = ['| Rank | From LP |', '| --- | --- |', ...ranks.map((name, i) => {
@@ -41,6 +53,11 @@ export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT
   const cap = rules.social.dailyCap;
   const values = {
     product: cell(product) || 'Ranked',
+    bookSource: bundled
+      ? 'This book holds the rules as they are set by default; your admins can change the numbers.'
+      : 'This book is written from the rules your admins have set, so every number in it is the one in force.',
+    ...Object.fromEntries(['outreach', 'reply', 'meeting', 'qualified', 'deal'].map((k) => [`outreach.${k}`, num(stages[k])])),
+    curveTable,
     raid: num(rules.raid),
     placement: num(rules.placement),
     demotionBuffer: num(rules.demotionBuffer),

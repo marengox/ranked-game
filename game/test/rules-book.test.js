@@ -39,13 +39,14 @@ test('rules.md: the chapters the game links to exist, and every picture directiv
   for (const [, to] of source.matchAll(/\]\(#([\w-]+)\)/g)) assert.ok(ids.includes(to), 'link to ' + to);
 });
 
-test('the LP chapters tell the F + MMR story in plain words: no lanes, no hidden numbers', () => {
+test('the LP chapters tell the median story in plain words: no lanes, no formulas, no hidden MMR, no slip', () => {
   const book = parseBook(source), lp = book.chapters.find((c) => c.id === 'lp'), start = book.chapters.find((c) => c.id === 'start');
   const words = (c) => renderChapter(c, { directive: () => '' }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const text = words(lp) + ' ' + words(book.chapters.find((c) => c.id === 'points')) + ' ' + words(start);
   assert.doesNotMatch(source, /\blanes?\b|engineers?\b|engineering/i, 'nobody has a lane');
-  for (const idea of [/tasks add/i, /level/i, /inactive/i, /slip/i, /pull/i, /Placement is for new players/, /resets your LP, not your level/, /never resets/]) assert.match(text, idea);
-  for (const hidden of [/45[- ]day|half-life/i, /\b160\b/, /1\.05/, /\bln\b|logarithm/i, /\bpar\b/i, /exponential/i, /target/i, /form/i]) assert.doesNotMatch(words(lp), hidden);
+  for (const idea of [/points add up/i, /median/i, /gap/i, /no daily cap/i, /close line/i, /recent form/i, /PTO/, /Every season starts with placement/, /New players get their own placement/, /once per party/i]) assert.match(text, idea);
+  for (const gone of [/\bslip/i, /pull(ed)? toward/i, /your level/i, /tasks add LP at once/i, /worth less each/i, /Placement is for new players/]) assert.doesNotMatch(source, gone);
+  for (const hidden of [/half-life/i, /\bMMR\b/, /multiplier/i, /\bln\b|logarithm/i, /\bpar\b/i, /exponential/i, /target/i]) assert.doesNotMatch(words(lp), hidden);
 });
 
 test('the book\'s emblems: every chapter has one, each bakes to a sprite, and the CSS ornaments bake too', async () => {

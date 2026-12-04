@@ -11,6 +11,7 @@
     "seed-demo": "node src/cli.js seed-demo",
     "fixture": "node src/cli.js fixture",
     "slack:preview": "node scripts/slack-preview.js",
+    "rulebook": "node scripts/rulebook.js",
     "trial": "APP_URL=${APP_URL:-http://localhost:3000} APP_SECRET=${APP_SECRET:-trial-secret-not-for-production-0000000000} DATABASE_URL=${DATABASE_URL:-pglite://./.data/trial} RANKED_DEV_LOGIN=${RANKED_DEV_LOGIN:-1} node src/index.js"
   },
   "dependencies": {
