@@ -1,13 +1,16 @@
 // LinkedIn messages through Unipile: the admin stores one company Unipile API key, and each player links their
 // LinkedIn account through Unipile's hosted login (a `hosted` connection). Unipile holds the LinkedIn session; Ranked
-// keeps only the Unipile account id. Account status webhooks keep each player's connection status current. Reading
-// the messages themselves is a later step (see docs/connectors/unipile.md).
+// keeps only the Unipile account id. Account status webhooks keep each player's connection status current; message
+// webhooks hint that a player's LinkedIn chats changed, and the 'unipile' source re-reads them through the shared
+// ingestion module and offers them to the outreach pipeline (messages.js; see docs/connectors/unipile.md).
 import { timingSafeEqual } from 'node:crypto';
 import { field } from '../fields.js';
 import { unipile, apiUrlOf, configured, UnipileError } from './api.js';
+import { messageHint, unipileSource } from './messages.js';
 
 const LINKEDIN = 'LINKEDIN';
 const ACCOUNT_WEBHOOK = 'accounts';
+const MESSAGE_WEBHOOK = 'messages';
 
 // Account status messages (Unipile's account status webhook) -> the player's connection: null clears an error,
 // a string is the error the player sees, undefined leaves the connection alone (transient or informational).
@@ -31,13 +34,16 @@ const sameSecret = (given, expected) => {
 
 const refuse = (status, message) => Object.assign(new Error(message), { status });
 
-// Unipile account status webhook: { AccountStatus: { account_id, account_type, message } }, authenticated by the
-// Unipile-Auth header the admin configured (the action below sets it).
-async function accountStatus(ctx, req, body) {
+// Every Unipile webhook is authenticated by the Unipile-Auth header the admin configured (the actions below set it).
+function verified(ctx, req, body) {
   if (!ctx.secrets.webhookSecret) throw refuse(503, 'Set the webhook secret first');
   if (!sameSecret(req.headers['unipile-auth'], ctx.secrets.webhookSecret)) throw refuse(401, 'Bad Unipile-Auth header');
-  let event;
-  try { event = JSON.parse(body.toString('utf8')).AccountStatus; } catch { throw refuse(400, 'Body is not JSON'); }
+  try { return JSON.parse(body.toString('utf8')); } catch { throw refuse(400, 'Body is not JSON'); }
+}
+
+// Unipile account status webhook: { AccountStatus: { account_id, account_type, message } }.
+async function accountStatus(ctx, req, body) {
+  const event = verified(ctx, req, body)?.AccountStatus;
   const accountId = event?.account_id;
   const error = STATUS[event?.message];
   if (!accountId || error === undefined) return { status: 200, body: { ok: true, ignored: true } };
@@ -47,7 +53,21 @@ async function accountStatus(ctx, req, body) {
   return { status: 200, body: { ok: true } };
 }
 
-const hookUrl = (ctx) => `${ctx.hookUrl}/${ACCOUNT_WEBHOOK}`;
+const hookUrl = (ctx, sub) => `${ctx.hookUrl}/${sub}`;
+
+// Creates a Unipile webhook pointing here, once: an existing one with the same URL is kept.
+async function register(ctx, sub, settings) {
+  if (!ctx.secrets.webhookSecret) return { ok: false, detail: 'Set the webhook secret first.' };
+  const url = hookUrl(ctx, sub);
+  const existing = await unipile(ctx, 'GET', '/api/v1/webhooks');
+  if ((existing?.items ?? []).some((w) => w.request_url === url)) return { detail: `Already registered: ${url}` };
+  await unipile(ctx, 'POST', '/api/v1/webhooks', {
+    request_url: url,
+    ...settings,
+    headers: [{ key: 'Content-Type', value: 'application/json' }, { key: 'Unipile-Auth', value: ctx.secrets.webhookSecret }],
+  });
+  return { detail: `Registered: ${url}` };
+}
 
 export default {
   id: 'unipile',
@@ -112,29 +132,26 @@ export default {
       }
     },
   },
-  emits: [],
+  emits: ['outreach'],
+  // 'unipile:<player>' reads one player's LinkedIn chats; 'unipile:scan' (the reconcile pass) requests every player's.
+  sources(ctx) { return configured(ctx) ? { unipile: unipileSource(ctx) } : {}; },
+  reconcile(ctx) { return configured(ctx) ? [['unipile:scan', {}]] : []; },
   webhook: {
     async handle(ctx, req, body, { path }) {
       if (path === ACCOUNT_WEBHOOK) return accountStatus(ctx, req, body);
+      if (path === MESSAGE_WEBHOOK) return messageHint(ctx, verified(ctx, req, body));
       return null;
     },
   },
   actions: {
     registerWebhook: {
       label: 'Register the account status webhook',
-      // Creates Unipile's account status webhook pointing here, once: an existing one with the same URL is kept.
-      async run(ctx) {
-        if (!ctx.secrets.webhookSecret) return { ok: false, detail: 'Set the webhook secret first.' };
-        const url = hookUrl(ctx);
-        const existing = await unipile(ctx, 'GET', '/api/v1/webhooks');
-        if ((existing?.items ?? []).some((w) => w.request_url === url)) return { detail: `Already registered: ${url}` };
-        await unipile(ctx, 'POST', '/api/v1/webhooks', {
-          request_url: url,
-          source: 'account_status',
-          headers: [{ key: 'Content-Type', value: 'application/json' }, { key: 'Unipile-Auth', value: ctx.secrets.webhookSecret }],
-        });
-        return { detail: `Registered: ${url}` };
-      },
+      run: (ctx) => register(ctx, ACCOUNT_WEBHOOK, { source: 'account_status' }),
+    },
+    registerMessageWebhook: {
+      label: 'Register the new messages webhook',
+      // New LinkedIn messages, received or sent, in every connected account.
+      run: (ctx) => register(ctx, MESSAGE_WEBHOOK, { source: 'messaging', name: 'Ranked LinkedIn messages', format: 'json', events: ['message_received'] }),
     },
   },
   async health(ctx) {
@@ -150,7 +167,7 @@ export default {
     const connections = await ctx.connections();
     const failing = connections.filter((c) => c.status === 'error');
     const detail = `Unipile answered: ${linkedin} LinkedIn account(s); ${connections.length} player(s) connected`
-      + `${failing.length ? `, ${failing.length} needing a reconnect` : ''}.${ctx.secrets.webhookSecret ? '' : ' Set the webhook secret to receive account status updates.'}`;
+      + `${failing.length ? `, ${failing.length} needing a reconnect` : ''}.${ctx.secrets.webhookSecret ? '' : ' Set the webhook secret to receive account status updates and new messages.'}`;
     return { ok: true, detail };
   },
 };

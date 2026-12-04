@@ -76,7 +76,7 @@ export default {
 
   // engine/sources.js registry: key prefix -> handler(payload, { key }) returning {} when done, or
   // { retryAt } / { waitingCount } / { failed } to be retried. Prefixes are global: github, direct (GitHub);
-  // gmail, calendar, claims, drive, attendance (Google); x (X); linkedin (LinkedIn).
+  // gmail, calendar, claims, drive, attendance (Google); x (X); linkedin (LinkedIn); unipile (LinkedIn messages).
   sources(ctx) { return { github: async (payload) => ({}) }; },
   reconcile(ctx) { return [['github:scan', {}]]; },   // what a full reconcile pass requests: [[key, payload]]
 
