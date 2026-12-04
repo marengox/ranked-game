@@ -9,7 +9,7 @@ import { Store } from '../../src/engine/store.js';
 import { loadEngine } from '../../src/engine/config.js';
 import { createEvaluator } from '../../src/engine/relevance.js';
 import { createJudge } from '../../src/engine/judge.js';
-import { setPlayers } from '../../src/engine/rules.js';
+import { DEFAULT_RULES, setPlayers } from '../../src/engine/rules.js';
 import { useCalendar } from '../../src/engine/weeks.js';
 import { setOwnDomains } from '../../src/engine/counterparty-intake.js';
 
@@ -25,6 +25,9 @@ export const TEST_SETTINGS = {
   'engine.backfillUntil': '2026-11-13',
   'game.launchWeek': '2026-11-13',
   'access.allowedDomains': ['northwind.example'],
+  // The suites pin the pre-1.0 points table, so their point assertions stay about stages, dedup and credit rather than
+  // the defaults (stage-points.test.js covers the defaults and the table itself).
+  'rules.scoring': { ...DEFAULT_RULES, outreach: { outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 } },
 };
 export const TEST_SEASONS = [{ name: 'Season 1', start: '2026-10-16', end: '2026-12-31' }];
 
@@ -68,11 +71,11 @@ export async function testStore(t, at, options) {
 
 // The original tests drove the judge through a probability classifier (client) and a judge runner (run). This adapts
 // them to the runner contract: role 'gate' asks client('decisions') and turns its answers into the gate's structured
-// output; roles 'score' and 'judge' call run().
+// output; roles 'score' and 'judge', and the gate's other calls (sorting signed-document notices), call run().
 export function legacyRunner({ client = async () => ({ answers: [] }), run = async () => ({}) } = {}) {
   return {
-    async run({ role, prompt, schema, effort }) {
-      if (role !== 'gate') return { output: await run({ prompt, schema, effort }), provider: 'fake', model: role };
+    async run({ role, prompt, schema, schemaName, effort }) {
+      if (role !== 'gate' || schemaName !== 'relevance_gate') return { output: await run({ prompt, schema, effort }), provider: 'fake', model: role };
       const questions = [...(schema.properties.category ? [{ type: 'choice', name: 'category' }] : []), { type: 'predicate', name: 'real' }];
       const answers = (await client('decisions', { input: prompt, questions })).answers ?? [];
       const real = answers.find((a) => a.name === 'real');

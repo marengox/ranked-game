@@ -1,5 +1,5 @@
 // The outreach pipeline end to end on the real Store, through offer(): what the messages say (outreach, reply), stages
-// a channel states (meeting, signed deal, customer folder), verdicts and stage caps, earliest-sighting ownership,
+// a channel states (meeting, signed deal, customer folder), classify-only verdicts and the points table, earliest-sighting ownership,
 // parallel judging, idempotent re-offers, waiting and retries, atomic settlement, and the Google passes that offer.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -61,23 +61,21 @@ test('the pipeline reads outreach and replies from the messages: who opened the 
   assert.deepEqual((await store.query("SELECT DISTINCT source FROM outreach")).rows.map((r) => r.source), ['email'], 'filed under the channel');
 });
 
-test('an email the scorer rates at nothing has a persisted verdict but no counted row; the gate cannot veto it, but still vetoes a meeting', async (t) => {
+test('the classifier vetoes an email stage it finds irrelevant, as it does a meeting; the impact scorer is never asked', async (t) => {
   const { store, clock } = await testStore(t, at), { judge, calls } = api({ relevant: false, tier: 'none' });
   const pipeline = pipelineFor(store, clock, judge);
   const thread = inbound('synthetic-thread', 'ben', 'sales@vendor.example', at, { title: 'Payroll demo' });
   assert.deepEqual(await pipeline.offer([thread]), { counted: 0, rejected: 1, waiting: 0 });
-  // The scorer decides an email stage: the gate's "not relevant" is recorded, and the scorer is still asked.
-  assert.deepEqual(calls.map((c) => c.path), ['decisions', 'judge']);
+  assert.deepEqual(calls.map((c) => c.path), ['decisions']);
   assert.match(calls[0].body.input, /Our owner message/); assert.match(calls[0].body.input, /Their message/);
   const verdict = await store.getVerdict('outreach', 'email:synthetic-thread');
-  assert.equal(verdict.tier, 'none'); assert.equal(verdict.points, 0); assert.equal(verdict.gateAnswers.find((a) => a.name === 'real').probability, 0.1);
+  assert.equal(verdict.relevant, false); assert.equal(verdict.points, 0); assert.equal(verdict.gateAnswers.find((a) => a.name === 'real').probability, 0.1);
   // Nothing earned, nothing recorded, and offering the thread again judges nothing.
   assert.equal((await store.ledgerRows()).length, 0);
   assert.equal((await store.query('SELECT 1 FROM outreach')).rows.length, 0);
-  assert.deepEqual(await pipeline.offer([thread]), { counted: 0, rejected: 0, waiting: 0 }); assert.equal(calls.length, 2);
-  // A meeting keeps the gate's veto: rejected there, the scorer is never asked.
+  assert.deepEqual(await pipeline.offer([thread]), { counted: 0, rejected: 0, waiting: 0 }); assert.equal(calls.length, 1);
   await pipeline.offer([meeting('vendor-call', 'ben', 'sales@vendor.example', at, 'Payroll demo call')]);
-  assert.deepEqual(calls.map((c) => c.path), ['decisions', 'judge', 'decisions']);
+  assert.deepEqual(calls.map((c) => c.path), ['decisions', 'decisions']);
   assert.equal((await store.getVerdict('outreach', 'calendar:vendor-call')).relevant, false);
   assert.equal((await store.ledgerRows()).length, 0);
 });
@@ -148,28 +146,29 @@ test('a store failure while settling leaves nothing half-settled, and the next o
   assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:reply', 1]]);
 });
 
-test('accepted outreach scores its tier once and never above its stage; a new customer folder scores as a deal', async (t) => {
+test('an accepted stage scores the points table once, whatever the conversation mentions; a new customer folder scores as a deal', async (t) => {
   const { store, clock } = await testStore(t, at);
   // A reply that reads like a signed deal is still a reply: the deal scores through its own stage, not twice.
   await pipelineFor(store, clock, api({ tier: 'exceptional' }).judge).offer([inbound('customer-thread', 'ada', 'buyer@customer.example', at)]);
   assert.deepEqual(await outreachRows(store), [['ada', 'customer.example#customer-thread:reply', 1]]);
-  // Below the stage's value the tier decides, and corrections use that original award, not the stage's fixed points.
+  // A meeting scores its table points, and corrections use that original award.
   await pipelineFor(store, clock, api({ tier: 'small' }).judge).offer([meeting('customer-meeting', 'ada', 'buyer@customer.example', at)]);
-  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'customer.example:meeting').points, 3);
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'customer.example:meeting').points, 5);
   await store.addExcluded('customer.example', 'Operator correction', 'admin@northwind.example');
-  assert.deepEqual((await store.ledgerRows()).filter((r) => r.kind === 'outreach-reversal').map((r) => r.points).sort((a, b) => a - b), [-3, -1]);
+  assert.deepEqual((await store.ledgerRows()).filter((r) => r.kind === 'outreach-reversal').map((r) => r.points).sort((a, b) => a - b), [-5, -1]);
   await store.removeExcluded('customer.example');
-  assert.deepEqual((await store.ledgerRows()).filter((r) => r.ref.includes('@restored@')).map((r) => r.points).sort((a, b) => a - b), [1, 3]);
+  assert.deepEqual((await store.ledgerRows()).filter((r) => r.ref.includes('@restored@')).map((r) => r.points).sort((a, b) => a - b), [1, 5]);
   await pipelineFor(store, clock, api({ tier: 'exceptional' }).judge).offer([folder('folder-fake', 'Example Customer', at)]);
   const verdicts = (await store.query('SELECT * FROM verdicts')).rows;
-  assert.equal(verdicts.some((v) => v.evidence.source === 'drive' && v.points === 50), true);
+  assert.equal(verdicts.some((v) => v.evidence.source === 'drive' && v.relevant), true);
+  assert.ok((await outreachRows(store)).some(([, ref, points]) => ref.endsWith(':deal') && points === 50));
 });
 
 test('verdicts run in parallel but the earliest sighting of a prospect wins even when it finishes last', async (t) => {
   const { store, clock } = await testStore(t, AT); const releases = new Map();
-  const evaluator = legacyEvaluator({ client: async () => gate(), run: async ({ prompt }) => {
-    const key = prompt.includes('Other evidence') ? 'other' : prompt.includes('Earlier') ? 'earlier' : 'later'; const done = deferred(); releases.set(key, done); await done.promise;
-    return { tier: 'minimal', rationale: 'Useful' };
+  const evaluator = legacyEvaluator({ client: async (path, { input }) => {
+    const key = input.includes('Other evidence') ? 'other' : input.includes('Earlier') ? 'earlier' : 'later'; const done = deferred(); releases.set(key, done); await done.promise;
+    return gate();
   } });
   const pass = pipelineFor(store, clock, { evaluator }).offer([
     meeting('later', 'ada', 'pat@acme.example', '2026-11-18T11:00:00Z', 'Later'),
@@ -217,28 +216,29 @@ test('an unclassified earlier notice cannot block a known later deal; a retry is
   assert.equal((await store.ledgerRows())[0].player, 'ada');
 });
 
-test('a known classification and gate survive a score failure, preserving the earliest deal\'s ownership', async (t) => {
+test('a known classification survives a gate failure, preserving the earliest deal\'s ownership', async (t) => {
   const { store, clock } = await testStore(t, AT); let limited = true, classifications = 0, gates = 0;
-  const evaluator = legacyEvaluator({ client: async () => { gates += 1; return gate(); }, run: async ({ prompt }) => {
-    if (limited && prompt.includes('Earlier')) throw busy();
-    return { tier: 'exceptional', rationale: 'Signed' };
+  const evaluator = legacyEvaluator({ client: async (path, { input }) => {
+    gates += 1;
+    if (limited && input.includes('Earlier')) throw busy();
+    return gate();
   } });
   const judge = { evaluator, classifySignal: async () => { classifications += 1; return signalRuling; } };
   const first = await pipelineFor(store, clock, judge).offer(notices());
-  assert.equal(first.waiting, 2, 'the earlier one waits for its score and the later one waits behind it'); assert.equal(first.counted, 0);
+  assert.equal(first.waiting, 2, 'the earlier one waits for its gate and the later one waits behind it'); assert.equal(first.counted, 0);
   assert.equal(classifications, 2); assert.equal(gates, 2);
   limited = false;
   assert.equal((await pipelineFor(store, clock, judge).offer([])).counted, 1);
-  assert.equal(classifications, 2); assert.equal(gates, 2);
+  assert.equal(classifications, 2); assert.equal(gates, 3, 'only the failed gate is asked again');
   assert.equal((await store.ledgerRows())[0].player, 'cleo');
 });
 
 test('customer folder verdicts run concurrently and one transient failure does not cancel others', async (t) => {
   const { store, clock } = await testStore(t, AT); const releases = new Map();
-  const evaluator = legacyEvaluator({ client: async () => gate(), run: async ({ prompt }) => {
-    const key = prompt.includes('Acme') ? 'Acme' : 'Other'; const done = deferred(); releases.set(key, done); await done.promise;
+  const evaluator = legacyEvaluator({ client: async (path, { input }) => {
+    const key = input.includes('Acme') ? 'Acme' : 'Other'; const done = deferred(); releases.set(key, done); await done.promise;
     if (key === 'Acme') throw busy();
-    return { tier: 'exceptional', rationale: 'New customer' };
+    return gate();
   } });
   const pass = pipelineFor(store, clock, { evaluator }).offer([folder('a', 'Acme', at), folder('b', 'Other', at)]);
   await until(() => releases.size === 2); for (const done of releases.values()) done.resolve();
@@ -260,11 +260,11 @@ test('all pending signals enter the capped judging pool', async (t) => {
   assert.deepEqual(await pass, { counted: 35, rejected: 0, waiting: 0 });
 });
 
-test('an overlapping offer respects another worker scoring the known earlier notice', async (t) => {
+test('an overlapping offer respects another worker judging the known earlier notice', async (t) => {
   const { store, clock } = await testStore(t, AT); const done = deferred(); let started = false;
-  const evaluator = legacyEvaluator({ client: async () => gate(), run: async ({ prompt }) => {
-    if (prompt.includes('Earlier')) { started = true; await done.promise; }
-    return { tier: 'exceptional', rationale: 'Signed' };
+  const evaluator = legacyEvaluator({ client: async (path, { input }) => {
+    if (input.includes('Earlier')) { started = true; await done.promise; }
+    return gate();
   } });
   const judge = { evaluator, classifySignal: async () => signalRuling };
   const first = pipelineFor(store, clock, judge).offer(notices()); await until(() => started);
@@ -324,7 +324,7 @@ test('the Gmail and Calendar passes keep their own checkpoints, and the retry pa
   assert.equal(await store.getState('meetings_synced_at:ada'), null);
   blocked = false;
   assert.deepEqual(await handlers.outreach({}), {});
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:outreach', 1], ['ada', 'acme.example#t1:reply', 1], ['cleo', 'globex.example:meeting', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:outreach', 1], ['ada', 'acme.example#t1:reply', 1], ['cleo', 'globex.example:meeting', 5]]);
 });
 
 test('Calendar retries from history, then resumes from each player\'s own successful checkpoint', async (t) => {
