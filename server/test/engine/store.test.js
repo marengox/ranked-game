@@ -204,18 +204,18 @@ test('the board: closed weeks score from the very first week, the open week only
   assert.equal(cleo.weeks[0].label, 1);
   assert.equal(cleo.last.score, 8);
   assert.equal(cleo.openScore, 1);
-  // LP is as of the request: the open day (Monday 04:00 Pacific, closing 16:00) is the last row, its slip prorated.
+  // LP is as of the request: the open day (Monday 04:00 Pacific, closing 16:00) is the last row, with no close line yet.
   assert.equal(cleo.days.length, 38);
   assert.equal(cleo.days.at(-1).day, '2026-11-16');
   assert.equal(cleo.days.at(-1).open, true);
   assert.equal(cleo.today.day, '2026-11-16');
-  assert.equal(cleo.days.find((d) => d.day === '2026-11-12').gain, 8.3); // a first L PR of the day: 20 × ln(1 + 8 ÷ 15) × the form (just under 1: LP is a little over the small rank target; placement ran from his first event on 10-14)
+  assert.equal(cleo.days.find((d) => d.day === '2026-11-12').gain, 8.55); // an L PR with the rest of the team on 0: 20 × ln(1 + 8 ÷ 15)
   assert.ok(cleo.days.every((d) => !('points' in d) && !('usual' in d) && !('r' in d)));
   assert.ok(cleo.rating > 0);
   // The recent events, newest first: what each paid, with the PR's title and size but no points.
   assert.deepEqual(cleo.events.slice(0, 2).map((e) => [e.kind, e.ref, e.title, e.size]), [['pr', 'northwind/bundle#11', 'PR 11', 'S'], ['pr', 'northwind/bundle#10', 'PR 10', 'L']]);
   assert.ok(cleo.events.every((e) => e.lp > 0 && !('points' in e)));
-  assert.equal(cleo.events.find((e) => e.ref === 'northwind/bundle#10').lp, 8.3);
+  assert.equal(cleo.events.find((e) => e.ref === 'northwind/bundle#10').lp, 8.55);
   const ada = board.players.find((p) => p.id === 'ada');
   assert.equal(ada.last.zero, true);
   assert.equal(ada.rating, 0);
@@ -299,7 +299,7 @@ test('an excused week (retired): the store still holds it, one per season, and s
   const row = ada.weeks.find((w) => w.week === '2026-10-23');
   assert.equal(row.zero, true);
   assert.ok(!('excused' in row));
-  assert.ok(ada.days.filter((d) => d.day >= '2026-10-17' && d.day <= '2026-10-23').every((d) => d.gain === 0 && d.slip === 0));
+  assert.ok(ada.days.filter((d) => d.day >= '2026-10-17' && d.day <= '2026-10-23').every((d) => d.gain === 0 && d.close === 0));
   await store.unexcuseWeek('ada');
   assert.equal((await store.excusedWeeks()).length, 0);
 });

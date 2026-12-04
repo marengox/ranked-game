@@ -84,13 +84,13 @@ test('stored grants are items; a rank item rides on the promotion, a boss drop o
 
 test('the daily recap is for the game day that just closed, and only when something happened', () => {
   const row = (id, d, extra) => player(id, { ...extra, days: [dayRow('2026-11-16', { lp: 40, band: 1 }), d, dayRow('2026-11-18', { open: true, lp: 50 })] });
-  const quiet = board({ players: ['cleo', 'ben', 'ada'].map((id, i) => row(id, dayRow('2026-11-17', { lp: 40, band: 1, slip: -2, delta: -2 }), { place: i + 1 })) });
+  const quiet = board({ players: ['cleo', 'ben', 'ada'].map((id, i) => row(id, dayRow('2026-11-17', { lp: 40, band: 1, close: -2, delta: -2 }), { place: i + 1 })) });
   // the closed day is addDays(openDay, -1) = 2026-11-17
-  assert.equal(byType(detect(quiet, { now: NOW }), 'daily').length, 0, 'slip alone is not news');
+  assert.equal(byType(detect(quiet, { now: NOW }), 'daily').length, 0, 'a close line alone is not news');
   const busy = board({ players: [
-    row('cleo', dayRow('2026-11-17', { lp: 46, band: 2, gain: 8.2, slip: -2.2, delta: 6, raid: 0 }), { place: 1, band: 2, rating: 50 }),
-    row('ben', dayRow('2026-11-17', { lp: 40, band: 1, gain: 0, slip: -1.9, delta: -1.9 }), { place: 2 }),
-    row('ada', dayRow('2026-11-17', { lp: 30, band: 1, gain: 3, slip: -1, delta: 2 }), { place: 3 }),
+    row('cleo', dayRow('2026-11-17', { lp: 46, band: 2, gain: 8.2, close: -2.2, delta: 6, raid: 0 }), { place: 1, band: 2, rating: 50 }),
+    row('ben', dayRow('2026-11-17', { lp: 40, band: 1, gain: 0, close: -1.9, delta: -1.9 }), { place: 2 }),
+    row('ada', dayRow('2026-11-17', { lp: 30, band: 1, gain: 3, close: -1, delta: 2 }), { place: 3 }),
   ] });
   const [daily] = byType(detect(busy, { now: NOW }), 'daily');
   assert.equal(daily.key, 'daily:2026-11-17');
@@ -100,7 +100,7 @@ test('the daily recap is for the game day that just closed, and only when someth
   assert.equal(daily.players[0].rankUp, true);
   assert.equal(daily.players[1].from, null);
   // A rank change alone, or a raid win alone, is enough to post.
-  const raid = board({ players: ['cleo', 'ben', 'ada'].map((id, i) => row(id, dayRow('2026-11-17', { lp: 150, band: 1, raid: 110, delta: -1, slip: -1 }), { place: i + 1 })) });
+  const raid = board({ players: ['cleo', 'ben', 'ada'].map((id, i) => row(id, dayRow('2026-11-17', { lp: 150, band: 1, raid: 110, delta: -1, close: -1 }), { place: i + 1 })) });
   assert.equal(byType(detect(raid, { now: NOW }), 'daily').length, 1);
   assert.deepEqual(byType(detect(raid, { now: NOW }), 'daily')[0].mvp, []);
 });

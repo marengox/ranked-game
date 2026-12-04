@@ -175,10 +175,12 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal((await app.client().get('/play/api/rules')).status, 401);
 
   const tiers = r.data.tiers.map((x) => (x.id === 'exceptional' ? { ...x, label: 'Legendary', points: 40, description: 'A signed contract.' } : x));
-  const scoring = { ...r.data.scoring, raid: 120, placement: 10 };
+  // The points table for pipeline stages is part of the scoring rules: the admin sees the defaults and edits them.
+  assert.deepEqual(r.data.scoring.outreach, { outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 });
+  const scoring = { ...r.data.scoring, raid: 120, placement: 10, outreach: { ...r.data.scoring.outreach, reply: 4 } };
   // Invalid values are refused with the validator's reason.
   assert.match((await admin.put('/api/admin/rules', { tiers: tiers.filter((x) => x.id !== 'none') })).data.error.fields['rules.tiers'], /'none'/);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, formMin: 3 } })).data.error.fields['rules.scoring'], /formMin/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, par: 0 } })).data.error.fields['rules.scoring'], /par/);
   assert.match((await admin.put('/api/admin/rules', { other: 1 })).data.error.fields.other, /not part/);
   // The preview renders a draft without saving it.
   r = await admin.post('/api/admin/rules/preview', { tiers });
@@ -201,6 +203,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   const { IMPACT_TIERS, RULES } = await import('../src/engine/rules.js');
   assert.equal(IMPACT_TIERS.find((x) => x.id === 'exceptional').points, 40);
   assert.equal(RULES.raid, 120);
+  assert.equal(RULES.outreach.reply, 4);
 
   // Reset tiers only, then everything.
   r = await admin.del('/api/admin/rules?part=tiers');
@@ -211,6 +214,13 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(r.data.scoring.raid, 110);
   assert.equal((await admin.del('/api/admin/rules?part=nope')).status, 400);
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
+  assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.scoring')), 'a points table edit is audited');
+
+  // Rules saved before a parameter existed show its default, so they can be saved again.
+  await app.db.query(`UPDATE settings SET value = value - 'mmrWeight' WHERE key = 'rules.scoring'`);
+  r = await admin.get('/api/admin/rules');
+  assert.equal(r.data.scoring.mmrWeight, 1);
+  assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {

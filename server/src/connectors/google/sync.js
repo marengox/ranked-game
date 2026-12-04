@@ -71,7 +71,8 @@ export async function judgeClaims({ store, source, judge, now, log = () => {} })
       }));
       if (judge?.evaluator || judge?.evaluateEvent) {
         const verdict = await eventVerdict(store, judge, { ...claim, ...evidence, kind: 'outreach', source: 'claim', ref, milestone: ruling.verdict });
-        ruling = { ...ruling, reason: verdict.rationale, points: verdict.points, verdict: verdict.relevant && verdict.points > 0 && ruling.verdict === 'met' ? 'met' : 'not_met', promptVersion: verdict.scoreVersion ?? verdict.gateVersion, model: verdict.scoreModel ?? verdict.gateModel };
+        // Classify-only: a met, relevant claim scores the points table (ruleClaim), never verdict points.
+        ruling = { ...ruling, reason: verdict.rationale, verdict: verdict.relevant && ruling.verdict === 'met' ? 'met' : 'not_met', promptVersion: verdict.gateVersion, model: verdict.gateModel };
       }
       await store.ruleClaim(claim.prospect, claim.stage, ruling);
       ruled += 1;

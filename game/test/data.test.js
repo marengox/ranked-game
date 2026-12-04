@@ -160,13 +160,14 @@ test('loadData: api first, ?demo=1 passed through, fixture only when asked or in
   assert.equal((await loadData({ search: '', fetchFn: noMe, dev: false, fixture: fixtureFn })).me, null);
 });
 
-test('Model F: the fixture carries the board contract (events; gain / slip / delta / raid / placing / open per day) and derive passes it on', () => {
+test('the fixture carries the board contract (events; gain / close / delta / raid / placing / open per day) and derive passes it on', () => {
   const b = board();
   for (const p of b.players) {
     assert.ok(p.events.length > 10 && p.events.length <= 50, p.id);
     assert.deepEqual(p.events.map((e) => e.at), p.events.map((e) => e.at).sort().reverse(), `${p.id}: events newest first`);
-    assert.ok(p.events.every((e) => e.lp > 0 && e.kind && e.ref && e.at), `${p.id}: every event earns LP`);
-    assert.ok(p.days.every((d) => d.slip <= 0 && d.gain >= 0 && !['points', 'r', 'usual', 'excused', 'calibrating'].some((k) => k in d)), `${p.id}: no points, no usual`);
+    assert.ok(p.events.every((e) => Number.isFinite(e.lp) && e.kind && e.ref && e.at), `${p.id}: every event has its LP line`);
+    assert.ok(p.days.every((d) => Number.isFinite(d.close) && !['points', 'median', 'slip', 'r', 'usual', 'excused', 'calibrating'].some((k) => k in d)), `${p.id}: LP lines only: no points, no median, no slip`);
+    assert.equal(p.days.at(-1).close, 0, `${p.id}: the open day has no close line yet`);
     assert.ok(p.days[0].placing && !p.days.at(-1).placing && p.days.at(-1).open && p.days.slice(0, -1).every((d) => !d.open), `${p.id}: placing at the start, the open day last`);
     for (let i = 1; i < p.days.length; i++) assert.ok(p.days[i].lp === 0 || Math.abs(p.days[i].lp - p.days[i - 1].lp - p.days[i].delta - p.days[i].raid) < 0.2, `${p.id} ${p.days[i].day}: LP follows delta + raid`);
   }
@@ -174,14 +175,14 @@ test('Model F: the fixture carries the board contract (events; gain / slip / del
   for (const p of s.players) {
     assert.equal(p.placing, false);
     assert.ok(Math.abs(p.lastDay.change - (p.days.at(-1).delta + p.days.at(-1).raid)) < 1e-9, 'the net is delta + raid');
-    assert.ok(p.lastDay.gain > 0 && p.lastDay.slip < 0);
+    assert.ok(p.lastDay.gain > 0 && p.lastDay.close === 0);
     const week = p.days.filter((d) => d.day > '2026-12-11');
     assert.ok(Math.abs(p.weekNet - week.reduce((a, d) => a + d.delta + d.raid, 0)) < 1e-9, `${p.id}: this week's net`);
     assert.ok(p.path.length > p.days.length, `${p.id}: the line has steps`);
   }
   for (const sr of s.chart.series) {
     const [x] = sr.path.at(-1), last = sr.offset + sr.values.length - 1;
-    assert.ok(x <= last && x > last - 1, 'the open day ends inside its day, where the slip so far puts it');
+    assert.ok(x <= last && x > last - 1, 'the open day ends inside its day, at its latest event');
   }
   const placing = board(); placing.players.forEach((p) => { p.placing = true; });
   assert.ok(derive(placing).players.every((p) => p.placing));
@@ -192,7 +193,7 @@ test('Model F: the fixture carries the board contract (events; gain / slip / del
   assert.equal(s.mvp.id, [...s.players].sort((x, y) => y.weekGain - x.weekGain)[0].id);
   assert.match(celebrations(s).find((c) => c.key.startsWith('mvp')).text, /leads the week: \+[\d.]+ LP from tasks\.$/);
   // a board from before Model F still derives: only the old rows' delta and raid
-  const old = board(); old.players.forEach((p) => { delete p.events; p.days = p.days.map(({ gain, slip, placing, open, ...d }) => ({ ...d, delta: 2, raid: 0 })); });
+  const old = board(); old.players.forEach((p) => { delete p.events; p.days = p.days.map(({ gain, close, placing, open, ...d }) => ({ ...d, delta: 2, raid: 0 })); });
   const o = derive(old);
   assert.equal(o.players[0].lastDay.change, 2); assert.equal(o.players[0].weekGain, null);
   assert.ok(o.chart.series.every((sr) => sr.path.length === sr.values.length), 'no events: the line is the days joined');

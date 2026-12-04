@@ -64,7 +64,8 @@ function formatEvent(item, ctx) {
   const outreach = event.kind === 'outreach';
   const sentence = fill(pick(outreach ? style.outreach : style.work, item.key), { who: bold(item.player.name), what: whatOf(event), ...foeValues(ctx.boss) });
   const title = event.title ? ` · “${cleanText(event.title)}”` : '';
-  const line = `${outreach ? style.icons.outreach : style.icons.work} ${sentence}: ${gainLp(event.lp)} LP${title}`;
+  // An event line can lose LP too, when the team has pulled ahead by then.
+  const line = `${outreach ? style.icons.outreach : style.icons.work} ${sentence}: ${signedLp(event.lp)} LP${title}`;
   return { text: line, line, blocks: [section(line), footer(item, ctx)] };
 }
 
@@ -121,7 +122,7 @@ export function bossLine(boss, style) {
 function formatDaily(item, ctx) {
   const style = styleOf(item, ctx);
   const rows = item.players.map((p, i) => {
-    const parts = [p.gain > 0 || p.slip < 0 || p.penalty < 0 ? `${p.gain > 0 ? `${gainLp(p.gain)} tasks` : 'no tasks'} · ${signedLp(p.slip)} slip${p.penalty < 0 ? ' · ' + signedLp(p.penalty) + ' attendance' : ''} = *${signedLp(p.delta)}*` : 'quiet day'];
+    const parts = [p.gain || p.close || p.penalty < 0 ? `${p.gain ? `${signedLp(p.gain)} tasks` : 'no tasks'} · ${signedLp(p.close ?? 0)} close${p.penalty < 0 ? ' · ' + signedLp(p.penalty) + ' attendance' : ''} = *${signedLp(p.delta)}*` : 'quiet day'];
     if (p.raid > 0) parts.push(`+${p.raid} raid`);
     const rank = p.from && p.from !== p.rankName ? ` ${p.rankUp ? '⬆️' : '⬇️'} ${esc(p.from)} → *${esc(p.rankName)}*` : ` ${esc(p.rankName)}`;
     return `${MEDALS[i] ?? '▫️'} *${esc(p.name)}*${rank} · ${fmtLp(p.lp)} LP: ${parts.join(' · ')}`;

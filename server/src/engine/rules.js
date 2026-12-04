@@ -10,30 +10,25 @@ export const DEFAULT_RULES = Object.freeze({
   // Shipped to a customer doubles the PR: the bonus equals the PR's size points.
   attendance: Object.freeze({ graceMinutes: 3, late: 3, absent: 10 }),
   social: Object.freeze({ dailyCap: 2, post: 3, launch: 5, substantial: 8 }),
-  outreach: Object.freeze({ outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 }),
+  // The points table for pipeline stages: the judge only classifies a stage (valid or not), and a valid one scores these
+  // points, read when its award is settled, so an edit never reprices past awards.
+  outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
   dealBankMinUsd: 1000,
-  // F + MMR. Every scored work event adds LP at once, never negative, with diminishing returns inside a game day (from
-  // the week-close time to the same time the next day, weekends included):
-  //   gain = form × scale × [ln(1 + todayAfter ÷ par) − ln(1 + todayBefore ÷ par)]
-  // par is the points a normal day is worth: one number for everyone, any kind of work.
-  // Each player has a hidden MMR: the mean of their first `placement` days, then an exponential moving average of the
-  // daily points with a half-life of `mmrHalfLife` days (quiet days are 0; single-day spikes are capped at `mmrDailyCap`
-  // when feeding MMR), carried across seasons and never reset.
-  //   rank target = targetScale × ln(1 + MMR ÷ par)
-  //   form = clamp(1 + (target − LP) ÷ formSpan, formMin, formMax)
-  // LP also slips continuously through each day at the rate
-  //   slip per day = scale × ln(1 + margin × MMR ÷ par)
-  // (none during placement). LP starts each season at 0 and never goes below 0; MMR, target and form are never shown.
+  // PvP. Every scored piece of work adds its points to the player's game day (from the week-close time to the same time
+  // the next day, weekends included), linearly and with no cap. The gap is those points minus the median of the whole
+  // roster's points so far that day, counting players on zero. LP follows the curve of the gap:
+  //   f(gap) = scale × sign(gap) × ln(1 + |gap| ÷ par)
+  // On each of the player's events LP moves by f(gap now) − f(gap at their previous event today); at the close one line
+  // moves the day to f(gap final). scale is s, par is p. LP starts each season at 0 and never goes below 0.
   scale: 20,
-  margin: 0.85,
   par: 15,
+  // MMR: a hidden moving average of each player's daily gaps with this half-life (in days), carried across seasons. It
+  // scales LP lines by m = exp(mmrWeight × (rank by MMR − rank by LP)) on gains and 1 ÷ m on losses (ranks as a share of
+  // the roster below, 0 to 1), so under-ranked players climb and over-ranked players fall back. mmrWeight is c; 0 turns MMR off.
   mmrHalfLife: 14,
-  mmrDailyCap: 30,
-  targetScale: 160,
-  formSpan: 80,
-  formMin: 0.5,
-  formMax: 2,
-  // A player's first days ever: they set the starting MMR, and LP does not slip.
+  mmrWeight: 1,
+  // Placement, in game days: the first days of every season, a new player's first days from their first work event, and the
+  // first days of 1.0. Play is normal (losses apply) with the MMR multiplier at 1, and MMR keeps updating.
   placement: 14,
   // A raid win adds this to every player's LP on the day it pays.
   raid: 110,
@@ -46,7 +41,8 @@ export const DEFAULT_RULES = Object.freeze({
   ranks: Object.freeze(['Wood', 'Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Challenger']),
 });
 
-// One scale for every event. The descriptions are given to the impact scorer.
+// The scale the impact scorer picks from for PRs, direct commits and social posts (pipeline stages score the points
+// table instead). The descriptions are given to the impact scorer.
 export const DEFAULT_IMPACT_TIERS = Object.freeze([
   { id: 'none', label: 'None', points: 0, description: 'No demonstrated impact.' },
   { id: 'minimal', label: 'Minimal', points: 1, description: 'A small shipped change (S), outbound outreach, or an outside reply.' },
@@ -68,8 +64,13 @@ export let RULES = DEFAULT_RULES;
 export let IMPACT_TIERS = DEFAULT_IMPACT_TIERS;
 export let PLAYERS = Object.freeze([]);
 
+// The previous model's parameters (the slip, the pull toward a hidden level and its form). A stored setting may still carry
+// them; they mean nothing now, so they are dropped rather than shown or validated.
+export const RETIRED_RULES = Object.freeze(['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax']);
+const withoutRetired = (rules) => Object.fromEntries(Object.entries(rules ?? {}).filter(([k]) => !RETIRED_RULES.includes(k)));
+
 export function setRules(rules = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS) {
-  RULES = deepFreeze(structuredClone({ ...DEFAULT_RULES, ...rules }));
+  RULES = deepFreeze(structuredClone({ ...DEFAULT_RULES, ...withoutRetired(rules) }));
   IMPACT_TIERS = deepFreeze(structuredClone(tiers));
 }
 export function setPlayers(list) {
@@ -89,11 +90,10 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numbersIn = (obj, keys) => keys.every((k) => isNum(obj?.[k]) && obj[k] >= 0);
 export function checkRules(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be an object';
-  const scalars = ['dealBankMinUsd', 'scale', 'margin', 'par', 'mmrHalfLife', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'placement', 'raid', 'target', 'demotionBuffer'];
+  const scalars = ['dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'mmrWeight', 'placement', 'raid', 'target', 'demotionBuffer'];
   const bad = scalars.find((k) => !isNum(v[k]) || v[k] < 0);
   if (bad) return `${bad} must be a number of at least 0`;
-  if (v.par <= 0 || v.mmrHalfLife <= 0 || v.formSpan <= 0) return 'par, mmrHalfLife and formSpan must be above 0';
-  if (v.formMin > v.formMax) return 'formMin must not exceed formMax';
+  if (v.par <= 0 || v.mmrHalfLife <= 0) return 'par and mmrHalfLife must be above 0';
   if (!numbersIn(v.sizes, ['none', 'S', 'M', 'L'])) return 'sizes must give points for none, S, M and L';
   if (!numbersIn(v.outreach, ['outreach', 'reply', 'meeting', 'qualified', 'deal'])) return 'outreach must give points for every stage';
   if (!numbersIn(v.attendance, ['graceMinutes', 'late', 'absent'])) return 'attendance must give graceMinutes, late and absent';

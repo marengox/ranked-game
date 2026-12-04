@@ -74,7 +74,17 @@ export function ledgerWeek(eventAt, now) {
   return weekOf(now);
 }
 
-// Game days. An event counts toward the game day of its own time (dayOf), however late it was recorded.
+// The instant a ledger row counts at for LP. A verdict decided while its event's game day is still open counts at the
+// event's own time; one decided after that day closed counts at the moment it was recorded, on the day then open, so a
+// closed day never changes. During the backfill, everything keeps its own time.
+export function ledgerInstant(eventAt, recordedAt) {
+  const event = new Date(eventAt ?? recordedAt), recorded = new Date(recordedAt ?? eventAt);
+  if (!Number.isFinite(recorded.getTime())) return event;
+  if (cal.backfillUntil && recorded.getTime() <= closeInstant(cal.backfillUntil).getTime()) return event;
+  return recorded.getTime() > closeInstant(dayOf(event)).getTime() ? recorded : event;
+}
+
+// Game days. An instant belongs to the game day that closes next (a close itself ends its day).
 export function dayOf(instant) {
   const at = +new Date(instant);
   let day = Math.floor(at / DAY);

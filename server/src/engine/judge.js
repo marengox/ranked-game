@@ -1,4 +1,5 @@
-// The judge: rules on PR sizes, direct commits, sales milestones and monthly goals.
+// The judge: rules on PR sizes, direct commits, sales milestones and monthly goals. Signed-document notices are
+// classified on the gate's fast model: a pipeline stage is classify-only.
 // Hides 1-stage sizing (role 'judge') vs 2-stage (gate + scorer) evaluation and verdict persistence behind one seam so
 // callers never branch on evaluator presence. Models are called through the judges runner (judge-runner.js).
 import { IMPACT_TIERS, impactSize } from './rules.js';
@@ -96,7 +97,8 @@ export function asJudge(judge) {
       }, owner));
       if (evaluateFn) {
         const verdict = await persistVerdict(store, evaluateFn, { ...claim, ...evidence, kind: 'outreach', source: 'claim', ref, milestone: ruling.verdict }, { withClaim, owner, limiter });
-        ruling = { ...ruling, reason: verdict.rationale, points: verdict.points, verdict: verdict.relevant && verdict.points > 0 && ruling.verdict === 'met' ? 'met' : 'not_met', promptVersion: verdict.scoreVersion ?? verdict.gateVersion, model: verdict.scoreModel ?? verdict.gateModel };
+        // Classify-only: a met, relevant claim scores the points table (ruleClaim), never verdict points.
+        ruling = { ...ruling, reason: verdict.rationale, verdict: verdict.relevant && ruling.verdict === 'met' ? 'met' : 'not_met', promptVersion: verdict.gateVersion, model: verdict.gateModel };
       }
       return ruling;
     },
@@ -107,9 +109,9 @@ export function asJudge(judge) {
 // ({ id: meaning }) for readGoal. evaluator: the two-stage gate + scorer (relevance.js), or null for 1-stage sizing.
 export function createJudge({ runner, prompts, metrics = GOAL_METRICS, evaluator = null }) {
   const vars = (extra = {}) => ({ players: PLAYERS.map((p) => p.name), context: '', ...extra });
-  const rule = async (promptName, content, schema, extra) => {
+  const rule = async (promptName, content, schema, extra, role = 'judge') => {
     const prompt = await prompts(promptName, vars(extra));
-    const { output, model } = await callRole(runner, { role: 'judge', prompt: `${prompt.text}\n\n${content}`, schema, schemaName: promptName.replace(/-/g, '_') });
+    const { output, model } = await callRole(runner, { role, prompt: `${prompt.text}\n\n${content}`, schema, schemaName: promptName.replace(/-/g, '_') });
     return { ...output, promptVersion: prompt.version, model };
   };
   const base = {
@@ -122,7 +124,7 @@ export function createJudge({ runner, prompts, metrics = GOAL_METRICS, evaluator
       const shas = input.perCommit.map((c) => c.sha);
       return { features: normalizeFeatures(output.features, shas), promptVersion: `${pr.version}+${direct.version}`, model };
     },
-    classifySignal: ({ sender, subject, snippet, body, at, player }) => rule('signal-judge', `<notice>\n${sealed(`Inbox of: ${player || 'a teammate'}\nDate: ${at}\nFrom: ${sender}\nSubject: ${subject}\nSnippet: ${snippet ?? ''}${body ? `\nBody: ${body}` : ''}`, 'notice')}\n</notice>`, SIGNAL_SCHEMA),
+    classifySignal: ({ sender, subject, snippet, body, at, player }) => rule('signal-judge', `<notice>\n${sealed(`Inbox of: ${player || 'a teammate'}\nDate: ${at}\nFrom: ${sender}\nSubject: ${subject}\nSnippet: ${snippet ?? ''}${body ? `\nBody: ${body}` : ''}`, 'notice')}\n</notice>`, SIGNAL_SCHEMA, undefined, 'gate'),
     readGoal: ({ goal, month }) => rule('goal-judge', `Month: ${month}\n\n<goal>\n${sealed(goal, 'goal')}\n</goal>`, goalSchema(metrics), { metrics: Object.entries(metrics).map(([id, meaning]) => `- ${id}: ${meaning}`).join('\n') }),
     checkOutreach: ({ prospect, stage, note, conversations = [], meetings = [] }) => rule('outreach-judge', `Claim: ${prospect} reached the stage "${stage}".\n\n<evidence>\n${sealed(`Note from the player: ${note?.trim() || '(none)'}\n\nMeetings:\n${meetings.join('\n') || '(none)'}\n\nConversations:\n${conversations.map((c) => JSON.stringify(conversationView(c))).join('\n\n') || '(none)'}`, 'evidence')}\n</evidence>`, OUTREACH_SCHEMA),
   };

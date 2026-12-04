@@ -4,7 +4,7 @@ import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import * as events from './event-index.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
-import { ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
+import { dayOf, ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
 
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 const PR_COLUMNS = `commits, branch, work_kind, repo, number, player, author_login, title, url, merged_at, is_revert, reverts, size, judge_size, summary, reason, prompt_version, model, judged_at, judge_attempts, judge_error, override_by, override_reason, override_at, ship_claimed_by, ship_claimed_at, ship_confirmed_by, ship_confirmed_at, reverted_by, reverted_at`;
@@ -23,6 +23,10 @@ const EXCLUDED = 'Excluded';
 const legacyEntryKey = ({ prospect, stage, ref, perThread, document }) => (['qualified', 'deal'].includes(stage)
   ? `${prospect}#${document ?? ref ?? ''}`
   : perThread && ref ? `${prospect}#${String(ref).replace(/:outreach$/, '')}` : prospect);
+// A PTO day can change only while it is open or still to come.
+function openDay(now, day) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || day < dayOf(now)) throw fail(400, 'Pick today or a later day');
+}
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
 
 export class Store {
@@ -104,6 +108,41 @@ export class Store {
     const info = seasonOf(weekOf(this.now()));
     if (!info) return;
     await this.query('DELETE FROM excused_weeks WHERE player = $1 AND season = $2', [player, info.number]);
+  }
+
+  // PTO days: [{ player, day, source }] for the days a player is away, by day. Only the open game day and later ones can
+  // change, so a closed day never does. A player's own mark or unmark beats the calendar's.
+  async ptoDays({ player = null, from = null } = {}) {
+    return (await this.query(`SELECT player, day::text AS day, source FROM pto_days
+      WHERE away AND ($1::text IS NULL OR player = $1) AND ($2::date IS NULL OR day >= $2) ORDER BY day, player`, [player, from])).rows;
+  }
+  async markPto({ player, day, by = null }) {
+    openDay(this.now(), day);
+    await this.query(`INSERT INTO pto_days (player, day, away, source, set_by) VALUES ($1, $2, true, 'player', $3)
+      ON CONFLICT (player, day) DO UPDATE SET away = true, source = 'player', set_by = $3, updated_at = now()
+      WHERE NOT pto_days.away OR pto_days.source <> 'player'`, [player, day, by]);
+  }
+  // Unmarking a day the calendar set keeps a row saying so; the player's own mark just goes.
+  async unmarkPto({ player, day, by = null }) {
+    openDay(this.now(), day);
+    await this.tx(async (t) => {
+      await t.query("DELETE FROM pto_days WHERE player = $1 AND day = $2 AND source = 'player'", [player, day]);
+      await t.query(`UPDATE pto_days SET away = false, source = 'player', set_by = $3, updated_at = now()
+        WHERE player = $1 AND day = $2 AND source = 'calendar'`, [player, day, by]);
+    });
+  }
+  // The calendar's days for one player from `from` to `to` (both included): marks the new ones, clears the ones it
+  // marked before that are gone. Never touches a day the player set or unmarked.
+  async syncCalendarPto({ player, from, to, days }) {
+    openDay(this.now(), from);
+    const wanted = [...new Set(days)].filter((d) => d >= from && d <= to);
+    return this.tx(async (t) => {
+      const cleared = (await t.query(`DELETE FROM pto_days WHERE player = $1 AND source = 'calendar' AND day BETWEEN $2 AND $3
+        AND NOT (day::text = ANY($4::text[])) RETURNING day`, [player, from, to, wanted])).rows.length;
+      const marked = wanted.length ? (await t.query(`INSERT INTO pto_days (player, day, away, source, set_by)
+        SELECT $1, d::date, true, 'calendar', 'calendar' FROM unnest($2::text[]) AS d ON CONFLICT (player, day) DO NOTHING RETURNING day`, [player, wanted])).rows.length : 0;
+      return { marked, cleared };
+    });
   }
 
   // PRs
@@ -380,6 +419,12 @@ export class Store {
     }
     await flush();
   }
+  // Latency: the first sighting of each (source, ref); later offers keep it.
+  async seen(events, at = this.now()) {
+    await this.query(`INSERT INTO outreach_timings (source,ref,occurred_at,seen_at)
+      SELECT e->>'source',e->>'ref',(e->>'at')::timestamptz,$2 FROM jsonb_array_elements($1) AS e ON CONFLICT DO NOTHING`,
+    [JSON.stringify(events.map(({ source, ref, at: occurred }) => ({ source, ref, at: occurred }))), at]);
+  }
   async pendingCandidates() {
     return (await this.query(`SELECT payload FROM outreach_candidates
       WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
@@ -389,8 +434,9 @@ export class Store {
     return (await this.query(`SELECT DISTINCT entry_key AS key, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
   }
   async readyCandidate(event, evaluated) {
-    await this.query(`UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
-      WHERE source=$1 AND ref=$2 AND state='pending'`,
+    await this.query(`WITH ruled AS (UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
+      WHERE source=$1 AND ref=$2 AND state='pending' RETURNING source,ref)
+      UPDATE outreach_timings t SET classified_at=$5 FROM ruled WHERE t.source=ruled.source AND t.ref=ruled.ref`,
     [event.source,event.ref,evaluated ? 'ready' : 'irrelevant',JSON.stringify(evaluated ?? event),this.now()]);
   }
   async delayCandidate(event) {
@@ -406,7 +452,12 @@ export class Store {
       let counted=0, settled=0;
       for (const row of rows) {
         if (row.state === 'pending') break;
-        if (row.state === 'ready' && await db.recordAutomatic(row.payload)) counted++;
+        if (row.state === 'ready' && await db.recordAutomatic(row.payload)) {
+          counted++;
+          // The award bumped board_version in this transaction: it reaches LP when that version is published.
+          await db.query(`UPDATE outreach_timings SET awarded_at=$3,board_version=(SELECT board_version FROM processing_head WHERE id=1)
+            WHERE source=$1 AND ref=$2`, [row.source,row.ref,db.now()]);
+        }
         await db.query('UPDATE outreach_candidates SET settled=true,updated_at=$3 WHERE source=$1 AND ref=$2',
           [row.source,row.ref,db.now()]);
         settled++;
@@ -428,6 +479,8 @@ export class Store {
         `INSERT INTO signals (ref, source, occurred_at, sender, subject, stage, counterparty, reason, judged_at, player, evidence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (ref) DO NOTHING`, [s.ref, s.source, s.at, s.sender ?? null, s.subject ?? null, s.stage ?? null, s.counterparty ?? null, s.reason ?? null, judged, s.player ?? outreachOwner(), JSON.stringify(s)]);
     }
+    // A notice's candidate shares its (source, ref), so it is seen when the notice is.
+    if (list.length) await this.seen(list);
   }
   async unjudgedSignals(limit, maxAttempts = 5) {
     return (await this.query(`SELECT ref, source, occurred_at, sender, subject, evidence, player FROM signals WHERE judged_at IS NULL AND attempts < $2 ORDER BY occurred_at LIMIT $1`, [limit, maxAttempts])).rows;
@@ -435,6 +488,7 @@ export class Store {
   async ruleSignal(ref, { stage, counterparty, reason, promptVersion, model }) {
     await this.query(`UPDATE signals SET stage = $2, counterparty = $3, reason = $4, prompt_version = $5, model = $6, judged_at = $7, judge_error = NULL WHERE ref = $1`,
       [ref, stage, counterparty || null, reason, promptVersion, model, this.now()]);
+    await this.query(`UPDATE outreach_timings t SET classified_at=$2 FROM signals s WHERE s.ref=$1 AND t.source=s.source AND t.ref=s.ref`, [ref, this.now()]);
   }
   async recordSignalFailure(ref, message) { await this.query('UPDATE signals SET attempts = attempts + 1, judge_error = $2 WHERE ref = $1', [ref, message]); }
   async winningSignals() {

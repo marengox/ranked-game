@@ -252,10 +252,20 @@ async function applyTierInTx(s, id, { tier, reason, source = 'override', actor, 
 
 // Asks the judge again with the stored evidence. evaluate(evidence) -> a verdict (engine/relevance.js createEvaluator).
 export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }) {
-  const { _verdict: v } = await getEvent(db, id);
+  const { _verdict: v, _ev: ev, ...event } = await getEvent(db, id);
   if (!v?.evidence) throw new HttpError(409, 'conflict', 'This event has no stored evidence to re-score');
   const fresh = await evaluate(v.evidence);
   if (!fresh || typeof fresh.tier !== 'string') throw new HttpError(502, 'judge_failed', 'The judge gave no verdict');
+  // A pipeline stage is classify-only: still valid, it keeps the points it was awarded from the points table (its
+  // verdict carries none), so only the verdict's record changes. No longer valid, it falls to none below.
+  if (v.kind === 'outreach' && fresh.relevant) {
+    await db.tx(async (t) => {
+      await t.query(`UPDATE verdicts SET gate_model = $3, gate_version = $4, relevant = true, category = $5, gate_answers = $6, rationale = $7, score_pending = false, decided_at = $8
+        WHERE kind = $1 AND ref = $2`, [v.kind, v.ref, fresh.gateModel, fresh.gateVersion, fresh.category ?? null, JSON.stringify(fresh.gateAnswers ?? {}), fresh.rationale, now]);
+      await audit(t, actor, 'event.rescore', eventKey(ev.type, ev.kind, ev.ref), { player: event.player, from: event.tier, to: event.tier, points: { from: event.points, to: event.points }, reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}` });
+    });
+    return { changed: false, delta: 0, from: event.tier, to: event.tier, rationale: fresh.rationale };
+  }
   const result = await applyTier(db, id, {
     tier: fresh.relevant ? fresh.tier : 'none', reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}`, source: 'rescore', actor, now, verdictUpdate: fresh,
   });

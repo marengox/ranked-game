@@ -63,8 +63,8 @@ test('a grant pass stores exactly what computeInventory grants on the board, onc
 
 test('the last week of a season and the season legendary are granted after the rollover (finished seasons carry their days, weeks and bosses)', async (t) => {
   const { store, clock } = await testStore(t, '2027-01-06T12:00:00Z');
-  // ben only wins the season's last week
-  await season(store, clock, { ben: [40, 40, 40, 40, 40, 40, 500], cleo: [100, 90, 140, 100, 100, 100, 100], ada: [60, 60, 60, 60, 60, 60, 60] });
+  // ben only wins the season's last week: cleo leads on small gaps, then ben's one big day passes her as she goes quiet
+  await season(store, clock, { ben: [40, 40, 40, 40, 40, 40, 500], cleo: [70, 70, 70, 70, 70, 70, 0], ada: [60, 60, 60, 60, 60, 60, 60] });
   const board = await readBoard(store, clock.at);
   assert.equal(board.season.number, 2);
   assert.ok(board.players.find((p) => p.id === 'ben').weeks.every((w) => w.week >= '2027-01-01'), 'the live season shows only its own weeks');

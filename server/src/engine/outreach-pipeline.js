@@ -19,7 +19,7 @@
 // ledger award in one transaction. An item is idempotent per (channel, ref): a pending candidate is replaced, a settled
 // one is left as it is. offer([]) retries whatever is still waiting. The pipeline knows nothing about LP: the ledger is
 // the seam, and wake() hints that new awards landed.
-import { RULES, PLAYERS, outreachOwner } from './rules.js';
+import { PLAYERS, outreachOwner } from './rules.js';
 import { asJudge } from './judge.js';
 import { eventVerdict, modelCall, parallel, withClaim } from './judge-work.js';
 import { prospectOf, resolveCounterparty, findMatchingEmailPlayers } from './counterparty-intake.js';
@@ -110,9 +110,10 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
   async function evaluate(event) {
     if (!asJudge(judge)?.evaluateEvent) return event;
     const verdict = await eventVerdict(store, judge, { ...event, kind: 'outreach', ref: `${event.source}:${event.ref}` });
-    const cap = RULES.outreach[event.stage];
-    const points = Number.isFinite(cap) ? Math.min(verdict.points, cap) : verdict.points;
-    return verdict.relevant && points > 0 ? { ...event, points } : null;
+    // The judge only classifies: a valid stage carries no points of its own, so settlement awards the points table as
+    // it stands then (recordAutomatic's default).
+    const { points, ...valid } = event;
+    return verdict.relevant ? valid : null;
   }
 
   // A deal or a customer folder goes to every teammate whose mailbox saw the counterparty, else to the deal owner.
@@ -218,6 +219,8 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const since = historyStart();
     const events = reached.flatMap((item) => (item.stage === 'meeting' ? [meetingOf(item)].filter(Boolean) : item.stage ? [] : stagesOf(item)))
       .filter((event) => event.at >= since && !excluded.has(event.prospect)).sort(earliest);
+    // Latency: seen when offered, not when settle() gets to it after the signals are classified.
+    if (events.length) await store.seen(events, new Date(at));
     const signals = reached.filter((item) => item.stage && item.stage !== 'meeting');
     const tally = { counted: 0, rejected: 0, reason: null };
     const { candidates, placeholders } = signals.length || !items.length ? await intakeSignals(signals, tally) : { candidates: [], placeholders: [] };

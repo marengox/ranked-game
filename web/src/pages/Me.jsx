@@ -3,6 +3,7 @@ import { useSession } from '../session.jsx';
 import { Badge, Card, useResource } from '../ui.jsx';
 import MemberLayout from './MemberLayout.jsx';
 import MyEvents from './MyEvents.jsx';
+import MyPto from './MyPto.jsx';
 
 // Which of the member's accounts are connected, with a way to the Connections page.
 function ConnectionsSummary() {
@@ -32,6 +33,7 @@ export default function Me() {
         <p className="muted small">Signed in with {signIns.map((s) => s.provider).join(', ') || 'none'}.</p>
       </Card>
       <ConnectionsSummary />
+      <MyPto />
       <MyEvents />
     </MemberLayout>
   );

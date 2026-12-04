@@ -1,11 +1,11 @@
-// Turns the ledger into what the pages and the agent read. LP is a pure recompute from the append-only ledger (F + MMR:
-// every event pays LP at its own time, and LP slips continuously through the day; the design notes), so the board shows
-// LP as of the request and nothing is stored. MMR, the rank target and the form are internal to scoring.js: nothing here
-// passes them on.
+// Turns the ledger into what the pages and the agent read. LP is a pure recompute from the append-only ledger (PvP: each
+// game day is a match against the team's median, with a line on each of a player's events and one at the close;
+// scoring.js), so the board shows LP as of the request and nothing is stored. Points and the median are internal to
+// scoring: nothing here passes them on.
 import { RULES, IMPACT_TIERS } from './rules.js';
-import { scoringRoster } from './config.js';
-import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
-import { scoreEvents, standings, weekRows } from './scoring.js';
+import { launchDay, scoringRoster } from './config.js';
+import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, ledgerInstant, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
+import { scoreRoster, standings, weekRows } from './scoring.js';
 import { seasonRaids } from './raids.js';
 
 const seasonNumber = (week) => seasonOf(week)?.number ?? null;
@@ -13,19 +13,25 @@ const daySeason = (day) => seasonNumber(weekOfDay(day));
 // How many recent events of the season each player carries on the board.
 export const RECENT_EVENTS = 50;
 
-// Pure: ledger rows → { player: [{ id, at, points, kind, ref }] }, oldest first. An event counts toward the game day of its
-// event time (event_at), however late it was recorded.
+// Pure: ledger rows → { player: [{ id, at, eventAt, points, kind, ref }] }, oldest first. at is when the row counts for LP:
+// its event time while that game day was open, else the moment its verdict was recorded (weeks.js ledgerInstant), so a
+// late verdict lands on the day it is decided. eventAt is the event's own time.
 export function ledgerEvents(ledger) {
   const out = {};
-  for (const row of ledger) (out[row.player] ??= []).push({ id: row.id, at: row.event_at ?? row.created_at, points: Number(row.points), kind: row.kind, ref: row.ref, note: row.note });
+  for (const row of ledger) {
+    const at = ledgerInstant(row.event_at ?? row.created_at, row.created_at);
+    (out[row.player] ??= []).push({ id: row.id, at, eventAt: row.event_at ?? null, points: Number(row.points), kind: row.kind, ref: row.ref, note: row.note });
+  }
   for (const list of Object.values(out)) list.sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id ?? 0) - (b.id ?? 0));
   return out;
 }
 
 // Pure: every player's days, events and closed weeks, from the very first one, across seasons.
 // events: ledgerEvents(). scores: [{ player, week, score }] (the weekly points). raidWeeks: the weeks a raid paid in; it pays
-// on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of.
-export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES }) {
+// on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of. launch: the first
+// game day of 1.0 (default: the engine's, config.js launchDay). pto: [{ player, day }] the PTO days (store.ptoDays()): no
+// match on them.
+export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES, launch = launchDay(), pto = [] }) {
   const openWeek = weekOf(now);
   const firstClose = firstScoredClose();
   const firstDay = addDays(firstClose, -6);
@@ -36,10 +42,15 @@ export function careerRows({ events, scores, raidWeeks, throughWeek, now = new D
     if (!byPlayer.has(player)) byPlayer.set(player, new Map());
     byPlayer.get(player).set(week, score);
   }
-  return scoringRoster().map((player) => {
-    const own = events[player.id] ?? [];
-    const first = own.length ? dayOf(own[0].at) : firstDay;
-    const scored = scoreEvents(own, { seasonOf: daySeason, raidDays: raidWeeks, from: first < firstDay ? first : firstDay, now, rules });
+  const roster = scoringRoster();
+  const firsts = roster.map((p) => events[p.id]?.[0]).filter(Boolean).map((e) => dayOf(e.at)).sort();
+  const from = firsts[0] && firsts[0] < firstDay ? firsts[0] : firstDay;
+  const away = new Set(pto.map((p) => p.player + ' ' + p.day));
+  // The whole roster plays each day together: a player's LP depends on the team's median.
+  const matches = scoreRoster(roster.map((p) => ({ id: p.id, events: events[p.id] ?? [], active: p.active !== false, from: p.activeFrom ?? null, until: p.activeUntil ?? null })),
+    { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules, launch: launch ?? undefined, away: (player, day) => away.has(player + ' ' + day) });
+  return roster.map((player) => {
+    const scored = matches[player.id];
     const weekly = byPlayer.get(player.id) ?? new Map();
     const rows = weekRows(weeks.map((week) => ({ week, score: weekly.get(week) ?? 0 })), scored.days, { seasonOf: seasonNumber, weekOfDay, rules });
     // A late award can count in a different ledger week than its event day.
@@ -69,21 +80,21 @@ export function buildSeason({ career, seasonInfo }) {
 
 const round1 = (x) => (x === null || x === undefined ? x : Math.round(x * 10) / 10);
 const round2 = (x) => (x === null || x === undefined ? x : Math.round(x * 100) / 100);
-// A day as players see it: LP and what moved it. The day's points are never shown.
+// A day as players see it: LP and what moved it. The day's points are never shown. away: a PTO day (only when it is one).
 export const publicDay = (d) => (d ? {
-  day: d.day, season: d.season, lp: round1(d.lp), band: d.band, gain: round2(d.gain), slip: round2(d.slip), penalty: round2(d.penalty ?? 0), raid: d.raid, delta: round2(d.delta),
-  placing: d.placing, open: d.open,
+  day: d.day, season: d.season, lp: round1(d.lp), band: d.band, gain: round2(d.gain), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), raid: d.raid, delta: round2(d.delta),
+  placing: d.placing, open: d.open, ...(d.away ? { away: true } : {}),
 } : null);
 // A week as players see it: its points (the week's score), what LP did over it, and the LP it closed on.
-const publicWeek = (w) => ({ ...w, gain: round2(w.gain), delta: round2(w.delta), lp: round1(w.lp) });
+const publicWeek = (w) => ({ ...w, gain: round2(w.gain), close: round2(w.close ?? 0), delta: round2(w.delta), lp: round1(w.lp) });
 
-// Pure: scored events → the board's recent list, newest first: { at, kind, ref, title?, size?, stage?, lp }. lp is what the event
-// paid. Only events that paid LP are listed (a take-back or a 0-point PR does not). labels: store.eventLabels().
+// Pure: scored events → the board's recent list, newest first: { at, kind, ref, title?, size?, stage?, lp }. at is when it counted
+// for LP; lp is what its line moved, up or down. A 0-point row has no line and is not listed. labels: store.eventLabels().
 export function recentEvents(events, labels = { prs: new Map(), outreach: new Map() }, limit = RECENT_EVENTS) {
   const out = [];
   for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
     const e = events[i];
-    if (!(e.gain > 0) && e.kind !== 'attendance') continue;
+    if (e.kind !== 'attendance' && !Number(e.points) && !e.gain) continue;
     const key = e.kind === 'outreach' ? String(e.ref).replace(/:(outreach|reply|meeting|qualified|deal)(?:@.*)?$/, ':$1') : String(e.ref).split('@')[0];
     const tier = labels.tiers?.get(`${e.kind}:${key}`);
     const item = { at: e.at, kind: e.kind, ref: e.ref, ...(tier ? tierFields(tier) : {}) };
@@ -156,18 +167,18 @@ export function stagesByWeek(rows) {
   return out;
 }
 
-// Pure: the rules the pages print. Points, par, MMR and form are not among them.
+// Pure: the rules the pages print. The curve's p and the MMR are not among them.
 export const publicRules = () => ({
   ranks: RULES.ranks, bands: RULES.bands, raid: RULES.raid, sizes: RULES.sizes, outreach: RULES.outreach, target: RULES.target,
-  scale: RULES.scale, margin: RULES.margin, placement: RULES.placement, demotionBuffer: RULES.demotionBuffer,
+  scale: RULES.scale, placement: RULES.placement, demotionBuffer: RULES.demotionBuffer,
 });
 
 // Everything the scoring needs from the store, through a moment.
 async function career(store, now, { rules = RULES } = {}) {
   const openWeek = weekOf(now);
   const lastClosed = addWeeks(openWeek, -1);
-  const [ledger, scores, raidWeeks] = await Promise.all([store.ledgerRows(), store.weeklyScores(), store.hitWeeks()]);
-  const players = careerRows({ events: ledgerEvents(ledger), scores, raidWeeks, throughWeek: lastClosed, now, rules });
+  const [ledger, scores, raidWeeks, pto] = await Promise.all([store.ledgerRows(), store.weeklyScores(), store.hitWeeks(), store.ptoDays?.() ?? []]);
+  const players = careerRows({ events: ledgerEvents(ledger), scores, raidWeeks, throughWeek: lastClosed, now, rules, pto });
   return { openWeek, lastClosed, scores, raidWeeks, players };
 }
 export { career as readCareer };

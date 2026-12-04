@@ -1,10 +1,10 @@
 // The in-game tools: a read-only look at a player's season, wired to the server's own JSON API (src/hud/tools/api.js).
 // A themed panel over the stage, opened by the Work button of a player's panel (#work/<player>) or of the home:
-//   DAILY LP (id weeks)  the daily LP chart (the line steps at each task and slopes with the slip), the numbers; the outreach season totals and heatmap for a player who has outreach
-//   MATCH HISTORY (id history)  every day: LP from tasks, the slip, the net, and each task with its LP
+//   DAILY LP (id weeks)  the daily LP chart (the line steps at each task and at the close), the numbers; the outreach season totals and heatmap for a player who has outreach
+//   MATCH HISTORY (id history)  every day: LP from tasks, the close line, the net, and each task with its LP
 //   WORK   a week's items with the judge's reasoning (the week picker; a repo table for the PRs and a stage list for the outreach, each when the player has that kind of work that week)
 // Nothing here writes. Scoring is automatic (the judge, the hourly sync) and players act in the game itself, so the panel
-// only shows history: scored PRs and outreach, the LP each earned, the slip.
+// only shows history: scored PRs and outreach, the LP each moved, the close line.
 //
 //   const tools = openTools({ board, me, demo, player, tab, api, reload, onClose, onPlayer })
 //     board   the GET api/board payload          me      the player id behind the request (or null)
