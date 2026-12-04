@@ -1,0 +1,257 @@
+// LinkedIn direct messages through Unipile, end to end with a fake Unipile speaking its documented payloads: the
+// message webhook (authentication, receipts), the Unipile adapter on the shared ingestion module (full and change
+// scans), the conversation builder, and the outreach pipeline scoring LinkedIn like email.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import unipileConnector from '../../src/connectors/unipile/index.js';
+import { conversationOf, exchangeOf } from '../../src/connectors/unipile/chats.js';
+import { saveConnection } from '../../src/connectors/connections.js';
+import { createProcessing } from '../../src/engine/processing.js';
+import { createOutreachPipeline } from '../../src/engine/outreach-pipeline.js';
+import { connectorContext } from './helpers.js';
+import { outbound } from '../engine/helpers.js';
+
+const HOST = 'api8.unipile.example:13851';
+const SETTINGS = { apiUrl: `https://${HOST}` };
+const SECRETS = { apiKey: 'unipile-key', webhookSecret: 'hook-secret' };
+const ADA = 'ACoAAAda0000PlayerAda';
+const CLEO = 'ACoAACleo000PlayerCleo';
+const PAT = 'ACoAAPat0000ProspectPat';
+const KIM = 'ACoAAKim0000ProspectKim';
+const AT = '2026-11-18T12:00:00.000Z';
+const plus = (seconds) => new Date(Date.parse(AT) + seconds * 1000);
+const iso = (v) => new Date(v).toISOString();
+
+// A fake Unipile: accounts with chats (newest activity first, paginated by cursor), attendees and messages, as
+// GET /api/v1/chats, /chats/{id}, /chats/{id}/attendees and /chats/{id}/messages return them.
+function fakeUnipile({ pageSize = 2 } = {}) {
+  const chats = new Map(); // id -> { chat, attendees, messages }
+  const calls = [];
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const page = (items, cursor, limit, object) => {
+    const start = Number(cursor ?? 0);
+    const size = Math.min(limit, pageSize);
+    const next = start + size < items.length ? String(start + size) : null;
+    return { object, items: items.slice(start, start + size), cursor: next };
+  };
+  const fetch = async (url, init = {}) => {
+    const u = new URL(url);
+    calls.push({ method: init.method ?? 'GET', path: u.pathname, search: u.search, headers: init.headers ?? {} });
+    if (u.host !== HOST || init.headers?.['X-API-KEY'] !== 'unipile-key') return json({ title: 'Unauthorized' }, 401);
+    const limit = Number(u.searchParams.get('limit') ?? 100);
+    const cursor = u.searchParams.get('cursor');
+    if (u.pathname === '/api/v1/chats') {
+      const account = u.searchParams.get('account_id');
+      const items = [...chats.values()].map((c) => c.chat).filter((c) => c.account_id === account).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      return json(page(items, cursor, limit, 'ChatList'));
+    }
+    const m = /^\/api\/v1\/chats\/([^/]+)(?:\/(attendees|messages))?$/.exec(u.pathname);
+    const found = m && chats.get(decodeURIComponent(m[1]));
+    if (!found) return json({ title: 'Not found' }, 404);
+    if (!m[2]) return json(found.chat);
+    if (m[2] === 'attendees') return json({ object: 'ChatAttendeeList', items: found.attendees, cursor: null });
+    const newest = [...found.messages].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    return json(page(newest, cursor, limit, 'MessageList'));
+  };
+  const attendee = (account, providerId, name, self = false) => ({
+    object: 'ChatAttendee', id: `att-${providerId}`, account_id: account, provider_id: providerId, name, is_self: self ? 1 : 0, hidden: 0,
+    picture_url: null, profile_url: `https://www.linkedin.com/in/${providerId}/`, specifics: { provider: 'LINKEDIN', member_urn: `urn:li:member:${providerId}` },
+  });
+  return {
+    fetch, calls,
+    // A one-to-one chat in `account` (whose member is `self`) with `other`.
+    chat(id, account, self, [selfName, otherName], other) {
+      chats.set(id, {
+        chat: { object: 'Chat', id, account_id: account, account_type: 'LINKEDIN', provider_id: `2-${id}`, attendee_provider_id: other, name: null,
+          type: 0, timestamp: null, unread_count: 0, archived: 0, muted_until: null, read_only: 0, subject: null, content_type: null, folder: ['INBOX', 'INBOX_LINKEDIN_CLASSIC'], pinned: 0 },
+        attendees: [attendee(account, self, selfName, true), attendee(account, other, otherName)],
+        messages: [],
+      });
+    },
+    // A message in chat `id`; mine: sent by the account's member.
+    message(id, { sender, mine, at, text, ...extra }) {
+      const c = chats.get(id);
+      const n = c.messages.length + 1;
+      c.messages.push({ object: 'Message', id: `${id}-m${n}`, provider_id: `2-${id}-${n}`, account_id: c.chat.account_id, chat_id: id, chat_provider_id: c.chat.provider_id,
+        sender_id: sender, sender_attendee_id: `att-${sender}`, text, attachments: [], timestamp: at, is_sender: mine ? 1 : 0, seen: 0, hidden: 0, deleted: 0,
+        edited: 0, is_event: 0, delivered: 1, behavior: null, message_type: 'MESSAGE', reactions: [], quoted: null, ...extra });
+      if (Date.parse(at) > Date.parse(c.chat.timestamp ?? 0)) c.chat.timestamp = at;
+      return `${id}-m${n}`;
+    },
+  };
+}
+
+// Unipile's new message webhook body (source 'messaging', event 'message_received').
+const notice = (account, member, chatId, messageId, text = 'Hello') => ({
+  account_id: account, account_type: 'LINKEDIN', account_info: { type: 'LINKEDIN', feature: 'classic', user_id: member },
+  event: 'message_received', chat_id: chatId, timestamp: AT, webhook_name: 'Ranked LinkedIn messages', message_id: messageId, message: text,
+  sender: { attendee_id: 'att', attendee_name: 'Pat Prospect', attendee_provider_id: PAT, attendee_profile_url: `https://www.linkedin.com/in/${PAT}/` },
+  attendees: [], attachments: [],
+});
+
+// Ada and Cleo linked LinkedIn; the engine's processing queue runs the connector's sources.
+async function world(t, { secrets = SECRETS } = {}) {
+  const clock = { at: plus(0) };
+  const api = fakeUnipile();
+  let processing = null;
+  const env = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets, fetch: api.fetch, now: () => clock.at,
+    request: (...args) => processing.request(...args) });
+  const users = Object.fromEntries((await env.db.query("SELECT u.id, p.id AS player FROM users u JOIN players p ON p.user_id = u.id")).rows.map((r) => [r.player, r.id]));
+  await saveConnection(env.db, env.keys, { connector: 'unipile', userId: users.ada, profile: { externalId: 'acc-ada', label: 'Ada', extra: { linkedinId: ADA, publicIdentifier: 'ada' } } });
+  await saveConnection(env.db, env.keys, { connector: 'unipile', userId: users.cleo, profile: { externalId: 'acc-cleo', label: 'Cleo', extra: { linkedinId: CLEO, publicIdentifier: 'cleo' } } });
+  processing = createProcessing({ store: env.store, handlers: unipileConnector.sources(env.ctx), now: () => clock.at, setInterval: () => 0, clearInterval: () => {} });
+  t.after(() => processing.close());
+  const run = async () => { await processing.drainJobs(); await processing.wait(); };
+  const hook = (body, headers = { 'unipile-auth': 'hook-secret' }) =>
+    unipileConnector.webhook.handle(env.ctx, { headers }, Buffer.from(JSON.stringify(body)), { path: 'messages' });
+  const outreach = async () => (await env.store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => [r.player, r.ref]).sort();
+  const jobs = async () => (await env.db.query('SELECT key, requested::int, completed::int FROM processing_jobs ORDER BY key')).rows;
+  return { ...env, clock, api, users, run, hook, outreach, jobs, processing: () => processing };
+}
+
+test('a LinkedIn reply scores for the player from the webhook hint, within the latency target', async (t) => {
+  const w = await world(t);
+  // Ada wrote to Pat on LinkedIn an hour ago; nothing scored yet (no webhook, no scan).
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat Prospect'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-3600)), text: 'Hi Pat, would Northwind help your team?' });
+  // Pat answers; Unipile calls the webhook five seconds later and the queue picks it up at once.
+  const reply = w.api.message('chat-pat', { sender: PAT, at: iso(plus(-5)), text: 'Yes, let us talk next week.' });
+  assert.deepEqual((await w.hook(notice('acc-ada', ADA, 'chat-pat', reply))).body, { ok: true });
+  await w.run();
+
+  assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`], ['ada', `${PAT.toLowerCase()}:reply`]]);
+  const { rows } = await w.db.query(`SELECT ref, occurred_at, seen_at, awarded_at FROM outreach_timings WHERE source = 'linkedin' ORDER BY ref`);
+  assert.deepEqual(rows.map((r) => r.ref), ['chat-pat', 'chat-pat:outreach']);
+  const replied = rows.find((r) => r.ref === 'chat-pat');
+  assert.equal(iso(replied.occurred_at), iso(plus(-5)), 'dated by Pat\'s message');
+  assert.ok(replied.awarded_at - replied.occurred_at < 60_000, 'awarded within 60 seconds of the reply');
+
+  // The candidate carries a channel-neutral LinkedIn conversation with Ada as the player and Pat as the party.
+  const { rows: [candidate] } = await w.db.query("SELECT payload FROM outreach_candidates WHERE source = 'linkedin' AND ref = 'chat-pat'");
+  const { conversation } = candidate.payload;
+  assert.equal(conversation.channel, 'linkedin');
+  assert.deepEqual(conversation.participants, [{ role: 'player', identity: ADA.toLowerCase(), name: 'Ada' }, { role: 'party', identity: PAT.toLowerCase(), name: 'Pat Prospect' }]);
+  assert.deepEqual(conversation.messages.map((m) => [m.sender, m.text]), [[ADA.toLowerCase(), 'Hi Pat, would Northwind help your team?'], [PAT.toLowerCase(), 'Yes, let us talk next week.']]);
+  const { rows: [connection] } = await w.db.query("SELECT status, last_sync_at FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.ada]);
+  assert.equal(connection.status, 'connected');
+  assert.ok(connection.last_sync_at);
+});
+
+test('a repeated webhook is deduplicated by its receipt; a change scan reads only the chats that changed', async (t) => {
+  const w = await world(t);
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-7200)), text: 'Hello Pat' });
+  w.api.chat('chat-kim', 'acc-ada', ADA, ['Ada', 'Kim'], KIM);
+  w.api.message('chat-kim', { sender: ADA, mine: true, at: iso(plus(-3600)), text: 'Hello Kim' });
+  // A chat older than the start of history is never read.
+  w.api.chat('chat-old', 'acc-ada', ADA, ['Ada', 'Old'], 'ACoAAOld');
+  w.api.message('chat-old', { sender: ADA, mine: true, at: '2026-09-01T10:00:00.000Z', text: 'Long ago' });
+
+  // The full scan (the reconcile pass fans out to each connected player) reads both recent chats.
+  await w.processing().request('unipile:scan', {});
+  await w.run(); await w.run();
+  assert.deepEqual(await w.outreach(), [['ada', `${KIM.toLowerCase()}:outreach`], ['ada', `${PAT.toLowerCase()}:outreach`]]);
+  const read = (calls) => calls.filter((c) => /\/chats\/[^/]+$/.test(c.path)).map((c) => c.path.split('/').pop()).sort();
+  assert.deepEqual(read(w.api.calls), ['chat-kim', 'chat-pat']);
+
+  // Kim answers. Unipile delivers the same webhook twice: one pass, one reply.
+  w.clock.at = plus(60);
+  const reply = w.api.message('chat-kim', { sender: KIM, at: iso(plus(55)), text: 'Sure' });
+  const before = w.api.calls.length;
+  await w.hook(notice('acc-ada', ADA, 'chat-kim', reply));
+  await w.hook(notice('acc-ada', ADA, 'chat-kim', reply));
+  assert.deepEqual((await w.jobs()).find((j) => j.key === 'unipile:ada'), { key: 'unipile:ada', requested: 2, completed: 1 }, 'one more request, not two');
+  await w.run();
+  assert.deepEqual(await w.outreach(), [['ada', `${KIM.toLowerCase()}:outreach`], ['ada', `${KIM.toLowerCase()}:reply`], ['ada', `${PAT.toLowerCase()}:outreach`]]);
+  assert.deepEqual(read(w.api.calls.slice(before)), ['chat-kim'], 'only the chat that changed is re-read');
+});
+
+test('message webhook: refused without the secret, ignores other events and unknown accounts', async (t) => {
+  const w = await world(t);
+  await assert.rejects(w.hook(notice('acc-ada', ADA, 'c', 'm1'), {}), { status: 401 });
+  await assert.rejects(w.hook(notice('acc-ada', ADA, 'c', 'm1'), { 'unipile-auth': 'hook-secreT' }), { status: 401 });
+  await assert.rejects(unipileConnector.webhook.handle(w.ctx, { headers: { 'unipile-auth': 'hook-secret' } }, Buffer.from('nope'), { path: 'messages' }), { status: 400 });
+  assert.equal((await w.hook({ ...notice('acc-ada', ADA, 'c', 'm1'), event: 'message_read' })).body.ignored, true);
+  assert.equal((await w.hook(notice('acc-stranger', 'x', 'c', 'm1'))).body.ignored, true);
+  assert.deepEqual(await w.jobs(), []);
+
+  const { ctx } = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets: { apiKey: 'unipile-key' } });
+  await assert.rejects(unipileConnector.webhook.handle(ctx, { headers: { 'unipile-auth': '' } }, Buffer.from('{}'), { path: 'messages' }), { status: 503 });
+});
+
+test('a LinkedIn profile and an email address are separate parties, and teammates are never parties', async (t) => {
+  const w = await world(t);
+  // Pat by email (Gmail) and by LinkedIn: two parties, each scored once.
+  const pipeline = createOutreachPipeline({ store: w.store, now: () => w.clock.at });
+  await pipeline.offer([outbound('thread-pat', 'ada', 'pat@acme.example', iso(plus(-7200)))]);
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-3600)), text: 'Hi Pat' });
+  w.api.message('chat-pat', { sender: PAT, at: iso(plus(-1800)), text: 'Hi Ada' });
+  // Ada messaging Cleo on LinkedIn is not outreach.
+  w.api.chat('chat-cleo', 'acc-ada', ADA, ['Ada', 'Cleo'], CLEO);
+  w.api.message('chat-cleo', { sender: ADA, mine: true, at: iso(plus(-600)), text: 'Lunch?' });
+  w.api.message('chat-cleo', { sender: CLEO, at: iso(plus(-500)), text: 'Sure' });
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+  assert.deepEqual(await w.outreach(), [
+    ['ada', `${PAT.toLowerCase()}:outreach`], ['ada', `${PAT.toLowerCase()}:reply`],
+    ['ada', 'pat@acme.example:outreach'], ['ada', 'pat@acme.example:reply'],
+  ]);
+});
+
+test('a provider outage cools the account down and retries later; nothing is lost', async (t) => {
+  const w = await world(t);
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-60)), text: 'Hi Pat' });
+  const healthy = w.api.fetch;
+  let down = true;
+  const fetch = async (url, init) => (down ? new Response(JSON.stringify({ title: 'Service unavailable' }), { status: 503 }) : healthy(url, init));
+  const { ctx } = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets: SECRETS, fetch, now: () => w.clock.at, db: w.db });
+  const source = unipileConnector.sources(ctx).unipile;
+  const first = await source({ player: 'ada' });
+  assert.ok(Date.parse(first.retryAt) > +w.clock.at, 'retry scheduled');
+  assert.deepEqual(await w.outreach(), []);
+  down = false;
+  w.clock.at = plus(3600);
+  assert.deepEqual(await source({ player: 'ada' }), {});
+  assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`]]);
+});
+
+test('register the new messages webhook once, for message_received, with the Unipile-Auth header', async () => {
+  const hooks = [];
+  const fetch = async (url, init = {}) => {
+    const { pathname } = new URL(url);
+    if (pathname !== '/api/v1/webhooks') return new Response('{}', { status: 404 });
+    if ((init.method ?? 'GET') === 'POST') { hooks.push(JSON.parse(init.body)); return new Response(JSON.stringify({ object: 'WebhookCreated', webhook_id: 'wh' }), { status: 201 }); }
+    return new Response(JSON.stringify({ object: 'WebhookList', items: hooks.map((h, i) => ({ id: `wh-${i}`, ...h })) }), { status: 200 });
+  };
+  const { ctx } = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets: SECRETS, fetch });
+  const run = () => unipileConnector.actions.registerMessageWebhook.run(ctx, {});
+  assert.equal((await run()).detail, 'Registered: http://127.0.0.1:3000/hooks/unipile/messages');
+  assert.match((await run()).detail, /^Already registered/);
+  assert.equal(hooks.length, 1);
+  assert.equal(hooks[0].source, 'messaging');
+  assert.deepEqual(hooks[0].events, ['message_received']);
+  assert.deepEqual(hooks[0].headers.find((h) => h.key === 'Unipile-Auth'), { key: 'Unipile-Auth', value: 'hook-secret' });
+  const { ctx: unset } = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets: { apiKey: 'unipile-key' }, fetch });
+  assert.equal((await unipileConnector.actions.registerMessageWebhook.run(unset, {})).ok, false);
+});
+
+test('the conversation builder: own messages, events, hidden and deleted messages, sponsored chats', () => {
+  const chat = { id: 'c1', subject: null, content_type: null };
+  const attendees = [{ provider_id: ADA, name: 'Ada', is_self: 1 }, { provider_id: PAT, name: 'Pat', is_self: 0 }];
+  const messages = [
+    { sender_id: PAT, is_sender: 0, timestamp: '2026-11-18T10:05:00.000Z', text: 'Thanks!', message_type: 'MESSAGE' },
+    { sender_id: ADA, is_sender: 1, timestamp: '2026-11-18T10:00:00.000Z', text: 'Hi', message_type: 'MESSAGE' },
+    { sender_id: PAT, is_sender: 0, timestamp: '2026-11-18T10:06:00.000Z', text: 'Pat reacted', is_event: 1, event_type: 1 },
+    { sender_id: PAT, is_sender: 0, timestamp: '2026-11-18T10:07:00.000Z', text: 'oops', deleted: 1 },
+    { sender_id: PAT, is_sender: 0, timestamp: '2026-11-18T10:08:00.000Z', text: '', hidden: 1 },
+  ];
+  const conversation = conversationOf(chat, attendees, messages, { owner: ADA });
+  assert.deepEqual(conversation.messages.map((m) => [m.sender, m.text]), [[ADA.toLowerCase(), 'Hi'], [PAT.toLowerCase(), 'Thanks!']]);
+  assert.equal(exchangeOf(chat, attendees, messages, { owner: ADA }).at, '2026-11-18T10:05:00.000Z');
+  // Only Pat wrote: not an exchange of Ada's.
+  assert.equal(exchangeOf(chat, attendees, messages.filter((m) => !m.is_sender), { owner: ADA }), null);
+  // A sponsored message in the inbox is a machine, never a party.
+  assert.equal(exchangeOf({ ...chat, content_type: 'sponsored' }, attendees, messages, { owner: ADA }), null);
+});
