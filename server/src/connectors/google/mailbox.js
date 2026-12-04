@@ -1,36 +1,21 @@
-// Durable Gmail ingestion, shared by conversations and signing notices. A notification
-// is only a hint (gmail_history:<email>); consumed advances only with persisted evidence. Work pages
-// and their staged evidence survive restarts, quota failures and model failures.
-import { randomUUID } from 'node:crypto';
+// Gmail on the shared ingestion module (engine/ingestion.js), shared by conversations and signing notices. The module
+// owns the checkpoint, lease, retries and backoff; this file is Gmail's "changes since cursor" adapter (profile,
+// messages and history listings, threads) and Gmail's durable storage. A push notification is only a hint
+// (gmail_history:<email>) that requests a sync; consumed advances only with persisted evidence.
 import { withConversation } from './gmail.js';
+import { createIngestion, keyValueStorage, transientStatus } from '../../engine/ingestion.js';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SCHEMA_VERSION = 2;
-const pending = () => Object.assign(new Error('Gmail checkpoint pending'), { transient: true });
+const QUOTA_REASONS = ['userRateLimitExceeded', 'rateLimitExceeded', 'quotaExceeded', 'dailyLimitExceeded'];
 // 'conversations' and 'signed' are written now; 'outreach' and 'replies' are what the cache kept before conversations,
 // still read for deal attribution.
 const kinds = ['conversations', 'signed', 'outreach', 'replies'];
 const empty = () => Object.fromEntries(kinds.map((k) => [k, {}]));
 const stagedKinds = kinds.map((k) => `'staged:${k}'`).join(',');
 const staged = 'staged:';
-const batchSize = 50;
 
-// The KV adapter keeps the original wire format for lightweight stores.
-class KeyValueMailbox {
-  constructor(store, owner) { this.store = store; this.key = 'gmail_mailbox:' + owner; }
-  async state() { return { ...empty(), ...JSON.parse(await this.store.getState(this.key) || '{}') }; }
-  async checkpoint(state, publish = false) {
-    if (publish) {
-      for (const k of kinds) Object.assign(state[k], state.work[k]);
-      delete state.work;
-    }
-    await this.store.setState(this.key, JSON.stringify(state));
-  }
-  async evidence(windows) {
-    const state = await this.state();
-    return Object.fromEntries(kinds.map(k => [k, Object.values(state[k]).filter(r => k in windows && (!windows[k] || r.at >= windows[k]))]));
-  }
-}
-
+// Gmail's evidence in SQL: published rows in gmail_evidence, rows staged by the scan in flight under 'staged:<kind>',
+// and the checkpoint itself in gmail_mailboxes. Lightweight stores keep the original single-JSON wire format.
 class SqlMailbox {
   constructor(store, owner) { this.store = store; this.owner = owner; }
 
@@ -103,7 +88,7 @@ class SqlMailbox {
 }
 
 function mailboxStorage(store, owner) {
-  return store.query && store.tx ? new SqlMailbox(store, owner) : new KeyValueMailbox(store, owner);
+  return store.query && store.tx ? new SqlMailbox(store, owner) : keyValueStorage(store, 'gmail_mailbox:' + owner, kinds);
 }
 
 // Rows stored before conversations existed are read as conversations too.
@@ -118,115 +103,57 @@ export async function readAttributionMailboxes(store, configured) {
   })));
 }
 
+// Gmail's "changes since cursor" adapter. The cursor is a history id: a full scan lists the messages since `since`,
+// a change scan lists messagesAdded since the cursor (404 means Gmail no longer keeps that history). Items are threads.
+// Safe quota reasons arrive as 403s and cool down like a 429.
+export function gmailAdapter(extract) {
+  return {
+    name: 'gmail', label: 'Gmail', version: SCHEMA_VERSION, kinds,
+    async start(request) {
+      const profile = await request(GMAIL + '/profile');
+      if (!/^\d+$/.test(profile.historyId || '')) throw new Error('Gmail profile missing historyId');
+      return profile.historyId;
+    },
+    async changes(request, { cursor, page, since }) {
+      const params = new URLSearchParams({ maxResults: '50' });
+      if (page) params.set('pageToken', page);
+      if (!cursor) {
+        params.set('q', 'after:' + Math.floor(new Date(since).getTime() / 1000));
+        const listed = await request(GMAIL + '/messages?' + params);
+        return { ids: (listed.messages || []).map((m) => m.threadId), next: listed.nextPageToken || null };
+      }
+      params.set('startHistoryId', cursor);
+      params.set('historyTypes', 'messageAdded');
+      let listed;
+      try { listed = await request(GMAIL + '/history?' + params); }
+      catch (error) { if (error.status === 404) return null; throw error; }
+      return {
+        ids: (listed.history || []).flatMap((h) => (h.messagesAdded || []).map((m) => m.message?.threadId)),
+        next: listed.nextPageToken || null,
+        ...(listed.historyId ? { cursor: String(listed.historyId) } : {}),
+      };
+    },
+    async read(request, id) {
+      // A thread deleted between list and get is not an unconsumed event.
+      try { return extract(await request(GMAIL + '/threads/' + encodeURIComponent(id) + '?format=full')); }
+      catch (error) { if (error.status === 404) return null; throw error; }
+    },
+    transient: (error) => transientStatus(error) || QUOTA_REASONS.includes(error.reason),
+  };
+}
+
+// One mailbox's ingestion. get(url): Gmail HTTP for this mailbox; extract(thread): the thread's evidence by kind.
 export class MailboxCache {
   constructor({ store, owner, get, extract, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500 }) {
-    Object.assign(this, { store, owner, get, extract, since, now, random, log, maxCalls });
+    Object.assign(this, { store, owner });
     this.storage = mailboxStorage(store, owner);
+    this.feed = createIngestion({ store, owner, adapter: gmailAdapter(extract), request: get, storage: this.storage, since, now, random, log, maxCalls });
   }
-  read() { return this.storage.state(); }
+  read() { return this.feed.state(); }
+  status() { return this.feed.status(); }
   evidence(windows) { return readEvidence(this.storage, this.owner, windows); }
-  async refresh() {
-    const claimOwner = randomUUID();
-    if (this.store.claim && !await this.store.claim('gmail_ingest', this.owner, claimOwner, 10 * 60_000)) throw pending();
-    try { return await this.ingest(); }
-    finally { if (this.store.release) await this.store.release('gmail_ingest', this.owner, claimOwner); }
-  }
-  async access(url, { claimed = false, state = null } = {}) {
-    // Evidence lookups use the same lease/cooldown as ingestion; a quota failure must
-    // not overwrite a concurrent ingestion checkpoint with a stale JSON snapshot.
-    if (!claimed && this.store.claim) {
-      const owner = randomUUID();
-      if (!await this.store.claim('gmail_ingest', this.owner, owner, 10 * 60_000)) throw pending();
-      try { return await this.access(url, { claimed: true }); }
-      finally { await this.store.release('gmail_ingest', this.owner, owner); }
-    }
-    state ??= await this.read();
-    if (state.retryAt > this.now()) throw Object.assign(new Error('Gmail mailbox cooldown'), { transient: true, retryAt: state.retryAt, ...state.lastError });
-    try { return await this.get(url); }
-    catch (error) {
-      const quota = ['userRateLimitExceeded', 'rateLimitExceeded', 'quotaExceeded', 'dailyLimitExceeded'].includes(error.reason);
-      if (error.status === 429 || quota || error.status === 408 || error.status >= 500 || !error.status) {
-        state.failures = Math.min((state.failures || 0) + 1, 12);
-        const backoff = Math.min(15 * 60_000, 1000 * 2 ** state.failures) * (0.5 + this.random() * 0.5);
-        state.retryAt = this.now() + Math.max(error.retryAfterMs || 0, backoff);
-        state.lastError = { status: error.status || null, endpoint: error.endpoint || 'gmail.request', reason: error.reason || 'transient' };
-        await this.storage.checkpoint(state);
-        this.log('ranked_gmail_cooldown', { ...state.lastError, retryAt: state.retryAt });
-      }
-      throw error;
-    }
-  }
-  async ingest() {
-    let state = await this.read(), calls = 0;
-    const save = () => this.storage.checkpoint(state);
-    let processed = 0;
-    const request = async path => {
-      if (calls >= this.maxCalls) throw pending();
-      calls++;
-      return this.access(GMAIL + path, { claimed: true, state });
-    };
-    if (state.retryAt > this.now()) throw Object.assign(new Error('Gmail mailbox cooldown'), { transient: true, retryAt: state.retryAt, ...state.lastError });
-    const bootstrap = async () => {
-      // Take the baseline BEFORE listing. Changes arriving during bootstrap are replayed
-      // by history from this baseline, never skipped by a later profile/watch cursor.
-      const profile = await request('/profile');
-      if (!/^\d+$/.test(profile.historyId || '')) throw new Error('Gmail profile missing historyId');
-      state.work = { mode: 'bootstrap', baseline: profile.historyId, pending: [], seen: {}, ...empty() };
-      await save();
-    };
-    if (!state.work && (!state.consumed || state.v !== SCHEMA_VERSION)) await bootstrap();
-    if (!state.work) {
-      state.work = { mode: 'history', baseline: state.consumed, pending: [], seen: {}, ...empty() };
-      await save();
-    }
-    for (const k of kinds) state.work[k] ??= {};
-    while (calls < this.maxCalls) {
-      const work = state.work;
-      if (work.pending.length && (work.mode === 'bootstrap' || work.done)) {
-        const id = work.pending[0];
-        try {
-          const thread = await request('/threads/' + encodeURIComponent(id) + '?format=full');
-          const evidence = this.extract(thread);
-          for (const k of kinds) for (const row of evidence[k] ?? []) work[k][row.ref] = row;
-        } catch (error) {
-          // A thread deleted between list and get is not an unconsumed event.
-          if (error.status !== 404) { await save(); throw error; }
-        }
-        work.pending.shift(); work.seen[id] = true;
-        if (++processed % batchSize === 0 || (!work.pending.length && !work.done)) await save();
-        continue;
-      }
-      if (work.done) break;
-      const params = new URLSearchParams({ maxResults: '50' });
-      if (work.pageToken) params.set('pageToken', work.pageToken);
-      let page, ids;
-      if (work.mode === 'bootstrap') {
-        params.set('q', 'after:' + Math.floor(new Date(this.since).getTime() / 1000));
-        page = await request('/messages?' + params);
-        ids = (page.messages || []).map(m => m.threadId);
-      } else {
-        params.set('startHistoryId', work.baseline);
-        params.set('historyTypes', 'messageAdded');
-        try { page = await request('/history?' + params); }
-        catch (error) {
-          if (error.status !== 404) throw error;
-          await bootstrap(); continue;
-        }
-        ids = (page.history || []).flatMap(h => (h.messagesAdded || []).map(m => m.message?.threadId));
-        if (page.historyId) work.latest = String(page.historyId);
-      }
-      work.pending = [...new Set([...work.pending, ...ids.filter(id => id && !work.seen[id])])];
-      work.pageToken = page.nextPageToken || null; work.done = !work.pageToken;
-      await save();
-    }
-    // Commit a finished last thread/page without charging another API call.
-    if (state.work.done && !state.work.pending.length) {
-      state.v = SCHEMA_VERSION;
-      state.consumed = state.work.mode === 'bootstrap' ? state.work.baseline : state.work.latest || state.work.baseline;
-      delete state.retryAt; delete state.lastError; state.failures = 0;
-      await this.storage.checkpoint(state, true); return;
-    }
-    await save();
-    throw pending();
-  }
+  refresh() { return this.feed.sync(); }
+  // Evidence lookups share the ingestion lease and cooldown, so a quota failure never overwrites a concurrent
+  // ingestion checkpoint with a stale snapshot.
+  access(url) { return this.feed.call(url); }
 }
