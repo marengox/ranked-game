@@ -31,7 +31,8 @@ export async function rulesState(db) {
   const settings = await readSettings(db);
   const versions = Object.fromEntries((await db.query('SELECT key, version FROM settings WHERE key = ANY($1)', [Object.values(KEYS)])).rows.map((r) => [r.key, r.version]));
   return {
-    scoring: settings[KEYS.scoring], tiers: settings[KEYS.tiers],
+    // A parameter added after the rules were saved shows its default.
+    scoring: { ...DEFAULT_RULES, ...settings[KEYS.scoring] }, tiers: settings[KEYS.tiers],
     defaults: { scoring: DEFAULT_RULES, tiers: DEFAULT_IMPACT_TIERS },
     versions: { scoring: versions[KEYS.scoring] ?? 0, tiers: versions[KEYS.tiers] ?? 0 },
     labels: { scoring: SETTINGS[KEYS.scoring].label, tiers: SETTINGS[KEYS.tiers].label },

@@ -19,20 +19,20 @@ test('weeks: newest first, the open week on top, stepping stays inside the list'
   assert.equal(M.stepWeek(cleo, board, options.at(-1), 1), options.at(-1), 'nor earlier than the first');
 });
 
-test('weekSummary says what LP did over a week: tasks, slip and net, never points', () => {
+test('weekSummary says what LP did over a week: tasks, the close lines and net, never points', () => {
   const row = cleo.weeks.at(-1);
   const s = M.weekSummary(cleo, board, row.week);
-  assert.match(s.text, /^\+[\d.]+ from tasks · −[\d.]+ slip( · raid \+[\d.]+)? · net [+−±][\d.]+$/);
+  assert.match(s.text, /^[+−±][\d.]+ from tasks · [+−±][\d.]+ at the close( · raid \+[\d.]+)? · net [+−±][\d.]+$/);
   assert.doesNotMatch(s.text, /point/i);
   assert.equal(s.value, `${Math.round(row.lp)} LP`);
   const w = M.weekLp(cleo, board, row.week);
-  assert.ok(Math.abs(w.gain + w.slip + w.raid - w.net) < 0.3, 'tasks, slip and a raid win make the net (rounded rows)');
+  assert.ok(Math.abs(w.gain + w.close + w.raid - w.net) < 0.3, 'tasks, the close lines and a raid win make the net (rounded rows)');
   assert.equal(w.raid, row.raid, 'the week row\'s own raid figure');
   const open = M.weekSummary(cleo, board, board.openWeek);
   assert.match(open.text, /so far$/);
   assert.equal(open.value, `${Math.round(cleo.rating)} LP`);
   // a board from before Model F has only the net
-  const old = { ...cleo, days: cleo.days.map(({ gain, slip, change, ...d }) => ({ ...d, delta: 1, raid: 0 })) }; // a board from before Model F: delta only
+  const old = { ...cleo, days: cleo.days.map(({ gain, close, change, ...d }) => ({ ...d, delta: 1, raid: 0 })) }; // a board from before Model F: delta only
   assert.equal(M.weekSummary(old, board, row.week).text, 'net +7.0');
 });
 

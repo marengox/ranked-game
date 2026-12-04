@@ -68,17 +68,17 @@ test('the daily chart draws every closed day, the rank floors and a label per we
   assert.match(svg, />IRON</);
   assert.match(svg, />W1</);
   assert.match(dailyChartSvg({ ...p, days: [] }, board), /No days yet/);
-  const placing = p.days.find((d) => d.placing);
-  assert.match(dayReadout(p, board, placing.day).replace(/ /g, ' '), /no slip while placing/);
+  const open = p.days.find((d) => d.open);
+  assert.doesNotMatch(dayReadout(p, board, open.day), /at the close/, 'the open day has no close line yet');
   const moving = p.days.find((d) => !d.placing && d.gain > 0);
-  assert.match(dayReadout(p, board, moving.day).replace(/ /g, ' '), /^<b>[A-Z]{3} \d+<\/b> \+[\d.]+ from tasks · −[\d.]+ slip · net [+−±][\d.]+ · LP [\d.]+ \(\w+\)$/);
+  assert.match(dayReadout(p, board, moving.day).replace(/ /g, ' '), /^<b>[A-Z]{3} \d+<\/b> [+−±][\d.]+ from tasks · [+−±][\d.]+ at the close · net [+−±][\d.]+ · LP [\d.]+ \(\w+\)$/);
   assert.doesNotMatch(dayReadout(p, board, moving.day), /point|usual/i);
   // a line may break only at the separators: every label is glued to its figure
   assert.match(dayReadout(p, board, moving.day), /net [+−±][\d.]+ · LP [\d.]+ \(\w+\)$/);
   assert.doesNotMatch(dayReadout(p, board, moving.day).replace(/^<b>[^<]*<\/b> /, ''), /[^·] [^·]/);
 });
 
-test('the daily chart\'s line steps at each task and slopes with the slip; without a task list it joins the days', () => {
+test('the daily chart\'s line steps at each task and at the close; without a task list it joins the days', () => {
   const p = board.players[0];
   const line = (svg) => /class="rating" d="([^"]+)"/.exec(svg)[1].split(' ').filter((s) => /^[ML]/.test(s)).length;
   const withEvents = dailyChartSvg(p, board), without = dailyChartSvg({ ...p, events: [] }, board);
@@ -88,18 +88,17 @@ test('the daily chart\'s line steps at each task and slopes with the slip; witho
   assert.match(withEvents, /class="lane"/);
 });
 
-test('the numbers show Model F: LP, today from tasks, the slip and the net, the week, PLACING; no usual, no points', () => {
+test('the numbers show LP, today from tasks and the net, the week, PLACING; no slip, no usual, no points', () => {
   const html = frame(state({ tab: 'weeks' }));
-  for (const label of ['LP', 'TODAY', 'FROM TASKS TODAY', 'SLIP TODAY', 'THIS WEEK', 'STATUS', 'DAILY LP']) assert.match(html, new RegExp(`>${label}<`), label);
+  for (const label of ['LP', 'TODAY', 'FROM TASKS TODAY', 'THIS WEEK', 'STATUS', 'DAILY LP']) assert.match(html, new RegExp(`>${label}<`), label);
   assert.match(html, /<dd>STEADY<\/dd>/);
-  assert.doesNotMatch(html, /SEASON SCORE|STREAK|PROVISIONAL|USUAL|LAST 7 DAYS|CALIBRATING|>PTS?</);
-  const fresh = { ...board, players: board.players.map((p) => ({ ...p, placing: true, days: p.days.map((d) => ({ ...d, placing: true, slip: 0 })) })) };
+  assert.doesNotMatch(html, /SEASON SCORE|STREAK|PROVISIONAL|USUAL|LAST 7 DAYS|CALIBRATING|SLIP|>PTS?</);
+  const fresh = { ...board, players: board.players.map((p) => ({ ...p, placing: true, days: p.days.map((d) => ({ ...d, placing: true })) })) };
   const placing = frame(state({ tab: 'weeks', board: fresh }));
   assert.match(placing, /<dd>PLACING<\/dd>/);
-  assert.match(placing, /SLIP TODAY<\/dt><dd>NONE/);
 });
 
-test('the match history tab lists each day newest first: tasks, slip, net, then the tasks with their LP', () => {
+test('the match history tab lists each day newest first: tasks, the close line, net, then the tasks with their LP; no slip line', () => {
   const html = frame(state({ tab: 'history' }));
   assert.match(html, /aria-selected="true" aria-controls="tl-pane">MATCH HISTORY</);
   const hist = /class="tl-scroll tl-hist"[^>]*>(.*)<\/div><\/section>/s.exec(html)[1];
@@ -108,12 +107,13 @@ test('the match history tab lists each day newest first: tasks, slip, net, then 
   assert.deepEqual(days, cleo.days.map((d) => d.day).reverse());
   assert.match(hist, /<em>TODAY<\/em>/);
   const today = hist.split('<article').find((a) => a.includes('class="tl-day today"') || a.includes('tl-day today'));
-  assert.match(today, /<span class="up">\+[\d.]+<\/span><span class="dn">−[\d.]+<\/span><span class="net [^"]*">[+−±][\d.]+<\/span><\/header>/);
+  assert.match(today, /<span class="up">\+[\d.]+<\/span><span class="dim">AT CLOSE<\/span><span class="net [^"]*">[+−±][\d.]+<\/span><\/header>/);
   assert.match(today, /<li><span class="what"><span class="k">[A-Z ]+PR<\/span><span class="t"[^>]*>[^<]+<\/span><\/span><b class="up">\+[\d.]+<\/b><\/li>/);
   assert.match(frame(state({ tab: 'history', focusDay: today.match(/data-day="([^"]+)"/)[1] })), /tl-day today focus/);
-  assert.doesNotMatch(hist, /point|PTS/i);
-  // an old board (no gain / slip / events): the net alone
-  const old = { ...board, players: board.players.map((p) => ({ ...p, events: undefined, days: p.days.map(({ gain, slip, placing, ...d }) => d) })) };
+  assert.doesNotMatch(hist, /point|PTS|slip/i);
+  assert.match(html, /<span>CLOSE<\/span><span>NET<\/span>/);
+  // an old board (no gain / close / events): the net alone
+  const old = { ...board, players: board.players.map((p) => ({ ...p, events: undefined, days: p.days.map(({ gain, close, placing, ...d }) => d) })) };
   const oldHtml = frame(state({ tab: 'history', board: old }));
   assert.match(oldHtml, /<span class="dim">–<\/span><span class="dim">–<\/span><span class="net [^"]*">[+−±][\d.]+<\/span><\/header>/);
   assert.match(oldHtml, /No tasks\./);

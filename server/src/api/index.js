@@ -14,8 +14,9 @@ import { ruleRoutes } from './rules.js';
 import { eventRoutes } from './events.js';
 import { tokenRoutes } from './tokens.js';
 import { systemRoutes } from './system.js';
+import { ptoRoutes } from './pto.js';
 
 export const routeModules = [
   setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, contextRoutes, connectorRoutes,
-  playerRoutes, seasonRoutes, ruleRoutes, eventRoutes, tokenRoutes, systemRoutes,
+  playerRoutes, seasonRoutes, ruleRoutes, eventRoutes, tokenRoutes, systemRoutes, ptoRoutes,
 ];

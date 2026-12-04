@@ -39,18 +39,18 @@ export const sumLp = (list) => { const known = list.filter((x) => x !== null); r
 import { weekOfDay } from '../../game/week.js';
 export { weekOfDay };
 
-// What LP did over a week: the LP from tasks, attendance penalties, the slip and the net, from the player's day rows (null parts on a board without Model F's).
+// What LP did over a week: the LP from task lines, attendance penalties, the close lines and the net, from the player's day rows (null parts on a board without lines).
 export function weekLp(player, board, week) {
   const days = (player.days ?? []).filter((d) => weekOfDay(d.day, board) === week);
   const part = (key) => (days.some((d) => Number.isFinite(d[key])) ? days.reduce((s, d) => s + (d[key] ?? 0), 0) : null);
   const net = days.length ? days.reduce((s, d) => s + (Number.isFinite(d.change) ? d.change : (d.delta ?? 0) + (d.raid ?? 0)), 0) : null; // delta + raid
-  return { gain: part('gain'), penalty: part('penalty') ?? 0, slip: part('slip'), raid: part('raid') ?? 0, net };
+  return { gain: part('gain'), penalty: part('penalty') ?? 0, close: part('close'), raid: part('raid') ?? 0, net };
 }
 
-// What a week was: what LP did over it (tasks, slip, net) and the LP it closed on.
+// What a week was: what LP did over it (tasks, the close lines, net) and the LP it closed on.
 export function weekSummary(player, board, week) {
   const row = weekRow(player, week), w = weekLp(player, board, week);
-  const parts = w.gain === null ? [] : [`${lpCell(w.gain)} from tasks`, `${signed(w.slip ?? 0)} slip`, ...(w.penalty < 0 ? [`${signed(w.penalty)} penalties`] : []), ...(w.raid > 0 ? [`raid +${f1(w.raid)}`] : [])];
+  const parts = w.gain === null ? [] : [`${signed(w.gain)} from tasks`, `${signed(w.close ?? 0)} at the close`, ...(w.penalty < 0 ? [`${signed(w.penalty)} penalties`] : []), ...(w.raid > 0 ? [`raid +${f1(w.raid)}`] : [])];
   const text = w.net === null ? (week === board.openWeek ? 'LP moves all day, as you work.' : '') : `${parts.length ? `${parts.join(' · ')} · ` : ''}net ${signed(w.net)}${week === board.openWeek ? ' so far' : ''}`;
   return { text, value: `${rn(row ? row.lp : player.rating)} LP` };
 }

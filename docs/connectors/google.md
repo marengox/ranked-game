@@ -9,6 +9,7 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 | A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a deal signal, classified by the judge (`qualified` or `deal`) | Gmail read |
 | A new item in the customers folder | a deal signal | Drive metadata read, a folder id |
 | A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
+| An out-of-office event on a player's calendar (optional) | PTO days: no match, no LP change | Calendar read |
 
 Every event goes through the judge (relevance gate, then impact scorer), and stage points are capped by the rules.
 The connector only reads: it never sends mail, edits events or writes to Drive.
@@ -111,6 +112,14 @@ or its exact title (resolved once to the recurring series). For each occurrence 
   retried, never guessed. A cancelled occurrence is exempt.
 
 The organizer must be connected (OAuth) with the Meet scope, or be in the delegated domain.
+
+## PTO from out-of-office events
+
+Turn on **PTO from Calendar out-of-office events** and each pass reads every connected player's out-of-office events
+from today to four weeks ahead. An all-day event marks its days as PTO; a timed one marks each day (in the company's
+time zone) it covers for at least four hours. When an event is cancelled or shortened, the days it no longer covers are
+unmarked. Only today and later days change, and a day the player marked or unmarked themselves (on their profile page)
+stays as they set it.
 
 ## Drive deals: the customers folder
 

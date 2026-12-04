@@ -11,6 +11,7 @@ import { GoogleClient, parseServiceAccount, GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SC
 import { OutreachSource } from './outreach.js';
 import { createGoogleHandlers } from './sync.js';
 import { createAttendance } from './attendance.js';
+import { createPto } from './pto.js';
 import { createWatches } from './watches.js';
 import { createPush, createOidcVerifier } from './push.js';
 import { createExa, createEnricher } from './enrich.js';
@@ -180,6 +181,10 @@ function sources(ctx) {
   if (ctx.settings.customersFolder) out.drive = run('drive');
   if (ctx.settings.gmail || ctx.settings.calendar || ctx.settings.customersFolder) out.outreach = run('outreach');
   if (ctx.settings.standupSeries && ctx.settings.standupCalendar) out.attendance = run('attendance');
+  if (ctx.settings.ptoFromCalendar) out.pto = async () => {
+    const rt = await runtime(ctx);
+    return createPto({ google: rt.google, players: rt.mailboxes }).sync({ store: ctx.store, now: ctx.now(), log: ctx.log });
+  };
   return out;
 }
 
@@ -192,6 +197,7 @@ function reconcile(ctx) {
   // What the outreach pipeline still has waiting (a judge that was busy, a candidate held behind an earlier one).
   if (ctx.settings.gmail || ctx.settings.calendar || ctx.settings.customersFolder) keys.push(['outreach:retry', {}]);
   if (ctx.settings.standupSeries && ctx.settings.standupCalendar) keys.push(['attendance:scan', {}]);
+  if (ctx.settings.ptoFromCalendar) keys.push(['pto:scan', {}]);
   return keys;
 }
 
@@ -215,6 +221,7 @@ export default {
       pushServiceAccount: field.text({ label: 'Pub/Sub push service account', placeholder: 'ranked-push@northwind-ranked.iam.gserviceaccount.com', pattern: EMAIL, patternHelp: 'must be an email' }),
       standupCalendar: field.text({ label: 'Standup organizer (calendar email)', placeholder: 'ada@northwind.example', pattern: EMAIL, patternHelp: 'must be an email' }),
       standupSeries: field.text({ label: 'Standup series: recurring event id or exact title', placeholder: 'Daily standup', help: 'Empty: no attendance penalties.' }),
+      ptoFromCalendar: field.boolean({ label: 'PTO from Calendar out-of-office events', default: false, help: 'On: a connected player\'s out-of-office event marks the days it covers as PTO (no match, no LP change). Players can still unmark a day.' }),
       customersFolder: field.text({ label: 'Customers folder (Drive folder id)', placeholder: '1AbCdEfGhIjKlMnOp', help: 'Empty: no Drive deals.' }),
       customersLayout: field.select({ label: 'Customers folder layout', default: 'folders', options: [
         { value: 'folders', label: 'One subfolder per customer: a new subfolder is a deal' },

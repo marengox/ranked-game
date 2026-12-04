@@ -2,7 +2,7 @@
 // jobs, publication, grants). createApp() uses engineFor() to share one per database; index.js starts its background
 // work. Judges are optional: without the providers module or an AI key, events wait unjudged.
 import { Store } from './store.js';
-import { loadEngine, scoringRoster } from './config.js';
+import { launchDay, loadEngine, scoringRoster } from './config.js';
 import { createBoardSnapshot } from './board-snapshot.js';
 import { createProcessing, readVersions, readActivity } from './processing.js';
 import { createLive } from './live.js';
@@ -53,9 +53,9 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
 
   // Coalesce concurrent readers without hiding an admin edit behind a timer.
   function refresh() {
-    return refreshing ??= loadEngine(db).then(({ settings, seasons }) => {
+    return refreshing ??= loadEngine(db, { now: now() }).then(({ settings, seasons }) => {
       launchWeek = launchWeekFrom(settings['game.launchWeek']);
-      const key = JSON.stringify([settings['rules.scoring'], settings['rules.tiers'], settings['company.timezone'], settings['company.weekClose'], scoringRoster(), seasons]);
+      const key = JSON.stringify([settings['rules.scoring'], settings['rules.tiers'], settings['company.timezone'], settings['company.weekClose'], scoringRoster(), seasons, launchDay()]);
       if (key !== configKey) { configKey = key; configVersion++; }
       return settings;
     }).finally(() => { refreshing = null; });

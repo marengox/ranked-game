@@ -3,17 +3,16 @@ import { api } from '../../api.js';
 import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast } from '../../ui.jsx';
 
 const when = (d) => new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-// Point values most companies tune, grouped; the ladder (F + MMR) lives behind "advanced".
+// Point values most companies tune, grouped; the ladder (the LP curve and the ranks) lives behind "advanced".
 const GROUPS = [
   { key: 'outreach', title: 'Pipeline stages (fixed points)', description: 'The judge only decides whether a stage is valid; a valid one scores these points. An edit applies to awards settled after it, never to past ones.', fields: ['outreach', 'reply', 'meeting', 'qualified', 'deal'] },
   { key: 'social', title: 'Social posts', fields: ['post', 'launch', 'substantial', 'dailyCap'], labels: { post: 'Qualifying post', launch: 'Substantial post', substantial: 'Exceptional post', dailyCap: 'Posts per game day' } },
   { key: 'attendance', title: 'Attendance', fields: ['graceMinutes', 'late', 'absent'], labels: { graceMinutes: 'Grace (minutes)', late: 'Late (LP lost)', absent: 'Absent (LP lost)' } },
   { key: 'sizes', title: 'Pull request sizes (legacy buckets)', fields: ['none', 'S', 'M', 'L'] },
 ];
-const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days (no slip)'], ['demotionBuffer', 'Demotion buffer (LP)']];
+const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days'], ['demotionBuffer', 'Demotion buffer (LP)']];
 const LADDER = [
-  ['scale', 'LP scale'], ['par', 'Par: points in a normal day'], ['margin', 'Slip margin'], ['mmrHalfLife', 'Level half-life (days)'], ['mmrDailyCap', 'Level daily cap (points)'],
-  ['targetScale', 'Rank target scale'], ['formSpan', 'Pull span (LP)'], ['formMin', 'Pull minimum'], ['formMax', 'Pull maximum'], ['dealCooldownDays', 'Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
+  ['scale', 'Curve scale s (LP)'], ['par', 'Curve width p (points)'], ['mmrHalfLife', 'MMR half-life (days)'], ['mmrWeight', 'MMR weight c (0 turns MMR off)'], ['dealCooldownDays', 'Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
 ];
 const words = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
 
@@ -97,9 +96,9 @@ export default function Rules() {
             </div>
           ))}
           <details>
-            <summary>Advanced: the ladder (LP, level, slip and ranks)</summary>
+            <summary>Advanced: the ladder (the LP curve and ranks)</summary>
             <div className="stack">
-              <p className="muted small">How LP moves: each task adds LP with diminishing returns within a game day, scaled by the pull toward the rank the hidden level deserves, and LP slips back through the day. Change these only if you know what they do; the defaults are tuned together.</p>
+              <p className="muted small">How LP moves: a player's gap is their points today minus the team's median, and LP follows s × ln(1 + gap ÷ p) (mirrored for a gap below 0), moving on each of their events and squared at the day's close. s sets how much LP a gap is worth; p sets how many points it takes before the curve flattens. Change these only if you know what they do.</p>
               <div className="grid-3">{LADDER.map(([k, label]) => <Num key={k} label={label} value={scoring[k]} onChange={(v) => setScoring({ ...scoring, [k]: v })} />)}</div>
               <Field label="Rank floors (LP, increasing, one fewer than ranks)"><input value={lists.bands} onChange={(e) => setLists({ ...lists, bands: e.target.value })} /></Field>
               <Field label="Rank names (lowest first)"><input value={lists.ranks} onChange={(e) => setLists({ ...lists, ranks: e.target.value })} /></Field>

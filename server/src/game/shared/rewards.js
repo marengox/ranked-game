@@ -2,8 +2,8 @@
 // browser and the server run the very same file (the design notes).
 //
 // Input is the GET /play/api/board payload (see engine/view.js readBoard). What it reads:
-//   board.players[].days       days of the CURRENT season, the open one last: { day, season, lp, band, gain, slip, ... }. LP
-//                              starts each season at 0 (F + MMR: events pay LP at once times a hidden form, the slip runs through the day;
+//   board.players[].days       days of the CURRENT season, the open one last: { day, season, lp, band, gain, close, ... }. LP
+//                              starts each season at 0 (PvP: LP moves on each event against the team's median, and once at the close;
 //                              the design notes); band + lp rebuild the rank day by day (rank items).
 //   board.players[].weeks      closed weeks of the current season: { week, season, label, score, gain, delta, lp, band }.
 //                              The most LP at the week's close (lp) picks the weekly 1st place.

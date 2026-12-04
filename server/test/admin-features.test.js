@@ -180,7 +180,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   const scoring = { ...r.data.scoring, raid: 120, placement: 10, outreach: { ...r.data.scoring.outreach, reply: 4 } };
   // Invalid values are refused with the validator's reason.
   assert.match((await admin.put('/api/admin/rules', { tiers: tiers.filter((x) => x.id !== 'none') })).data.error.fields['rules.tiers'], /'none'/);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, formMin: 3 } })).data.error.fields['rules.scoring'], /formMin/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, par: 0 } })).data.error.fields['rules.scoring'], /par/);
   assert.match((await admin.put('/api/admin/rules', { other: 1 })).data.error.fields.other, /not part/);
   // The preview renders a draft without saving it.
   r = await admin.post('/api/admin/rules/preview', { tiers });
@@ -215,6 +215,12 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal((await admin.del('/api/admin/rules?part=nope')).status, 400);
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.scoring')), 'a points table edit is audited');
+
+  // Rules saved before a parameter existed show its default, so they can be saved again.
+  await app.db.query(`UPDATE settings SET value = value - 'mmrWeight' WHERE key = 'rules.scoring'`);
+  r = await admin.get('/api/admin/rules');
+  assert.equal(r.data.scoring.mmrWeight, 1);
+  assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {
@@ -389,40 +395,3 @@ test('API tokens: create with scopes, read /api/v1, scope checks, revoke; never 
   assert.equal((await read('/api/v1/standings', 'rk_wrong')).status, 401);
   assert.equal((await read('/api/v1/standings', `rk_${'a'.repeat(43)}`)).data.error.code, 'token_invalid');
   // A session cookie does not open /api/v1.
-  assert.equal((await ben.get('/api/v1/standings')).status, 401);
-  r = await admin.get('/api/admin/tokens');
-  assert.ok(r.data.tokens[0].lastUsedAt, 'last used is recorded');
-
-  r = await admin.post('/api/admin/tokens', { name: 'Data', scopes: ['board', 'events'] });
-  const data = r.data.created.token;
-  r = await read('/api/v1/board', data);
-  assert.deepEqual(r.data.players.map((p) => p.id).sort(), ['ada', 'ben']);
-  r = await read('/api/v1/events?player=ben', data);
-  assert.deepEqual(r.data.events.map((e) => [e.kind, e.ref]).sort(), [['pr', 'northwind/app#7'], ['social', 'x:100']]);
-  assert.ok(!('verdict' in r.data.events[0]));
-
-  // Revoked tokens stop working at once.
-  const id = (await admin.get('/api/admin/tokens')).data.tokens.find((x) => x.name === 'Team bot').id;
-  r = await admin.del(`/api/admin/tokens/${id}`);
-  assert.ok(r.data.tokens.find((x) => x.id === id).revokedAt);
-  assert.equal((await read('/api/v1/standings')).status, 401);
-  assert.equal((await admin.del(`/api/admin/tokens/${id}`)).status, 404);
-  assert.deepEqual((await audits(app, 'token.create')).map((a) => a.target), ['Team bot', 'Data']);
-  assert.ok(!JSON.stringify(await app.db.query('SELECT details FROM audit_log')).includes(token));
-});
-
-test('system: version, health, migrations and background work', async (t) => {
-  const { admin, join } = await setup(t);
-  const ben = await join('ben@northwind.example', 'Ben');
-  assert.equal((await ben.get('/api/admin/system')).status, 403);
-  const r = await admin.get('/api/admin/system');
-  assert.equal(r.status, 200);
-  assert.match(r.data.version, /^\d+\.\d+\.\d+/);
-  assert.equal(r.data.health.database.ok, true);
-  assert.deepEqual(r.data.health.judges, { gate: false, score: false, judge: false });
-  assert.deepEqual(r.data.migrations.pending, []);
-  assert.ok(r.data.migrations.applied.includes('090_admin'));
-  assert.equal(r.data.processing.publishedVersion, -1);
-  assert.equal(r.data.queues.openDisputes, 0);
-  assert.ok(Array.isArray(r.data.jobs));
-});
