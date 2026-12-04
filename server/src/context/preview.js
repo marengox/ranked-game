@@ -10,7 +10,7 @@ export const SAMPLE_EVENTS = {
     additions: 420, deletions: 35, files: ['api/export.js', 'api/export.test.js', 'web/pages/Usage.jsx'],
   },
   outreach: {
-    kind: 'outreach', source: 'gmail', stage: 'reply', ref: 'gmail:thread-7f3a', player: 'ben', counterparty: 'globex.example',
+    kind: 'outreach', source: 'email', stage: 'reply', ref: 'email:thread-7f3a', player: 'ben', counterparty: 'globex.example',
     title: 'Re: Pilot scope for the Q3 rollout',
     people: ['Hana Ito <hana.ito@globex.example>'],
     conversation: {

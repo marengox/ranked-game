@@ -88,3 +88,38 @@ export function legacyRunner({ client = async () => ({ answers: [] }), run = asy
 export const fakePrompts = async (name) => ({ text: `[${name}]`, version: `v-${name}` });
 export const legacyEvaluator = ({ client, run, ...rest }) => createEvaluator({ runner: legacyRunner({ client, run }), prompts: fakePrompts, ...rest });
 export const legacyJudge = ({ run, evaluator = null, ...rest }) => createJudge({ runner: legacyRunner({ run }), prompts: fakePrompts, evaluator, ...rest });
+
+// Outreach pipeline items (engine/outreach-pipeline.js), as a channel adapter offers them. Times are ISO strings.
+const mailOf = (player) => TEST_PLAYERS.find((p) => p.id === player)?.email ?? player;
+const hourBefore = (at) => new Date(Date.parse(at) - 3_600_000).toISOString();
+// An email conversation read from `player`'s mailbox; messages: [{ from, to: [identities], at, text?, automated? }].
+export function conversation(ref, player, messages, { title = 'Hello' } = {}) {
+  const identities = [...new Set(messages.flatMap((m) => [m.from, ...(m.to ?? [])]))];
+  return {
+    channel: 'email', ref, title, player, owner: mailOf(player),
+    participants: identities.map((identity) => ({ role: identity.endsWith('@northwind.example') ? 'player' : 'party', identity })),
+    messages: messages.map(({ from, to, at, text = 'Hello', automated }) => ({ sender: from, to, at, text, ...(automated ? { automated: true } : {}) })),
+  };
+}
+// The player wrote to `party` an hour before `at`, and `party` answered at `at`: an outreach and a reply.
+export const outbound = (ref, player, party, at, options) => conversation(ref, player, [
+  { from: mailOf(player), to: [party], at: hourBefore(at), text: 'Our owner message' }, { from: party, to: [mailOf(player)], at, text: 'Their reply' }], options);
+// `party` wrote an hour before `at`, and the player answered at `at`: a reply only.
+export const inbound = (ref, player, party, at, options) => conversation(ref, player, [
+  { from: party, to: [mailOf(player)], at: hourBefore(at), text: 'Their message' }, { from: mailOf(player), to: [party], at, text: 'Our owner message' }], options);
+// A meeting with `party` that ended at `at`, from `player`'s calendar.
+export const meeting = (ref, player, party, at, title = 'Call') => ({
+  channel: 'calendar', ref, player, stage: 'meeting', at, title,
+  participants: [{ role: 'player', identity: mailOf(player) }, { role: 'party', identity: party }],
+  attendees: [{ email: mailOf(player), self: true, responseStatus: 'accepted' }, { email: party, responseStatus: 'accepted' }],
+});
+// A signing platform's notice in `player`'s mailbox.
+export const notice = (ref, player, at, subject, extra = {}) => ({ channel: 'email', stage: 'deal', ref, document: ref, player, at, subject, sender: 'dse@docusign.net', snippet: '', ...extra });
+// A new folder in the customers folder.
+export const folder = (id, name, at, player = 'ada') => ({ channel: 'drive', stage: 'deal', ref: `drive:${id}`, name, at, player, counterparty: name, subject: `New customer folder: ${name}`, reason: 'A new folder in the customers folder.' });
+// A judge whose evaluator returns the same verdict for every event, or what verdict(event) returns.
+export const scriptedJudge = (verdict = {}, extra = {}) => ({
+  ...extra,
+  evaluator: { evaluate: async (event) => ({ kind: event.kind, ref: event.ref, relevant: true, category: 'customer', points: 1, tier: 'minimal', gateAnswers: [], rationale: 'Real.', gateVersion: 'v', gateModel: 'm', scorePending: false,
+    ...(typeof verdict === 'function' ? await verdict(event) : verdict) }) },
+});

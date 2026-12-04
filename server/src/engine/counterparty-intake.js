@@ -143,6 +143,7 @@ export function findMatchingEmailPlayers({
       ...(Array.isArray(box.outreach) ? box.outreach : Object.values(box.outreach ?? {})),
       ...(Array.isArray(box.replies) ? box.replies : Object.values(box.replies ?? {})),
       ...(Array.isArray(box.signed) ? box.signed : Object.values(box.signed ?? {})),
+      ...(Array.isArray(box.conversations) ? box.conversations : Object.values(box.conversations ?? {})),
     ];
     for (const row of rows) {
       if (!within(row.at)) continue;
@@ -150,10 +151,11 @@ export function findMatchingEmailPlayers({
         matched.add(box.player);
         break;
       }
+      const conversation = row.conversation ?? (row.participants ? row : null);
       const messageText = [
         row.title, row.subject, row.snippet, row.body, row.sender,
-        ...(row.conversation?.participants ?? []).flatMap((p) => [p.name, p.identity]),
-        ...(row.conversation?.messages ?? []).map((m) => m.text),
+        ...(conversation?.participants ?? []).flatMap((p) => [p.name, p.identity]),
+        ...(conversation?.messages ?? []).map((m) => m.text),
       ].filter(Boolean).join('\n');
       if (textMentionsCounterparty(messageText, { key, raw, email, domain })) {
         matched.add(box.player);
@@ -176,7 +178,7 @@ export function findMatchingEmailPlayers({
 
   // 3. Prior counted/pending email-based outreach rows with player attribution.
   for (const row of outreachRows) {
-    if (!row?.player || !['gmail', 'signed'].includes(row.source)) continue;
+    if (!row?.player || !['email', 'signed'].includes(row.source)) continue;
     if (!within(row.occurred_at ?? row.at)) continue;
     if (counterpartyMatches(row.prospect, name) || counterpartyMatches(row.prospect, prospect)) {
       matched.add(row.player);

@@ -1,4 +1,4 @@
-// Durable Gmail ingestion, shared by outbound outreach, replies and signing notices. A notification
+// Durable Gmail ingestion, shared by conversations and signing notices. A notification
 // is only a hint (gmail_history:<email>); consumed advances only with persisted evidence. Work pages
 // and their staged evidence survive restarts, quota failures and model failures.
 import { randomUUID } from 'node:crypto';
@@ -6,8 +6,11 @@ import { withConversation } from './gmail.js';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SCHEMA_VERSION = 2;
 const pending = () => Object.assign(new Error('Gmail checkpoint pending'), { transient: true });
-const kinds = ['outreach', 'replies', 'signed'];
-const empty = () => ({ outreach: {}, replies: {}, signed: {} });
+// 'conversations' and 'signed' are written now; 'outreach' and 'replies' are what the cache kept before conversations,
+// still read for deal attribution.
+const kinds = ['conversations', 'signed', 'outreach', 'replies'];
+const empty = () => Object.fromEntries(kinds.map((k) => [k, {}]));
+const stagedKinds = kinds.map((k) => `'staged:${k}'`).join(',');
 const staged = 'staged:';
 const batchSize = 50;
 
@@ -66,9 +69,9 @@ class SqlMailbox {
       await this.writeRows(db, work, staged);
       if (publish) {
         await db.query(`INSERT INTO gmail_evidence (owner,kind,ref,occurred_at,payload)
-          SELECT owner,substr(kind,8),ref,occurred_at,payload FROM gmail_evidence WHERE owner=$1 AND kind IN ('staged:outreach','staged:replies','staged:signed')
+          SELECT owner,substr(kind,8),ref,occurred_at,payload FROM gmail_evidence WHERE owner=$1 AND kind IN (${stagedKinds})
           ON CONFLICT (owner,kind,ref) DO UPDATE SET occurred_at=excluded.occurred_at,payload=excluded.payload`, [this.owner]);
-        await db.query("DELETE FROM gmail_evidence WHERE owner=$1 AND kind IN ('staged:outreach','staged:replies','staged:signed')", [this.owner]);
+        await db.query(`DELETE FROM gmail_evidence WHERE owner=$1 AND kind IN (${stagedKinds})`, [this.owner]);
       }
       const metadata = { ...state };
       if (publish) delete metadata.work;
@@ -83,7 +86,7 @@ class SqlMailbox {
   }
   async evidence(windows) {
     await this.state(); // Also migrates legacy mailboxes on a read-only attribution pass.
-    const result = { outreach: [], replies: [], signed: [] };
+    const result = Object.fromEntries(kinds.map((k) => [k, []]));
     const args = [this.owner];
     const selects = kinds.filter(kind => kind in windows).map(kind => {
       const kindArg = args.push(kind);
@@ -111,7 +114,7 @@ async function readEvidence(storage, owner, windows) {
 
 export async function readAttributionMailboxes(store, configured) {
   return Promise.all(configured.filter(box => box.email).map(async ({id, email}) => ({
-    player: id, ...await readEvidence(mailboxStorage(store, email.toLowerCase()), email.toLowerCase(), { outreach: null, replies: null, signed: null }),
+    player: id, ...await readEvidence(mailboxStorage(store, email.toLowerCase()), email.toLowerCase(), Object.fromEntries(kinds.map((k) => [k, null]))),
   })));
 }
 
@@ -168,15 +171,15 @@ export class MailboxCache {
       // by history from this baseline, never skipped by a later profile/watch cursor.
       const profile = await request('/profile');
       if (!/^\d+$/.test(profile.historyId || '')) throw new Error('Gmail profile missing historyId');
-      state.work = { mode: 'bootstrap', baseline: profile.historyId, pending: [], seen: {}, outreach: {}, replies: {}, signed: {} };
+      state.work = { mode: 'bootstrap', baseline: profile.historyId, pending: [], seen: {}, ...empty() };
       await save();
     };
     if (!state.work && (!state.consumed || state.v !== SCHEMA_VERSION)) await bootstrap();
     if (!state.work) {
-      state.work = { mode: 'history', baseline: state.consumed, pending: [], seen: {}, outreach: {}, replies: {}, signed: {} };
+      state.work = { mode: 'history', baseline: state.consumed, pending: [], seen: {}, ...empty() };
       await save();
     }
-    state.work.outreach ??= {}; state.work.replies ??= {}; state.work.signed ??= {};
+    for (const k of kinds) state.work[k] ??= {};
     while (calls < this.maxCalls) {
       const work = state.work;
       if (work.pending.length && (work.mode === 'bootstrap' || work.done)) {
@@ -184,9 +187,7 @@ export class MailboxCache {
         try {
           const thread = await request('/threads/' + encodeURIComponent(id) + '?format=full');
           const evidence = this.extract(thread);
-          for (const row of evidence.outreach ?? []) work.outreach[row.ref] = row;
-          for (const row of evidence.replies ?? []) work.replies[row.ref] = row;
-          for (const row of evidence.signed ?? []) work.signed[row.ref] = row;
+          for (const k of kinds) for (const row of evidence[k] ?? []) work[k][row.ref] = row;
         } catch (error) {
           // A thread deleted between list and get is not an unconsumed event.
           if (error.status !== 404) { await save(); throw error; }

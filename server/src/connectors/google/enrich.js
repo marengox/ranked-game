@@ -8,7 +8,7 @@
 // - One lookup per counterparty, cached in sync_state: hits for 90 days, misses for 7.
 const API = 'https://api.exa.ai/search';
 import { OWN_DOMAINS } from '../../engine/counterparty-intake.js';
-const LOOKED_UP = new Set(['signed', 'calendar', 'gmail', 'bank']);
+const LOOKED_UP = new Set(['signed', 'calendar', 'email', 'bank']);
 const FREE_MAIL = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com', 'aol.com', 'gmx.com', 'gmx.net', 'web.de', 'qq.com', '163.com']);
 const DIRECTORY_HOSTS = new Set(['linkedin.com', 'crunchbase.com', 'pitchbook.com', 'x.com', 'twitter.com', 'facebook.com', 'instagram.com', 'wikipedia.org', 'youtube.com', 'github.com', 'ycombinator.com', 'bloomberg.com', 'glassdoor.com', 'zoominfo.com']);
 const HIT_TTL_MS = 90 * 86_400_000, MISS_TTL_MS = 7 * 86_400_000;

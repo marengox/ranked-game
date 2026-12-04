@@ -311,7 +311,7 @@ export class Store {
   async gmailAttributionEvidence(configuredMailboxes = []) {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
-      this.query("SELECT o.prospect, o.stage, o.source, o.occurred_at, l.player FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage WHERE o.status = 'counted' AND o.source IN ('gmail', 'signed')"),
+      this.query("SELECT o.prospect, o.stage, o.source, o.occurred_at, l.player FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = o.entry_key || ':' || o.stage WHERE o.status = 'counted' AND o.source IN ('email', 'signed')"),
       readAttributionMailboxes(this, configuredMailboxes),
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
@@ -365,6 +365,8 @@ export class Store {
       return true;
     });
   }
+  // A candidate is one stage seen in one item (source, ref). Offering it again replaces it while it is pending and
+  // its player's (so a teammate's copy of a shared thread cannot take it over); a settled candidate never changes.
   async addCandidates(events) {
     const batch = new Map();
     const flush = async () => {
@@ -372,10 +374,12 @@ export class Store {
       await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,stage,occurred_at,payload)
         SELECT e->>'source',e->>'ref',e->>'prospect',e->>'stage',(e->>'at')::timestamptz,e
         FROM jsonb_array_elements($1) AS e
-        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload
-        WHERE outreach_candidates.state='pending'
+        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload,prospect=EXCLUDED.prospect,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
+        WHERE outreach_candidates.state='pending' AND NOT outreach_candidates.settled
           AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
-          AND (outreach_candidates.payload->>'pending'='true' OR (EXCLUDED.payload::jsonb ? 'players' AND NOT (outreach_candidates.payload::jsonb ? 'players')))`,
+          AND (outreach_candidates.payload->>'pending'='true'
+            OR (EXCLUDED.payload::jsonb ? 'players' AND NOT (outreach_candidates.payload::jsonb ? 'players'))
+            OR outreach_candidates.payload->>'player' IS NOT DISTINCT FROM EXCLUDED.payload->>'player')`,
       [JSON.stringify([...batch.values()])]);
       batch.clear();
     };
@@ -392,6 +396,10 @@ export class Store {
     return (await this.query(`SELECT payload FROM outreach_candidates
       WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
   }
+  // Each (prospect, stage) with a classified candidate not yet settled.
+  async unsettledClassified() {
+    return (await this.query(`SELECT DISTINCT prospect, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
+  }
   async readyCandidate(event, evaluated) {
     await this.query(`UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
       WHERE source=$1 AND ref=$2 AND state='pending'`,
@@ -405,7 +413,7 @@ export class Store {
     return this.tx(async (db) => {
       const { rows } = await db.query(`SELECT source,ref,state,payload FROM outreach_candidates
         WHERE prospect=$1 AND stage=$2 AND NOT settled ORDER BY occurred_at,source,ref FOR UPDATE`, [prospect,stage]);
-      let counted=0;
+      let counted=0, settled=0;
       for (const row of rows) {
         // Per-thread candidates have independent entry_keys; per-prospect stages hold behind an earlier pending claim.
         if (row.state === 'pending') {
@@ -415,9 +423,16 @@ export class Store {
         if (row.state === 'ready' && await db.recordAutomatic(row.payload)) counted++;
         await db.query('UPDATE outreach_candidates SET settled=true,updated_at=$3 WHERE source=$1 AND ref=$2',
           [row.source,row.ref,db.now()]);
+        settled++;
       }
-      return counted;
+      return { counted, settled };
     });
+  }
+  // Outreach not settled yet: candidates, and (when a judge classifies them) signals still to classify.
+  async outreachWaiting({ signals = false } = {}) {
+    const { rows } = await this.query(`SELECT (SELECT count(*) FROM outreach_candidates WHERE NOT settled)
+      + (CASE WHEN $1 THEN (SELECT count(*) FROM signals WHERE judged_at IS NULL AND attempts < 5) ELSE 0 END) AS n`, [signals]);
+    return Number(rows[0].n);
   }
   // Signals: signed-document notices and new customer folders. A folder needs no judge.
   async addSignals(list) {

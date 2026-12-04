@@ -1,7 +1,7 @@
 import '../../engine/helpers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationOf, outreachInThread, replyInThread, extractThreadEvidence } from '../../../src/connectors/google/gmail.js';
+import { conversationOf, extractThreadEvidence } from '../../../src/connectors/google/gmail.js';
 import { readAttributionMailboxes } from '../../../src/connectors/google/mailbox.js';
 import { OutreachSource, meetingsFromEvents } from '../../../src/connectors/google/outreach.js';
 import { partiesOf } from '../../../src/engine/parties.js';
@@ -32,11 +32,12 @@ const intro = {
   ],
 };
 
-test('a Gmail thread becomes an email conversation: players and parties, each message with its sender, time and own words', () => {
+test('a Gmail thread becomes an email conversation: players and parties, each message with its sender, recipients, time and own words', () => {
   const conversation = conversationOf(intro, owner);
   assert.deepEqual(conversation, {
     channel: 'email',
     ref: 't1',
+    title: 'Connecting Ana Lee <> Northwind',
     participants: [
       { role: 'party', identity: 'investors@accelerator.example', name: 'Ana Lee via Accelerator' },
       { role: 'player', identity: 'ada@northwind.example', name: 'Ada' },
@@ -45,10 +46,10 @@ test('a Gmail thread becomes an email conversation: players and parties, each me
       { role: 'party', identity: 'no-reply@calendly.com', automated: true },
     ],
     messages: [
-      { sender: 'investors@accelerator.example', at: '2026-11-01T09:00:00.000Z', text: 'Hi Ada,\n Meet Ana Lee & her fund.' },
-      { sender: 'ada@northwind.example', at: '2026-11-02T09:00:00.000Z', text: 'Here is my booking link.' },
-      { sender: 'ana@fund.vc', at: '2026-11-03T09:00:00.000Z', text: 'Tuesday works for me.' },
-      { sender: 'ana@fund.vc', at: '2026-11-03T10:00:00.000Z', text: 'I am out of the office until Monday.', automated: true },
+      { sender: 'investors@accelerator.example', to: ['ada@northwind.example', 'ben@northwind.example', 'ana@fund.vc'], at: '2026-11-01T09:00:00.000Z', text: 'Hi Ada,\n Meet Ana Lee & her fund.' },
+      { sender: 'ada@northwind.example', to: ['ana@fund.vc', 'no-reply@calendly.com'], at: '2026-11-02T09:00:00.000Z', text: 'Here is my booking link.' },
+      { sender: 'ana@fund.vc', to: ['ada@northwind.example'], at: '2026-11-03T09:00:00.000Z', text: 'Tuesday works for me.' },
+      { sender: 'ana@fund.vc', to: ['ada@northwind.example'], at: '2026-11-03T10:00:00.000Z', text: 'I am out of the office until Monday.', automated: true },
     ],
   });
 });
@@ -75,22 +76,21 @@ test('automated senders are marked: by address, by mailing-list and bulk headers
   assert.deepEqual(messages.map((m) => Boolean(m.automated)), [true, true, true, true]);
 });
 
-test('outreach and replies carry the conversation, read from the Gmail thread as before', () => {
+test('the mailbox keeps a thread as a conversation only when the owner wrote in it to a real outside person', () => {
   const outbound = { id: 'o1', messages: [
     gmail('a', '2026-11-10T10:00:00Z', { From: owner, To: 'Buyer <buyer@fabrikam.example>', Subject: 'Northwind engineering' }, 'Hi, can we help?'),
     gmail('b', '2026-11-11T10:00:00Z', { From: 'buyer@fabrikam.example', To: owner, Subject: 'Re: Northwind engineering' }, 'Yes please.\n\nOn Mon, Nov 10, 2026, Ada wrote:\n> Hi'),
   ] };
-  const sent = outreachInThread(outbound, owner);
-  assert.equal(sent.prospect, 'fabrikam.example'); assert.equal(sent.ref, 'o1:outreach'); assert.equal(sent.title, 'Northwind engineering');
-  assert.equal(sent.conversation.channel, 'email'); assert.equal('messages' in sent, false, 'no Gmail-shaped messages next to the conversation');
-  const reply = replyInThread(outbound, owner);
-  assert.deepEqual([reply.prospect, reply.ref, reply.at], ['fabrikam.example', 'o1', '2026-11-11T10:00:00.000Z']);
-  assert.deepEqual(reply.conversation.messages.map((m) => m.text), ['Hi, can we help?', 'Yes please.']);
-
-  const autoOnly = { id: 'o2', messages: [outbound.messages[0], gmail('c', '2026-11-11T10:00:00Z', { From: 'buyer@fabrikam.example', To: owner, 'Auto-Submitted': 'auto-replied' }, 'Away')] };
-  assert.equal(replyInThread(autoOnly, owner), null, 'an auto-reply is not a reply');
+  const [kept] = extractThreadEvidence(outbound, owner).conversations;
+  assert.deepEqual([kept.channel, kept.ref, kept.title, kept.owner, kept.at], ['email', 'o1', 'Northwind engineering', owner, '2026-11-11T10:00:00.000Z']);
+  assert.deepEqual(kept.messages.map((m) => [m.sender, m.to, m.text]), [[owner, ['buyer@fabrikam.example'], 'Hi, can we help?'], ['buyer@fabrikam.example', [owner], 'Yes please.']]);
+  const unanswered = { id: 'n1', messages: [gmail('n', '2026-11-11T10:00:00Z', { From: 'pat@acme.com', To: owner, Subject: 'Hello' }, 'Hi Ada')] };
+  assert.deepEqual(extractThreadEvidence(unanswered, owner).conversations, [], 'the owner never wrote');
+  const newsletter = { id: 'n2', messages: [gmail('l', '2026-11-11T10:00:00Z', { From: owner, To: 'list@acme.com', 'List-Id': '<news>' }, 'News')] };
+  assert.deepEqual(extractThreadEvidence(newsletter, owner).conversations, [], 'only bulk mail from the owner');
   const evidence = extractThreadEvidence({ id: 's1', messages: [gmail('s', '2026-11-12T10:00:00Z', { From: 'DocuSign <dse@docusign.net>', To: owner, Subject: 'Completed: Order Form with Globex Ltd' }, 'All parties have signed.')] }, owner);
-  assert.deepEqual(evidence.signed.map((s) => [s.ref, s.sender, s.body]), [['gmail:s', 'dse@docusign.net', 'All parties have signed.']]);
+  assert.deepEqual(evidence.conversations, []);
+  assert.deepEqual(evidence.signed.map((s) => [s.ref, s.document, s.sender, s.body]), [['gmail:s', 'gmail:s', 'dse@docusign.net', 'All parties have signed.']]);
 });
 
 test('evidence stored before conversations is read back as a conversation', async () => {
@@ -103,9 +103,9 @@ test('evidence stored before conversations is read back as a conversation', asyn
   const [box] = await readAttributionMailboxes(store, [{ id: 'ada', email: owner }]);
   const [row] = box.replies;
   assert.equal('messages' in row, false);
-  assert.deepEqual(row.conversation, { channel: 'email', ref: 'o1', participants: [
+  assert.deepEqual(row.conversation, { channel: 'email', ref: 'o1', title: 'Hi', participants: [
     { role: 'player', identity: owner, name: 'Ada' }, { role: 'party', identity: 'buyer@fabrikam.example', name: 'Buyer' }],
-  messages: [{ sender: owner, at: '2026-11-10T10:00:00.000Z', text: 'Can we help?' }, { sender: 'buyer@fabrikam.example', at: '2026-11-11T10:00:00.000Z', text: 'Yes.' }] });
+  messages: [{ sender: owner, to: ['buyer@fabrikam.example'], at: '2026-11-10T10:00:00.000Z', text: 'Can we help?' }, { sender: 'buyer@fabrikam.example', to: [owner], at: '2026-11-11T10:00:00.000Z', text: 'Yes.' }] });
 });
 
 test('a claim is checked against the conversations found in the mailbox, read with their channel', async () => {

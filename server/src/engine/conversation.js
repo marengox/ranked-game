@@ -5,12 +5,18 @@
 //   {
 //     channel        'email' | 'linkedin'
 //     ref            the channel's own reference for it (a Gmail thread id, a LinkedIn chat id)
+//     title?         what it is about, when the channel says (an email subject)
 //     participants   [{ role: 'player' | 'party', identity, name?, automated? }]
 //                      identity   one email address or one LinkedIn profile
 //                      automated  a machine, not a person (a booking tool, a no-reply address): never a party
-//     messages       [{ sender: a participant's identity, at: ISO time, text: the sender's own words, automated? }]
+//     messages       [{ sender: a participant's identity, to?, at: ISO time, text: the sender's own words, automated? }]
+//                      to         the identities it was addressed to, on a channel that says so (email: To and Cc);
+//                                 without it, a message is to everyone on the conversation
 //                      automated  the channel marks this message as machine-sent (an auto-reply, a mailing list)
 //   }
+//
+// Offered to the outreach pipeline (engine/outreach-pipeline.js), a conversation also says whose it is: player (the
+// player id) and owner (that player's own identity on the channel).
 
 const clip = (text, max) => { const s = String(text ?? ''); return s.length <= max ? s : `${s.slice(0, max)} [${s.length - max} more characters not shown]`; };
 const MAX_PARTICIPANTS = 30;

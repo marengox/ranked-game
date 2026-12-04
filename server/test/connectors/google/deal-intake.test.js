@@ -1,11 +1,13 @@
-// End-to-end intake-to-ledger tests across counterparty intake, the mailbox pass and the deal pipeline.
+// End-to-end intake-to-ledger tests for deals: counterparty intake, the Gmail and Drive passes, and the outreach
+// pipeline's offer() that classifies, attributes and settles them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { testStore, TEST_PLAYERS } from '../../engine/helpers.js';
+import { testStore, TEST_PLAYERS, notice as signedNotice } from '../../engine/helpers.js';
 import { loadEngine } from '../../../src/engine/config.js';
+import { createOutreachPipeline } from '../../../src/engine/outreach-pipeline.js';
 import { mailboxesOf } from '../../../src/connectors/google/index.js';
 import { OutreachSource } from '../../../src/connectors/google/outreach.js';
-import { syncSignals, createGoogleHandlers as createSourceHandlers } from '../../../src/connectors/google/sync.js';
+import { createGoogleHandlers as createSourceHandlers } from '../../../src/connectors/google/sync.js';
 import { prospectKey, counterpartyMatches, findMatchingEmailPlayers } from '../../../src/engine/counterparty-intake.js';
 import { readPlayerWeek } from '../../../src/engine/view.js';
 
@@ -22,15 +24,9 @@ test('CounterpartyIntake resolves trust wires, middle initials, and nicknames wi
 
 test('a signed SAFE in two mailboxes dedupes within 30 days and credits both recipients; a follow-on after 30 days counts again', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
-  const notice = (player, ref, at) => ({ ref, source: 'signed', player, at, sender: 'safes@ycombinator.com', subject: 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith', snippet: '' });
+  const notice = (player, ref, at) => signedNotice(ref, player, at, 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith', { sender: 'safes@ycombinator.com' });
   let ada = [notice('ada', 'gmail:safe-ada', '2026-11-13T23:38:07Z')];
-  const source = {
-    mailboxes: () => [
-      { player: 'ada', signedDocs: async () => ada },
-      { player: 'ben', signedDocs: async () => [notice('ben', 'gmail:safe-ben', '2026-11-13T23:38:07Z')] },
-      { player: 'cleo', signedDocs: async () => [] },
-    ],
-  };
+  const ben = [notice('ben', 'gmail:safe-ben', '2026-11-13T23:38:07Z')];
   const judge = {
     classifySignal: async () => ({ stage: 'deal', counterparty: 'JANE Q EXAMPLE-SMITH REVOCABLE TRUST UAD 01/02/20 JANE Q EXAMPLE-SMITH TTEE', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
     evaluator: {
@@ -41,8 +37,9 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
     },
   };
 
-  const first = await syncSignals({ store, source, judge, now: '2026-11-18T12:00:00Z' });
-  assert.equal(first.counted, 1);
+  const pipeline = createOutreachPipeline({ store, judge, now: () => clock.at });
+  const first = await pipeline.offer([...ada, ...ben]);
+  assert.deepEqual(first, { counted: 1, rejected: 1, waiting: 0 }, 'the second copy of the notice adds nothing');
   // Both Ada and Ben received the notice, so both receive the full 50 points. Cleo gets nothing.
   const scoresNov = Object.fromEntries((await store.weeklyScores()).filter((s) => s.week === '2026-11-20').map((s) => [s.player, s.score]));
   assert.deepEqual(scoresNov, { ada: 50, ben: 50 });
@@ -53,7 +50,7 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
   // A follow-on notice 33 days later counts as a fresh deal.
   ada = [...ada, notice('ada', 'gmail:safe-ada-2', '2026-12-16T10:00:00Z')];
   clock.at = new Date('2026-12-20T12:00:00Z');
-  const second = await syncSignals({ store, source, judge, now: '2026-12-20T12:00:00Z' });
+  const second = await pipeline.offer([...ada, ...ben]);
   assert.equal(second.counted, 1);
   const scoresDec = Object.fromEntries((await store.weeklyScores()).filter((s) => s.week === '2026-12-25').map((s) => [s.player, s.score]));
   assert.deepEqual(scoresDec, { ada: 50, ben: 50 });
@@ -84,15 +81,14 @@ test('a customers-folder deal no mailbox explains goes to the deal owner; one a 
     { id: 'f3', name: '_Archive', createdTime: '2026-11-13T10:00:00Z' },
   ] }) };
   const judge = { classifySignal: async ({ subject }) => ({ stage: 'deal', counterparty: subject.includes('Finestone') ? 'Finestone' : 'West Mountain Partners', reason: 'New customer.', promptVersion: 'v', model: 'm' }) };
-  const run = () => syncSignals({ store, drive, configuredMailboxes, customers: { folderId: 'folder', dealOwner: 'ben' }, judge, now: '2026-11-18T12:00:00Z' });
-  const res = await run();
-  assert.equal((await run()).counted, 0);
-  assert.equal(res.folders, 2, 'names starting with _ are ignored');
-  assert.equal(res.counted, 2);
-  assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { cleo: 50, ben: 50 });
+  const handlers = createSourceHandlers({ store, drive, configuredMailboxes, customers: { folderId: 'folder', dealOwner: 'ben' }, judge, now: () => new Date('2026-11-18T12:00:00Z') });
+  assert.deepEqual(await handlers.drive(), {});
+  assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { cleo: 50, ben: 50 }, 'names starting with _ are ignored');
+  assert.deepEqual(await handlers.drive(), {});
+  assert.equal((await store.ledgerRows()).length, 2, 'offering the folders again adds nothing');
 });
 
-test('OutreachSource.ingestPass + syncGmail runs one Gmail refresh per scoped mailbox across outreach, replies, and signed signals', async (t) => {
+test('the Gmail pass runs one refresh per scoped mailbox and offers its conversations and signed notices together', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   const fetches = [];
   const google = {

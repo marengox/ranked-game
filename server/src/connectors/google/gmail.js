@@ -1,6 +1,6 @@
 // Gmail's wire format, read in one place: headers, address lists, MIME bodies, quoted history and automated mail.
 // A thread becomes a conversation (engine/conversation.js) for the engine and the models, which never see Gmail's shape.
-import { isOwnAddress, prospectOf } from '../../engine/counterparty-intake.js';
+import { isOwnAddress } from '../../engine/counterparty-intake.js';
 
 export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b/i;
 
@@ -29,16 +29,9 @@ export const isAutomatedAddress = (addr) => AUTOMATED_SENDER.test(addr.split('@'
   || isSignPlatform(addr)
   || isBankAlertSender(addr);
 
-export const isExternalAddress = (addr) => addr.includes('@') && !isOwnAddress(addr) && !isAutomatedAddress(addr);
-
 export const addressOf = (headerValue) => {
   const match = /<([^>]+)>/.exec(headerValue ?? '');
   return (match ? match[1] : String(headerValue ?? '')).trim().toLowerCase();
-};
-
-export const addressesOf = (headerValue) => {
-  if (!headerValue) return [];
-  return String(headerValue).split(',').map((part) => addressOf(part)).filter((addr) => addr.includes('@'));
 };
 
 // "Ana Lee <ana@x.com>, \"Lee, Bo\" <bo@y.com>, c@z.com" -> [{ name, address }]
@@ -57,9 +50,6 @@ const header = (message, name) => message.payload?.headers?.find((h) => h.name.t
 const isAutomatedMail = (message) => /^auto-/i.test(header(message, 'Auto-Submitted'))
   || /^(bulk|auto_reply|list)$/i.test(header(message, 'Precedence'))
   || Boolean(header(message, 'List-Id'));
-const isAutomated = (message, from) => AUTOMATED_SENDER.test(from.split('@')[0]) || isAutomatedMail(message);
-
-export const isExternalHumanMessage = (message, from) => isExternalAddress(from) && !isAutomated(message, from);
 
 const decode = (data) => Buffer.from(data ?? '', 'base64url').toString('utf8');
 export function plainText(part) {
@@ -85,9 +75,9 @@ export function ownText(text) {
   return own || clip(stripHtml(String(text ?? '')).replace(/\s+/g, ' ').trim(), 300);
 }
 
-// Mail as the conversation builder reads it: { from, to, cc, at, text, automated } with raw header values.
+// Mail as the conversation builder reads it: { from, to, cc, subject, at, text, automated } with raw header values.
 const mailOf = (message) => ({
-  from: header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'),
+  from: header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'), subject: header(message, 'Subject'),
   at: Number(message.internalDate) ? new Date(Number(message.internalDate)).toISOString() : null,
   text: plainText(message.payload) || message.snippet || '',
   automated: isAutomatedMail(message),
@@ -106,12 +96,13 @@ function buildConversation(ref, mails, owner) {
   for (const mail of mails) {
     const [from] = mailboxesOf(mail.from);
     const sender = from ? meet(from.address, from.name) : null;
-    for (const { name, address } of [...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)]) meet(address, name);
+    const to = [...new Set([...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)].map(({ name, address }) => meet(address, name)))];
     if (!sender) continue;
     const automated = mail.automated || isAutomatedAddress(sender);
-    messages.push({ sender, ...(mail.at ? { at: mail.at } : {}), text: ownText(mail.text), ...(automated ? { automated: true } : {}) });
+    messages.push({ sender, to, ...(mail.at ? { at: mail.at } : {}), text: ownText(mail.text), ...(automated ? { automated: true } : {}) });
   }
-  return { channel: 'email', ref, participants: [...participants.values()], messages };
+  const title = mails[0]?.subject;
+  return { channel: 'email', ref, ...(title ? { title } : {}), participants: [...participants.values()], messages };
 }
 
 const byTime = (thread) => [...(thread.messages ?? [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
@@ -125,59 +116,30 @@ export function conversationOf(thread, owner, { limit = Infinity } = {}) {
 // Evidence rows stored before conversations carried Gmail-shaped messages ({ from, to, cc, date, subject, text }).
 // They are rebuilt on read, so the engine only ever sees conversations.
 export function withConversation(row, owner) {
-  if (!row || row.conversation || !Array.isArray(row.messages)) return row;
+  if (!row || row.conversation || row.participants || !Array.isArray(row.messages)) return row;
   const { messages, ...rest } = row;
   const ref = String(row.ref ?? '').replace(/:outreach$/, '');
-  const mails = messages.map((m) => ({ from: m?.from, to: m?.to, cc: m?.cc, at: m?.date ?? null, text: m?.text ?? '', automated: false }));
+  const mails = messages.map((m) => ({ from: m?.from, to: m?.to, cc: m?.cc, subject: m?.subject, at: m?.date ?? null, text: m?.text ?? '', automated: false }));
   return { ...rest, conversation: buildConversation(ref, mails, String(owner ?? '').toLowerCase()) };
 }
 
-// Outbound outreach counts once per thread when the mailbox owner initiated the thread to a real outside recipient.
-export function outreachInThread(thread, owner) {
-  const messages = byTime(thread);
-  if (!messages.length) return null;
-  const first = messages[0];
-  if (addressOf(header(first, 'From')) !== owner || isAutomated(first, owner)) return null;
-  const recipients = [...addressesOf(header(first, 'To')), ...addressesOf(header(first, 'Cc'))].filter(isExternalAddress);
-  if (!recipients.length) return null;
-  return {
-    prospect: prospectOf(recipients[0]),
-    perThread: true,
-    at: new Date(Number(first.internalDate)).toISOString(),
-    ref: `${thread.id}:outreach`,
-    title: header(first, 'Subject'),
-    conversation: conversationOf(thread, owner, { limit: 3 }),
-  };
+// A thread the outreach pipeline reads: the owner wrote in it and a real outside person is on it. Whether that is
+// outreach or a reply is the pipeline's call (engine/outreach-pipeline.js), made from the conversation.
+export function exchangeOf(thread, owner) {
+  const conversation = conversationOf(thread, owner);
+  const wrote = conversation.messages.some((m) => m.sender === owner && !m.automated);
+  const outside = conversation.participants.some((p) => p.role === 'party' && !p.automated);
+  if (!wrote || !outside) return null;
+  return { ...conversation, owner, at: conversation.messages.at(-1)?.at ?? null };
 }
 
-// Any real reply counts once per thread:
-// 1. Outbound thread started by owner where a real outside person answered, OR
-// 2. Inbound / warm-intro thread from a real outside person where owner replied.
-export function replyInThread(thread, owner) {
-  const messages = byTime(thread);
-  if (messages.length < 2) return null;
-  const row = (prospect, at) => ({ prospect, perThread: true, at: new Date(Number(at)).toISOString(), ref: thread.id, title: header(messages[0], 'Subject'), conversation: conversationOf(thread, owner) });
-  const firstFrom = addressOf(header(messages[0], 'From'));
-  if (firstFrom === owner) {
-    for (const message of messages.slice(1)) {
-      const from = addressOf(header(message, 'From'));
-      if (isExternalHumanMessage(message, from)) return row(prospectOf(from), message.internalDate);
-    }
-    return null;
-  }
-  const externalMessages = messages.filter((m) => isExternalHumanMessage(m, addressOf(header(m, 'From'))));
-  if (!externalMessages.length) return null;
-  const ownerReply = messages.slice(1).find((m) => addressOf(header(m, 'From')) === owner && !isAutomated(m, owner));
-  if (!ownerReply) return null;
-  return row(prospectOf(addressOf(header(externalMessages[0], 'From'))), ownerReply.internalDate);
-}
-
-// A signing platform's "it's signed" notice: a stage the channel itself states, not a conversation.
+// A signing platform's "it's signed" notice: a stage the channel itself states, not a conversation. The notice is
+// its own document id until a document's envelope id is read from it.
 export function signedNotice(message) {
   const subject = header(message, 'Subject');
   return {
     ref: `gmail:${message.id}`,
-    source: 'signed',
+    document: `gmail:${message.id}`,
     at: new Date(Number(message.internalDate)).toISOString(),
     sender: addressOf(header(message, 'From')),
     subject,
@@ -190,10 +152,9 @@ export const isSignedNoticeMessage = (message) => {
   return SIGN_SENDERS.some((domain) => sender.endsWith(`@${domain}`) || sender.endsWith(`.${domain}`)) && isSignedNotice(header(message, 'Subject'));
 };
 
-// Single extraction path shared by cached and uncached Gmail reads.
+// What the mailbox cache keeps of a thread: its conversation, when it is an exchange, and any signed-document notices.
 export function extractThreadEvidence(thread, owner) {
-  const sent = outreachInThread(thread, owner);
-  const reply = replyInThread(thread, owner);
+  const conversation = exchangeOf(thread, owner);
   const signed = (thread.messages ?? []).filter(isSignedNoticeMessage).map(signedNotice);
-  return { outreach: sent ? [sent] : [], replies: reply ? [reply] : [], signed };
+  return { conversations: conversation ? [conversation] : [], signed };
 }

@@ -68,7 +68,7 @@ test('a connected player\'s customer thread and an attended meeting become score
   const { ctx, store, g } = await setup(t);
   assert.deepEqual((await mailboxesOf(ctx)).map((m) => [m.id, m.email, m.googleId]), [['ada', ADA, '1001']], 'only Ada connected Google');
   const sources = google.sources(ctx);
-  assert.deepEqual(Object.keys(sources).sort(), ['calendar', 'claims', 'gmail']);
+  assert.deepEqual(Object.keys(sources).sort(), ['calendar', 'claims', 'gmail', 'outreach']);
   assert.deepEqual(await sources.gmail({ player: 'ada' }), {});
   assert.deepEqual(await sources.calendar({ player: 'ada' }), {});
   const rows = (await store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => [r.player, r.ref, Number(r.points)]).sort();
@@ -81,7 +81,7 @@ test('a connected player\'s customer thread and an attended meeting become score
 
 test('the reconcile pass fans out to one durable job per connected mailbox; nothing reads an unconnected player', async (t) => {
   const { ctx, requested, g } = await setup(t);
-  assert.deepEqual(google.reconcile(ctx), [['gmail:scan', {}], ['calendar:scan', {}], ['claims:pending', {}]]);
+  assert.deepEqual(google.reconcile(ctx), [['gmail:scan', {}], ['calendar:scan', {}], ['claims:pending', {}], ['outreach:retry', {}]]);
   await google.sources(ctx).gmail({});
   await google.sources(ctx).calendar({});
   assert.deepEqual(requested.map((r) => r[0]), ['gmail:ada', 'calendar:ada']);
@@ -92,8 +92,8 @@ test('the reconcile pass fans out to one durable job per connected mailbox; noth
 
 test('optional pieces register only when configured: Drive deals, standup attendance', async (t) => {
   const { ctx } = await setup(t, { settings: { customersFolder: 'folder-1', standupCalendar: ADA, standupSeries: 'Daily standup' } });
-  assert.deepEqual(Object.keys(google.sources(ctx)).sort(), ['attendance', 'calendar', 'claims', 'drive', 'gmail']);
-  assert.deepEqual(google.reconcile(ctx).map((k) => k[0]), ['gmail:scan', 'calendar:scan', 'claims:pending', 'drive:scan', 'attendance:scan']);
+  assert.deepEqual(Object.keys(google.sources(ctx)).sort(), ['attendance', 'calendar', 'claims', 'drive', 'gmail', 'outreach']);
+  assert.deepEqual(google.reconcile(ctx).map((k) => k[0]), ['gmail:scan', 'calendar:scan', 'claims:pending', 'drive:scan', 'outreach:retry', 'attendance:scan']);
   assert.deepEqual(scopesFor(ctx.settings), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE, DRIVE_SCOPE]);
   assert.deepEqual(scopesFor({}), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE]);
   assert.deepEqual(await google.user.scopes(ctx), scopesFor(ctx.settings));
