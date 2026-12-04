@@ -395,3 +395,40 @@ test('API tokens: create with scopes, read /api/v1, scope checks, revoke; never 
   assert.equal((await read('/api/v1/standings', 'rk_wrong')).status, 401);
   assert.equal((await read('/api/v1/standings', `rk_${'a'.repeat(43)}`)).data.error.code, 'token_invalid');
   // A session cookie does not open /api/v1.
+  assert.equal((await ben.get('/api/v1/standings')).status, 401);
+  r = await admin.get('/api/admin/tokens');
+  assert.ok(r.data.tokens[0].lastUsedAt, 'last used is recorded');
+
+  r = await admin.post('/api/admin/tokens', { name: 'Data', scopes: ['board', 'events'] });
+  const data = r.data.created.token;
+  r = await read('/api/v1/board', data);
+  assert.deepEqual(r.data.players.map((p) => p.id).sort(), ['ada', 'ben']);
+  r = await read('/api/v1/events?player=ben', data);
+  assert.deepEqual(r.data.events.map((e) => [e.kind, e.ref]).sort(), [['pr', 'northwind/app#7'], ['social', 'x:100']]);
+  assert.ok(!('verdict' in r.data.events[0]));
+
+  // Revoked tokens stop working at once.
+  const id = (await admin.get('/api/admin/tokens')).data.tokens.find((x) => x.name === 'Team bot').id;
+  r = await admin.del(`/api/admin/tokens/${id}`);
+  assert.ok(r.data.tokens.find((x) => x.id === id).revokedAt);
+  assert.equal((await read('/api/v1/standings')).status, 401);
+  assert.equal((await admin.del(`/api/admin/tokens/${id}`)).status, 404);
+  assert.deepEqual((await audits(app, 'token.create')).map((a) => a.target), ['Team bot', 'Data']);
+  assert.ok(!JSON.stringify(await app.db.query('SELECT details FROM audit_log')).includes(token));
+});
+
+test('system: version, health, migrations and background work', async (t) => {
+  const { admin, join } = await setup(t);
+  const ben = await join('ben@northwind.example', 'Ben');
+  assert.equal((await ben.get('/api/admin/system')).status, 403);
+  const r = await admin.get('/api/admin/system');
+  assert.equal(r.status, 200);
+  assert.match(r.data.version, /^\d+\.\d+\.\d+/);
+  assert.equal(r.data.health.database.ok, true);
+  assert.deepEqual(r.data.health.judges, { gate: false, score: false, judge: false });
+  assert.deepEqual(r.data.migrations.pending, []);
+  assert.ok(r.data.migrations.applied.includes('090_admin'));
+  assert.equal(r.data.processing.publishedVersion, -1);
+  assert.equal(r.data.queues.openDisputes, 0);
+  assert.ok(Array.isArray(r.data.jobs));
+});
