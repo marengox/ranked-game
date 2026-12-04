@@ -66,7 +66,7 @@ export class MailboxPass {
       if (!this.refreshing) this.refreshing = cache.refresh();
       try { await this.refreshing; }
       catch (err) {
-        if (err.message !== 'Gmail checkpoint pending') this.refreshing = null;
+        if (!err.pending) this.refreshing = null;
         error = err;
       }
     }
@@ -127,17 +127,8 @@ export class OutreachSource {
       pass: this.pass(p, { store, since, now, log, active: !scope || scope.has(p.id) || scope.has(p.email.toLowerCase()) }),
     }));
     const tag = (player, rows) => rows.map((row) => ({ ...row, player }));
-    const status = async () => Promise.all(passes.map(async ({ player, pass }) => {
-      const state = pass.store ? await pass.cache().read() : {};
-      const unbootstrapped = !state.consumed || state.v !== 2;
-      return {
-        player, pending: Boolean(state.work) || unbootstrapped,
-        bootstrapPending: state.work?.mode === 'bootstrap' || unbootstrapped,
-        nextPage: Boolean(state.work?.pageToken || state.work?.pending.length),
-        retryAt: state.retryAt ?? null, consumed: state.consumed ?? null,
-        ...(state.lastError ? { error: state.lastError } : {}),
-      };
-    }));
+    const unread = { pending: true, bootstrapPending: true, nextPage: false, retryAt: null, consumed: null };
+    const status = async () => Promise.all(passes.map(async ({ player, pass }) => ({ player, ...(pass.store ? await pass.cache().status() : unread) })));
     return { passes, tag, status };
   }
   // One player's ended meetings in a window, as calendar items.
