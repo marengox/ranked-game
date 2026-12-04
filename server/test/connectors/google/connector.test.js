@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { testStore } from '../../engine/helpers.js';
 import { createKeys } from '../../../src/core/crypto.js';
 import { buildContext } from '../../../src/connectors/context.js';
-import { saveOAuthConnection } from '../../../src/connectors/connections.js';
+import { saveConnection } from '../../../src/connectors/connections.js';
 import { loadConnectors } from '../../../src/connectors/registry.js';
 import google, { scopesFor, publicUrl, isEventId, mailboxesOf, aliasesOf } from '../../../src/connectors/google/index.js';
 import { GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE, DRIVE_SCOPE } from '../../../src/connectors/google/client.js';
@@ -53,7 +53,7 @@ async function setup(t, { settings = {}, appUrl = 'http://localhost:3000', conne
     await db.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [`connectors.google.${name}`, JSON.stringify(value)]);
   }
   if (connect) {
-    await saveOAuthConnection(db, keys, { connector: 'google', userId: users.ada, scopes: scopesFor(values),
+    await saveConnection(db, keys, { connector: 'google', userId: users.ada, scopes: scopesFor(values),
       tokens: { access_token: 'tok-ada', refresh_token: 'refresh-ada', expires_at: Date.parse('2030-01-01T00:00:00Z') },
       profile: { externalId: '1001', email: ADA, label: ADA } });
   }

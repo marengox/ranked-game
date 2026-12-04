@@ -1,4 +1,5 @@
-// Per-user connections: OAuth tokens (encrypted) or a declared handle, one row per user and connector.
+// Per-user connections: OAuth tokens (encrypted), a provider-held (hosted) account or a declared handle, one row per
+// user and connector.
 import { audit } from '../core/audit.js';
 import { Conflict } from '../core/users.js';
 import { ValidationError } from '../core/settings.js';
@@ -38,7 +39,8 @@ async function takenBy(q, connector, externalId, userId) {
   return rows.length > 0;
 }
 
-export async function saveOAuthConnection(db, keys, { connector, userId, tokens, scopes, profile = {} }, actor = null) {
+// An account the provider vouched for: OAuth (with tokens) or hosted (tokens null: the provider keeps the session).
+export async function saveConnection(db, keys, { connector, userId, tokens = null, scopes = [], profile = {} }, actor = null) {
   const externalId = profile.externalId ? String(profile.externalId) : null;
   return db.tx(async (t) => {
     if (await takenBy(t, connector, externalId, userId)) throw new Conflict('That account is already connected by someone else');
@@ -47,7 +49,7 @@ export async function saveOAuthConnection(db, keys, { connector, userId, tokens,
       ON CONFLICT (user_id, connector) DO UPDATE SET external_id = EXCLUDED.external_id, label = EXCLUDED.label, email = EXCLUDED.email,
         profile = EXCLUDED.profile, tokens = EXCLUDED.tokens, scopes = EXCLUDED.scopes, status = 'connected', last_error = NULL, updated_at = now()`,
     [userId, connector, externalId, profile.label ?? profile.email ?? externalId, profile.email ?? null, JSON.stringify(profile.extra ?? {}),
-      keys.encrypt(JSON.stringify(tokens), aad(connector, userId)), JSON.stringify(scopes ?? [])]);
+      tokens ? keys.encrypt(JSON.stringify(tokens), aad(connector, userId)) : null, JSON.stringify(scopes ?? [])]);
     await audit(t, actor, 'connection.connect', connector, { user: userId, scopes });
   });
 }

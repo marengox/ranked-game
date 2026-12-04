@@ -1,5 +1,6 @@
 // Connectors over HTTP: the admin page (configure, enable, test, actions, guided setup), the user's connected
-// accounts (OAuth connect and callback, identity links, disconnect) and the webhook mount /hooks/<id>[/<sub>].
+// accounts (OAuth connect and callback, hosted login and its notify call, identity links, disconnect) and the
+// webhook mount /hooks/<id>[/<sub>].
 // The framework is described in server/src/connectors/README.md.
 import { HttpError, cookie, readBody, SECURITY_HEADERS } from '../http/util.js';
 import { readSettings, updateSettings, ValidationError } from '../core/settings.js';
@@ -9,8 +10,9 @@ import { providerCredentials } from '../auth/providers.js';
 import { audit } from '../core/audit.js';
 import { engineFor } from '../engine/service.js';
 import { loadConnectors, getConnector, settingKey, enabledKey } from '../connectors/registry.js';
-import { readStatus, recordHealth } from '../connectors/status.js';
-import { userConnections, saveOAuthConnection, linkIdentity, disconnect } from '../connectors/connections.js';
+import { readStatus, recordHealth, recordError } from '../connectors/status.js';
+import { userConnections, saveConnection, readConnection, linkIdentity, disconnect } from '../connectors/connections.js';
+import { hostedReady, hostedLink, hostedUser, completeHosted, releaseHosted } from '../connectors/hosted.js';
 import { oauthClient, oauthScopes, authorizeUrl, exchangeCode, grantedScopes, ConnectError } from '../connectors/oauth.js';
 import { randomToken } from '../core/crypto.js';
 import { Conflict } from '../core/users.js';
@@ -127,7 +129,7 @@ const meView = async (ctx) => {
       // Not signed in with that provider yet: verify the account there (/auth/login/<provider>?link=1), when it has a client.
       verify: u.kind === 'identity' && u.fromSignIn && !signIns.has(u.fromSignIn) && (await providerCredentials(ctx.db, ctx.keys, u.fromSignIn)) ? u.fromSignIn : null,
       scopes: u.kind === 'oauth' ? await oauthScopes(c, cctx) : [],
-      ready: u.kind === 'oauth' ? Boolean(await oauthClient(c, cctx)) : true,
+      ready: u.kind === 'oauth' ? Boolean(await oauthClient(c, cctx)) : u.kind === 'hosted' ? await hostedReady(c, cctx) : true,
       privacy: u.privacy ?? null,
       connection: conn && { externalId: conn.externalId, label: conn.label, email: conn.email, scopes: conn.scopes, status: conn.status, lastSyncAt: conn.lastSyncAt, lastError: conn.lastError, connectedAt: conn.connectedAt },
     });
@@ -258,6 +260,10 @@ export const connectorRoutes = [
     method: 'DELETE', path: '/api/me/connections/:id', auth: 'user',
     async handler(ctx) {
       const connector = await known(ctx.params.id);
+      if (connector.user?.kind === 'hosted') {
+        const connection = await readConnection(ctx.db, ctx.keys, connector.id, ctx.user.id);
+        if (connection) await releaseHosted(connector, await engineOf(ctx).connectors.contextFor(connector), connection);
+      }
       await disconnect(ctx.db, { connector: connector.id, field: connector.user?.kind === 'identity' ? connector.user.field : null, userId: ctx.user.id }, ctx.user);
       return meView(ctx);
     },
@@ -269,8 +275,17 @@ export const connectorRoutes = [
       if (!user) return ctx.redirect(`/login?next=${encodeURIComponent(`/connect/${ctx.params.id}`)}`);
       const connector = await getConnector(ctx.params.id);
       const settings = await readSettings(ctx.db);
-      if (!connector || connector.user?.kind !== 'oauth' || settings[enabledKey(connector.id)] !== true) return ctx.redirect('/me/connections?error=connector_unavailable');
+      if (!connector || !['oauth', 'hosted'].includes(connector.user?.kind) || settings[enabledKey(connector.id)] !== true) return ctx.redirect('/me/connections?error=connector_unavailable');
       const cctx = await engineOf(ctx).connectors.contextFor(connector);
+      if (connector.user.kind === 'hosted') {
+        if (!(await hostedReady(connector, cctx))) return ctx.redirect('/me/connections?error=connector_not_configured');
+        try {
+          return ctx.redirect(await hostedLink(connector, cctx, { userId: user.id }));
+        } catch (error) {
+          ctx.log('connect_failed', { connector: connector.id, error: error.message });
+          return ctx.redirect(`/me/connections?error=provider_error&connector=${encodeURIComponent(connector.id)}`);
+        }
+      }
       const client = await oauthClient(connector, cctx);
       if (!client) return ctx.redirect('/me/connections?error=connector_not_configured');
       const scopes = await oauthScopes(connector, cctx);
@@ -302,13 +317,35 @@ export const connectorRoutes = [
       try {
         const tokens = await exchangeCode(connector.user, { ...client, redirectUri: cctx.callbackUrl, code, verifier: saved.verifier }, ctx.fetch);
         const profile = connector.user.profile ? await connector.user.profile(cctx, tokens) : {};
-        await saveOAuthConnection(ctx.db, ctx.keys, { connector: connector.id, userId: user.id, tokens, scopes: grantedScopes(tokens, saved.scopes ?? []), profile }, user);
+        await saveConnection(ctx.db, ctx.keys, { connector: connector.id, userId: user.id, tokens, scopes: grantedScopes(tokens, saved.scopes ?? []), profile }, user);
       } catch (error) {
         ctx.log('connect_failed', { connector: connector.id, error: error.message });
         return fail(error instanceof ConnectError ? error.code : error instanceof Conflict ? 'already_connected' : 'provider_error');
       }
       ctx.setCookie(cookie(STATE_COOKIE, '', { maxAgeMs: 0, path: '/connect', secure: ctx.config.secure }));
       return ctx.redirect(`/me/connections?connected=${encodeURIComponent(connector.id)}`);
+    },
+  },
+
+  // Hosted: the provider reports the linked account. No session; the signed state in the URL names the user.
+  {
+    method: 'POST', path: '/connect/:id/notify', auth: 'none', crossSite: true,
+    async handler(ctx) {
+      const connector = await getConnector(ctx.params.id);
+      if (connector?.user?.kind !== 'hosted' || (await readSettings(ctx.db))[enabledKey(connector.id)] !== true) throw new HttpError(404, 'not_found', 'Not found');
+      const userId = hostedUser(connector, ctx.keys, ctx.url.searchParams.get('state'));
+      if (!userId) throw new HttpError(401, 'bad_state', 'Unknown or expired link');
+      const payload = await ctx.body();
+      const cctx = await engineOf(ctx).connectors.contextFor(connector);
+      try {
+        return { ok: true, linked: await completeHosted(connector, cctx, { userId, payload }) };
+      } catch (error) {
+        ctx.log('connect_failed', { connector: connector.id, error: error.message });
+        // A transient failure answers 5xx so the provider calls again; anything else would fail again.
+        if (error.transient) throw new HttpError(503, 'provider_unreachable', 'Try again later');
+        await recordError(ctx.db, connector.id, 'connect', error instanceof Conflict ? 'An account was linked that another member already connected' : error.message).catch(() => {});
+        return { ok: false, linked: false };
+      }
     },
   },
 

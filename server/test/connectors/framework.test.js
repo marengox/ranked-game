@@ -269,3 +269,98 @@ test('per-user OAuth: connect, encrypted tokens, refresh, actions, disconnect', 
   assert.equal(r.data.connections.find((c) => c.id === 'oauthdemo').connection, null);
   assert.equal((await app.db.query("SELECT count(*)::int AS n FROM connections WHERE connector = 'oauthdemo'")).rows[0].n, 0);
 });
+
+// The hosted connection type with the Unipile connector and a fake Unipile: the admin stores the company API key
+// (encrypted) and tests it; a player opens Unipile's hosted login, Unipile notifies the signed notify URL, account
+// status webhooks surface errors on the dashboard, a reconnect reuses the account, and disconnect releases it.
+test('hosted connection: Unipile key, hosted login, status errors, reconnect, disconnect', async (t) => {
+  const HOST = 'api8.unipile.example:13851';
+  const links = [];
+  const deleted = [];
+  const account = { object: 'Account', type: 'LINKEDIN', id: 'acc-cleo', name: 'Cleo Nakamura', created_at: '2026-12-01T10:00:00.000Z',
+    connection_params: { im: { id: 'ACoAAB-cleo', publicIdentifier: 'cleo-n', username: 'Cleo Nakamura' } }, sources: [{ id: 'acc-cleo_MESSAGING', status: 'OK' }] };
+  const keyed = (handler) => ({ init }) => (init.headers['X-API-KEY'] === 'unipile-key' ? handler({ init }) : [401, { status: 401, type: 'errors/invalid_credentials', title: 'Invalid credentials' }]);
+  const api = fakeApi({
+    [`GET ${HOST}/api/v1/accounts`]: keyed(() => ({ object: 'AccountList', items: [account], cursor: null })),
+    [`GET ${HOST}/api/v1/accounts/acc-cleo`]: keyed(() => account),
+    [`DELETE ${HOST}/api/v1/accounts/acc-cleo`]: keyed(() => { deleted.push('acc-cleo'); return { object: 'AccountDeleted' }; }),
+    [`POST ${HOST}/api/v1/hosted/accounts/link`]: keyed(({ init }) => { links.push(JSON.parse(init.body)); return { object: 'HostedAuthURL', url: 'https://account.unipile.example/link-1' }; }),
+  });
+  const app = await startApp({ env: { RANKED_DEV_LOGIN: '1' }, fetch: api.fetch });
+  t.after(async () => { engineFor({ db: app.db }).close(); await app.close(); });
+  await configure(app.db);
+  const admin = app.client(), cleo = app.client(), anon = app.client();
+  await admin.post('/api/auth/dev', { email: 'ada@northwind.example', setup: await issueSetupToken(app.db) });
+  await cleo.post('/api/auth/dev', { email: 'cleo@northwind.example' });
+  const mine = async () => (await cleo.get('/api/me/connections')).data.connections.find((c) => c.id === 'unipile');
+
+  // Enabled without a key: the player sees it but cannot connect yet, and the Test button says what is missing.
+  assert.equal((await admin.patch('/api/admin/connectors/unipile', { enabled: true })).status, 200);
+  let linkedin = await mine();
+  assert.deepEqual([linkedin.kind, linkedin.ready, linkedin.connection], ['hosted', false, null]);
+  assert.match(linkedin.privacy, /Unipile/);
+  assert.match((await cleo.get('/connect/unipile')).location, /error=connector_not_configured/);
+  let r = await admin.post('/api/admin/connectors/unipile/test');
+  assert.equal(r.data.ok, false);
+
+  // One company key, encrypted at rest and never returned; Test checks it against Unipile.
+  assert.equal((await admin.patch('/api/admin/connectors/unipile', { settings: { apiUrl: 'not a url' } })).status, 400);
+  r = await admin.patch('/api/admin/connectors/unipile', { settings: { apiUrl: `https://${HOST}/` }, secrets: { apiKey: 'wrong-key', webhookSecret: 'hook-secret' } });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.data.connectors.find((c) => c.id === 'unipile').secrets.filter((s) => s.set).map((s) => s.name).sort(), ['apiKey', 'webhookSecret']);
+  r = await admin.post('/api/admin/connectors/unipile/test');
+  assert.deepEqual([r.data.ok, /API key/.test(r.data.detail)], [false, true]);
+  await admin.patch('/api/admin/connectors/unipile', { secrets: { apiKey: 'unipile-key' } });
+  r = await admin.post('/api/admin/connectors/unipile/test');
+  assert.equal(r.data.ok, true, r.data.detail);
+  assert.match(r.data.detail, /1 LinkedIn account/);
+  assert.doesNotMatch(JSON.stringify((await admin.get('/api/admin/connectors')).data), /unipile-key|hook-secret/);
+  assert.doesNotMatch(JSON.stringify((await app.db.query('SELECT * FROM secrets')).rows), /unipile-key|hook-secret/);
+
+  // Connect: the player is sent to Unipile's hosted login for LinkedIn only, with a signed notify URL.
+  assert.equal((await mine()).ready, true);
+  assert.match((await anon.get('/connect/unipile')).location, /^\/login\?next=/);
+  r = await cleo.get('/connect/unipile');
+  assert.equal(r.status, 302);
+  assert.equal(r.location, 'https://account.unipile.example/link-1');
+  const [first] = links;
+  assert.deepEqual([first.type, first.providers, first.api_url], ['create', ['LINKEDIN'], `https://${HOST}`]);
+  assert.ok(Date.parse(first.expiresOn) > Date.now());
+  assert.equal(first.success_redirect_url, `${app.base}/me/connections?connected=unipile`);
+  assert.equal(first.failure_redirect_url, `${app.base}/me/connections?error=hosted_failed&connector=unipile`);
+  const notify = new URL(first.notify_url);
+  assert.equal(notify.origin + notify.pathname, `${app.base}/connect/unipile/notify`);
+
+  // Unipile's notification: a forged state is refused, the signed one links the account (name is not trusted).
+  const post = (url, body, headers = {}) => fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json', ...headers } });
+  assert.equal((await post(`${app.base}/connect/unipile/notify?state=forged`, { status: 'CREATION_SUCCESS', account_id: 'acc-cleo', name: first.name })).status, 401);
+  assert.equal((await mine()).connection, null);
+  assert.equal((await post(first.notify_url, { status: 'CREATION_SUCCESS', account_id: 'acc-cleo', name: 'someone-else' })).status, 200);
+  linkedin = await mine();
+  assert.deepEqual([linkedin.connection.status, linkedin.connection.label, linkedin.connection.externalId], ['connected', 'Cleo Nakamura', 'acc-cleo']);
+  const engine = engineFor({ db: app.db });
+  const ctx = engine.connectors.context('unipile') ?? (await engine.reloadConnectors(), engine.connectors.context('unipile'));
+  assert.deepEqual((await ctx.connections()).map((c) => [c.playerId, c.externalId, c.profile.linkedinId]), [['cleo', 'acc-cleo', 'ACoAAB-cleo']]);
+
+  // Account status webhooks: unauthenticated ones are refused; a credentials problem shows on the dashboard.
+  const status = (message, headers) => post(`${app.base}/hooks/unipile/accounts`, { AccountStatus: { account_id: 'acc-cleo', account_type: 'LINKEDIN', message } }, headers);
+  assert.equal((await status('CREDENTIALS', {})).status, 401);
+  assert.equal((await status('CREDENTIALS', { 'Unipile-Auth': 'wrong' })).status, 401);
+  assert.equal((await status('CREDENTIALS', { 'Unipile-Auth': 'hook-secret' })).status, 200);
+  linkedin = await mine();
+  assert.equal(linkedin.connection.status, 'error');
+  assert.match(linkedin.connection.lastError, /reconnect/i);
+
+  // Reconnect reuses the same Unipile account; RECONNECTED clears the error.
+  r = await cleo.get('/connect/unipile');
+  assert.equal(r.status, 302);
+  assert.deepEqual([links[1].type, links[1].reconnect_account], ['reconnect', 'acc-cleo']);
+  assert.equal((await post(links[1].notify_url, { status: 'RECONNECTED', account_id: 'acc-cleo', name: links[1].name })).status, 200);
+  linkedin = await mine();
+  assert.deepEqual([linkedin.connection.status, linkedin.connection.lastError], ['connected', null]);
+
+  // Disconnect drops the connection and removes the account (and its LinkedIn session) from Unipile.
+  r = await cleo.del('/api/me/connections/unipile');
+  assert.equal(r.data.connections.find((c) => c.id === 'unipile').connection, null);
+  assert.deepEqual(deleted, ['acc-cleo']);
+});
