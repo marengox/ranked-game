@@ -65,9 +65,10 @@ export let RULES = DEFAULT_RULES;
 export let IMPACT_TIERS = DEFAULT_IMPACT_TIERS;
 export let PLAYERS = Object.freeze([]);
 
-// The previous model's parameters (the slip, the pull toward a hidden level and its form). A stored setting may still carry
-// them; they mean nothing now, so they are dropped rather than shown or validated.
-export const RETIRED_RULES = Object.freeze(['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax']);
+// The previous model's parameters (the slip, the pull toward a hidden level and its form) and the deal cooldown, which
+// per-document dedup replaced. A stored setting may still carry them; they mean nothing now, so they are dropped rather
+// than shown or validated.
+export const RETIRED_RULES = Object.freeze(['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'dealCooldownDays']);
 const withoutRetired = (rules) => Object.fromEntries(Object.entries(rules ?? {}).filter(([k]) => !RETIRED_RULES.includes(k)));
 
 export function setRules(rules = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS) {

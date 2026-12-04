@@ -51,7 +51,7 @@ export function stripTrustAndInitials(name) {
   return tokens.join(' ');
 }
 
-// Canonical counterparty key used for deduplication and cooldown across signed notices, Drive folders, and bank inflows.
+// Canonical counterparty key: one company however signed notices, Drive folders and the judge spell it.
 export function prospectKey(name) {
   const cleaned = stripTrustAndInitials(name).toLowerCase();
   if (!cleaned || cleaned.includes('@') || /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(cleaned)) return cleaned;

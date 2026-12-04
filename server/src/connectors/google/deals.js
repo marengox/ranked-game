@@ -1,4 +1,5 @@
-// The company's customers folder in Drive: each new customer in it is offered to the outreach pipeline as a deal.
+// The company's customers folder in Drive: each new customer in it is offered to the outreach pipeline as a qualified
+// signal (only a signed-document notice makes a deal).
 
 const FOLDER = 'application/vnd.google-apps.folder';
 // Names skipped in the customers folder by default: anything starting with '_', templates and demos.
@@ -7,8 +8,8 @@ const glob = (pattern) => new RegExp('^' + String(pattern).trim().replace(/[.+?^
 export const ignoredName = (name, ignore = DEFAULT_IGNORE) => ignore.some((p) => p && glob(p).test(String(name ?? '').trim()));
 
 // A new customer is a new item in the customers folder, on the day it was created:
-// - layout 'folders' (the default): one subfolder per customer; a folder created since a date is a deal.
-// - layout 'files': every new file (a signed order form, a contract) is a deal, named after the file.
+// - layout 'folders' (the default): one subfolder per customer; a folder created since a date is a new customer.
+// - layout 'files': every new file (a signed order form, a contract) is a new customer, named after the file.
 export async function customerFolders(drive, since, { folderId, layout = 'folders', ignore = DEFAULT_IGNORE } = {}) {
   if (!folderId) return [];
   const quoted = String(folderId).replaceAll('\\', '\\\\').replaceAll("'", "\\'");

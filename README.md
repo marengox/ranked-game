@@ -1,13 +1,13 @@
 # Ranked
 
 Ranked turns your team’s work into a season-long game. Connect GitHub, Google (Gmail, Calendar and Drive), X or
-LinkedIn to collect evidence. OpenAI or Anthropic judges score it against your rules, with optional company
+LinkedIn (posts, and direct messages through Unipile) to collect evidence. OpenAI or Anthropic judges score it against your rules, with optional company
 briefs, documents and other [judge context](docs/judge-context.md). Players earn LP, climb the ranks and take on
 raid bosses tied to monthly goals. The optional Slack connector posts the highlights; it doesn’t read conversations.
 
 Self-hosted and MIT-licensed. One application container serves:
 
-- `server/` — the Node HTTP API, scoring engine, judges, background jobs and five [connectors](docs/connectors/).
+- `server/` — the Node HTTP API, scoring engine, judges, background jobs and six [connectors](docs/connectors/).
 - `web/` — the React setup wizard, admin dashboard and player dashboard. Admins manage seasons, rules and
   branding (including logo and favicon uploads); members connect their accounts and review their events.
 - `game/` — the Three.js game at [`/play/`](http://localhost:3000/play/) on a local install.

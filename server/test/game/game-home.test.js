@@ -203,7 +203,7 @@ test('the grant pass places the trophies of what it grants: a season won puts it
   const { store, clock, game } = await setup(t, '2027-01-06T12:00:00Z');
   const WEEKS = ['2026-11-13', '2026-11-20', '2026-11-27', '2026-12-04', '2026-12-11', '2026-12-18', '2026-12-25'];
   const points = { ben: [150, 160, 40, 170, 150, 120, 175], cleo: [100, 90, 140, 100, 100, 100, 100], ada: [60, 60, 60, 60, 60, 60, 60] };
-  // each week's points spread over its seven days (one event a day), so LP has a daily rhythm to slip against
+  // each week's points spread over its seven days (one event a day), so every day is a match against the median
   for (const [player, list] of Object.entries(points)) for (const [i, p] of list.entries()) for (let k = 0; k < 7; k++) {
     const at = new Date(Date.parse(WEEKS[i] + 'T12:00:00Z') - k * 86_400_000), saved = clock.at;
     clock.at = at;

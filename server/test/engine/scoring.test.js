@@ -2,7 +2,7 @@ import './helpers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scoreRoster, curve, weekRows, rankIndex, standings, bandIndex, nextRank } from '../../src/engine/scoring.js';
-import { RULES } from '../../src/engine/rules.js';
+import { DEFAULT_RULES, RULES, setRules } from '../../src/engine/rules.js';
 import { addDays, closeInstant, weekOfDay } from '../../src/engine/weeks.js';
 
 // A game day runs from 16:00 Pacific the day before to 16:00 Pacific on its date. hour: hours after the day opened (0 to 24).
@@ -21,6 +21,11 @@ const DAY = '2026-11-10'; // a Tuesday
 test('the rules: s and p shape the curve; the slip, the pull and the in-day curve are gone', () => {
   assert.deepEqual([RULES.scale, RULES.par, RULES.placement], [20, 15, 14]);
   for (const gone of ['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in RULES), gone);
+  // Rules saved under the old model still carry its parameters (and the deal cooldown): they are dropped on load.
+  const before = RULES;
+  setRules({ ...DEFAULT_RULES, margin: 0.5, formSpan: 40, dealCooldownDays: 30 });
+  for (const gone of ['margin', 'formSpan', 'dealCooldownDays']) assert.ok(!(gone in RULES), gone);
+  setRules(before);
 });
 
 test('the curve: s · sign(gap) · ln(1 + |gap| ÷ p), symmetric, and admin values reshape it', () => {
