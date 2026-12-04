@@ -207,6 +207,8 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const since = historyStart();
     const events = reached.flatMap((item) => (item.stage === 'meeting' ? [meetingOf(item)].filter(Boolean) : item.stage ? [] : stagesOf(item)))
       .filter((event) => event.at >= since && !excluded.has(event.prospect)).sort(earliest);
+    // Latency: seen when offered, not when settle() gets to it after the signals are classified.
+    if (events.length) await store.seen(events, new Date(at));
     const signals = reached.filter((item) => item.stage && item.stage !== 'meeting');
     const tally = { counted: 0, rejected: 0, reason: null };
     const { candidates, placeholders } = signals.length || !items.length ? await intakeSignals(signals, tally) : { candidates: [], placeholders: [] };
