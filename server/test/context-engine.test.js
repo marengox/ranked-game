@@ -48,10 +48,11 @@ test('a judged event\'s prompts contain the company context; with every source o
   const prompts = (name, vars) => preparePrompt(db, name, vars);
   const evaluator = createEvaluator({ runner, prompts, company: 'Northwind Labs', context, contextText });
   const verdict = await evaluator.evaluate(event);
-  assert.equal(verdict.tier, 'moderate');
-  const [gate, score] = runner.calls;
-  assert.equal(gate.role, 'gate');
-  for (const call of [gate, score]) {
+  // An outreach stage is classify-only: the gate is its one call, and it reads the context.
+  assert.equal(verdict.relevant, true);
+  assert.deepEqual(runner.calls.map((c) => c.role), ['gate']);
+  const [gate] = runner.calls;
+  for (const call of [gate]) {
     assert.match(call.prompt, /Company brief:\nNorthwind Labs sells sensors to logistics companies/);
     assert.match(call.prompt, /- Globex \(globex\.example\): customer\. Pilot on 40 sites/);
   }
@@ -62,11 +63,11 @@ test('a judged event\'s prompts contain the company context; with every source o
   for (const s of await listSources(db)) await updateSource(db, keys, actor, s.id, { enabled: false });
   const bare = capturingRunner();
   const off = await createEvaluator({ runner: bare, prompts, company: 'Northwind Labs', context, contextText }).evaluate({ ...event, ref: 'gmail:t2' });
-  assert.equal(off.tier, 'moderate');
+  assert.equal(off.relevant, true);
   assert.doesNotMatch(bare.calls[0].prompt, /Company brief:|Globex \(globex/);
 
   // A failing context source never breaks judging.
   const broken = capturingRunner();
   const failing = await createEvaluator({ runner: broken, prompts, context: async () => { throw new Error('down'); }, contextText: async () => { throw new Error('down'); } }).evaluate({ ...event, ref: 'gmail:t3' });
-  assert.equal(failing.tier, 'moderate');
+  assert.equal(failing.relevant, true);
 });

@@ -10,7 +10,9 @@ export const DEFAULT_RULES = Object.freeze({
   // Shipped to a customer doubles the PR: the bonus equals the PR's size points.
   attendance: Object.freeze({ graceMinutes: 3, late: 3, absent: 10 }),
   social: Object.freeze({ dailyCap: 2, post: 3, launch: 5, substantial: 8 }),
-  outreach: Object.freeze({ outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 }),
+  // The points table for pipeline stages: the judge only classifies a stage (valid or not), and a valid one scores these
+  // points, read when its award is settled, so an edit never reprices past awards.
+  outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
   dealCooldownDays: 30,
   dealBankMinUsd: 1000,
   // PvP. Every scored piece of work adds its points to the player's game day (from the week-close time to the same time
@@ -40,7 +42,8 @@ export const DEFAULT_RULES = Object.freeze({
   ranks: Object.freeze(['Wood', 'Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Challenger']),
 });
 
-// One scale for every event. The descriptions are given to the impact scorer.
+// The scale the impact scorer picks from for PRs, direct commits and social posts (pipeline stages score the points
+// table instead). The descriptions are given to the impact scorer.
 export const DEFAULT_IMPACT_TIERS = Object.freeze([
   { id: 'none', label: 'None', points: 0, description: 'No demonstrated impact.' },
   { id: 'minimal', label: 'Minimal', points: 1, description: 'A small shipped change (S), outbound outreach, or an outside reply.' },

@@ -13,9 +13,9 @@ export const PROVIDER_INFO = {
 };
 
 export const ROLE_INFO = {
-  gate: { label: 'Relevance gate', description: 'Cheap first pass: is this event real, relevant work at all?', effort: 'low', concurrency: 4 },
-  score: { label: 'Impact scorer', description: 'Picks the impact tier for events that pass the gate.', effort: 'medium', concurrency: 2 },
-  judge: { label: 'Judge', description: 'Sizes pull requests and commits, checks sales claims, deal signals and goals.', effort: 'medium', concurrency: 2 },
+  gate: { label: 'Relevance gate', description: 'Fast first pass: is this event real, relevant work at all? For outreach stages it is the whole judge (with signed-document sorting), and the points table prices them.', effort: 'low', concurrency: 4 },
+  score: { label: 'Impact scorer', description: 'Picks the impact tier for pull requests, commits and social posts that pass the gate.', effort: 'medium', concurrency: 2 },
+  judge: { label: 'Judge', description: 'Sizes pull requests and commits, checks sales claims and goals.', effort: 'medium', concurrency: 2 },
 };
 
 const oneOf = (values) => (v) => (values.includes(v) ? null : `must be one of ${values.join(', ')}`);

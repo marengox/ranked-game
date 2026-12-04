@@ -5,7 +5,7 @@ import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast }
 const when = (d) => new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 // Point values most companies tune, grouped; the ladder (the LP curve and the ranks) lives behind "advanced".
 const GROUPS = [
-  { key: 'outreach', title: 'Outreach stages', fields: ['outreach', 'reply', 'meeting', 'qualified', 'deal'] },
+  { key: 'outreach', title: 'Pipeline stages (fixed points)', description: 'The judge only decides whether a stage is valid; a valid one scores these points. An edit applies to awards settled after it, never to past ones.', fields: ['outreach', 'reply', 'meeting', 'qualified', 'deal'] },
   { key: 'social', title: 'Social posts', fields: ['post', 'launch', 'substantial', 'dailyCap'], labels: { post: 'Qualifying post', launch: 'Substantial post', substantial: 'Exceptional post', dailyCap: 'Posts per game day' } },
   { key: 'attendance', title: 'Attendance', fields: ['graceMinutes', 'late', 'absent'], labels: { graceMinutes: 'Grace (minutes)', late: 'Late (LP lost)', absent: 'Absent (LP lost)' } },
   { key: 'sizes', title: 'Pull request sizes (legacy buckets)', fields: ['none', 'S', 'M', 'L'] },
@@ -61,7 +61,7 @@ export default function Rules() {
         <h1>Rules</h1>
         <p className="muted">Every number a season can argue about. Changes are versioned and audited, apply to work scored from now on, and the rule book in the game follows them.</p>
       </div>
-      <Card title="Impact tiers" description="The scale the impact scorer picks from for every event. Labels and descriptions are given to the judge word for word; points are what the tier is worth before LP."
+      <Card title="Impact tiers" description="The scale the impact scorer picks from for pull requests, commits and social posts (pipeline stages score the fixed points below). Labels and descriptions are given to the judge word for word; points are what the tier is worth before LP."
         actions={<Badge>v{data.versions.tiers}</Badge>}>
         <div className="stack">
           <table className="table">
@@ -91,6 +91,7 @@ export default function Rules() {
           {GROUPS.map((g) => (
             <div key={g.key}>
               <h3 className="small">{g.title}</h3>
+              {g.description && <p className="muted small">{g.description}</p>}
               <div className="grid-3">{g.fields.map((k) => <Num key={k} label={g.labels?.[k] ?? words(k)} value={scoring[g.key][k]} onChange={(v) => setGroup(g.key, k, v)} />)}</div>
             </div>
           ))}

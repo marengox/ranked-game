@@ -1,5 +1,6 @@
-// The two-stage judge for one event: a relevance gate (is this real, relevant work or an outside relationship?) and an
-// impact scorer (which tier of the impact scale?). Both call the configured AI through the judges runner
+// The judge for one event: a relevance gate (is this real, relevant work or an outside relationship?) and, for PRs,
+// commits and social posts, an impact scorer (which tier of the impact scale?). A pipeline stage (kind 'outreach') is
+// classify-only: the gate, on its fast model, decides valid or not, and its points come from the points table. Both call the configured AI through the judges runner
 // (judges/runner.js: role 'gate' and role 'score'); the prompts are templates (judges/prompts.js) with the company's
 // name and description filled in. Verdicts record the model and prompt version of each stage.
 import { createHash } from 'node:crypto';
@@ -26,9 +27,8 @@ const instruction = (event) => {
   if (event.source === 'signed') return 'Does the notice record a document actually executed by an outside party (fully signed/completed), not a request, reminder, viewed notice or our own corporate paperwork? An automated sender is fine: the evidence is the signature.';
   if (event.source === 'drive') return 'Does this folder evidence a new customer engagement and name a customer company? No human interaction is required.';
   if (event.stage === 'meeting') return 'Did a real meeting with the counterparty take place or was it attended, rather than a booking confirmation alone, internal/team event or social group event?';
-  // Conversation stages: the gate says what kind of relationship the conversation belongs to; whether it earns points is the scorer's call (scorerDecides, impact-scorer.md).
-  if (event.stage === 'outreach') return 'Did a teammate start this conversation with a real outside person (or to someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message that pitches another company or introduces other people. Answer no only when it is clearly an automated notification, a support or billing request to a vendor or a conversation with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an internal message, or a conversation that is only an introduction of two outside parties to each other or a pitch for another company. Do not answer no because nobody replied or because the exchange did not go far: that is scored afterwards.';
-  if (event.stage === 'reply') return 'Is this a conversation between a teammate and a real outside person (or someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message in which a teammate pitches another company or introduces other people: it neither counts nor cancels what came before. Answer no only when it is clearly an auto-reply, booking/receipt/notification or newsletter with no person involved, a vendor support or billing conversation or one with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an event, or a conversation that is only an introduction a teammate makes between two outside parties or a pitch for another company. Do not answer no because the exchange is short, only scheduling, ended in a pass or did not go far: that is scored afterwards.';
+  if (event.stage === 'outreach') return 'Did a teammate start this conversation with a real outside person (or to someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message that pitches another company or introduces other people. Answer no only when it is clearly an automated notification, a support or billing request to a vendor or a conversation with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an internal message, or a conversation that is only an introduction of two outside parties to each other or a pitch for another company. Do not answer no because nobody replied or because the exchange did not go far.';
+  if (event.stage === 'reply') return 'Is this a conversation between a teammate and a real outside person (or someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message in which a teammate pitches another company or introduces other people: it neither counts nor cancels what came before. Answer no only when it is clearly an auto-reply, booking/receipt/notification or newsletter with no person involved, a vendor support or billing conversation or one with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an event, or a conversation that is only an introduction a teammate makes between two outside parties or a pitch for another company. Do not answer no because the exchange is short, only scheduling, ended in a pass or did not go far.';
   return 'Does this evidence show the claimed milestone actually reached with an outside counterparty, not an unfulfilled claim or automated notification alone?';
 };
 const isWork = (event) => ['pr', 'direct', 'social'].includes(event.kind);
@@ -102,7 +102,8 @@ export function mapGateAnswers(answers, kind, threshold = 0.5) {
 // An outreach event carries them per outside party (`parties`, parties.js): its real counterparty is often not the one
 // its prospect key names, so every party on it is looked up (the first MAX_LOOKUPS; the rest are only listed).
 const MAX_LOOKUPS = 3;
-export const scorerDecides = (event) => event?.kind === 'outreach' && ['outreach', 'reply'].includes(event.stage);
+// Pipeline stages are classify-only: no scorer call, the points table prices them.
+export const classifyOnly = (event) => event?.kind === 'outreach';
 async function lookUp(event, { enrich, context, history }) {
   const listed = partiesOf(event);
   if (!listed.length) return { parties: null, companyContext: context && !event.companyContext ? await context(event).catch(() => null) : null };
@@ -151,15 +152,21 @@ export function createEvaluator({ runner, prompts, company = 'the company', effo
       const request = buildGateRequest(gateEvent, { promptText: gatePrompt.text, company });
       const result = await stage('gate', () => callRole(runner, { role: 'gate', ...gateCompletion(request) }));
       const answers = gateAnswers(result.output, request);
-      // Conversation stages: the gate's answer is kept (its category and odds are on the verdict) but it has no veto: the
-      // scorer, which reasons and writes a rationale, decides those. Only a refusal still rejects.
-      const gate = mapGateAnswers(answers, event.kind, scorerDecides(event) ? 0 : threshold);
+      const gate = mapGateAnswers(answers, event.kind, threshold);
       const shape = buildGateRequest({ kind: event.kind, source: event.source, stage: event.stage }, { promptText: gatePrompt.text, company }).questions;
       verdict = { kind: event.kind, ref: event.ref, gateModel: result.model, ...(gateEvent.parties ? { parties: gateEvent.parties } : {}), ...(gateEvent.companyContext ? { companyContext: gateEvent.companyContext } : {}), gateVersion: hash(JSON.stringify(shape)), ...gate, gateAnswers: answers,
         scoreModel: null, scoreVersion: null, tier: 'none', points: 0, rationale: gate.relevant ? 'Waiting for impact score.' : `Not relevant to ${company}.`, scorePending: gate.relevant };
+      // A classified pipeline stage is final: tier and points stay none and 0 on the verdict, the ledger carries the
+      // table's points.
+      if (classifyOnly(event)) {
+        const reason = typeof result.output?.reason === 'string' && result.output.reason.trim() ? result.output.reason.trim() : null;
+        verdict = { ...verdict, scorePending: false, ...(gate.relevant ? { rationale: reason ?? 'A valid stage.' } : {}) };
+      }
       await stage('gate_commit',() => onGate(verdict));
     }
     if (!verdict.relevant) return verdict;
+    // A stage gated before the scorer was dropped is settled by its gate alone.
+    if (classifyOnly(event)) return { ...verdict, scorePending: false, rationale: verdict.scorePending ? 'A valid stage.' : verdict.rationale };
     const { parties, counterpartyProfile: profile, companyContext: own, ...bare } = judged;
     const scorePrompt = await prompts('impact-scorer', vars(await companyText()));
     const result = await stage('score', () => callRole(runner, { role: 'score', prompt: `${scorePrompt.text}${contextBlock({ parties, counterpartyProfile: profile, companyContext: own })}\n\nEvidence: ${scoreEvidence(bare)}`, schema: SCORE_SCHEMA(), schemaName: 'impact_score', effort }));
