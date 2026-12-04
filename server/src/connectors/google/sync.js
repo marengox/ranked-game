@@ -1,7 +1,7 @@
 // The Google adapter's passes: Gmail (conversations and signed-document notices), Calendar (meetings), the customers
 // folder in Drive (new customers), and claims (a player's own claim, checked against their mailbox). Each pass reads its
 // channel and offers what it found to the outreach pipeline (engine/outreach-pipeline.js), which scores it. Each fails
-// on its own, so a Gmail outage never stops Calendar meetings or Drive deals.
+// on its own, so a Gmail outage never stops Calendar meetings or new customers.
 import { PLAYERS, outreachOwner } from '../../engine/rules.js';
 import { historyStart } from '../../engine/weeks.js';
 import { createOutreachPipeline } from '../../engine/outreach-pipeline.js';
@@ -20,9 +20,10 @@ export const sinceDate = (stored) => {
 
 // A signing platform's notice states the deal stage and names its document.
 const signedItem = ({ source, ...notice }) => ({ channel: 'email', stage: 'deal', ...notice, document: notice.document ?? notice.ref });
-// A new item in the customers folder states a deal with the customer it is named after.
+// A new item in the customers folder qualifies the customer it is named after. Only a signed notice states a deal,
+// so one deal is never counted from both.
 const folderItem = (folder, customers) => ({
-  channel: 'drive', stage: 'deal', ...folder,
+  channel: 'drive', stage: 'qualified', ...folder,
   subject: customers.layout === 'files' ? `New file in the customers folder: ${folder.name}` : `New customer folder: ${folder.name}`,
   player: customers.dealOwner ?? outreachOwner(),
   counterparty: folder.name,

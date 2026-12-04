@@ -116,7 +116,7 @@ export const meeting = (ref, player, party, at, title = 'Call') => ({
 // A signing platform's notice in `player`'s mailbox.
 export const notice = (ref, player, at, subject, extra = {}) => ({ channel: 'email', stage: 'deal', ref, document: ref, player, at, subject, sender: 'dse@docusign.net', snippet: '', ...extra });
 // A new folder in the customers folder.
-export const folder = (id, name, at, player = 'ada') => ({ channel: 'drive', stage: 'deal', ref: `drive:${id}`, name, at, player, counterparty: name, subject: `New customer folder: ${name}`, reason: 'A new folder in the customers folder.' });
+export const folder = (id, name, at, player = 'ada') => ({ channel: 'drive', stage: 'qualified', ref: `drive:${id}`, name, at, player, counterparty: name, subject: `New customer folder: ${name}`, reason: 'A new folder in the customers folder.' });
 // A judge whose evaluator returns the same verdict for every event, or what verdict(event) returns.
 export const scriptedJudge = (verdict = {}, extra = {}) => ({
   ...extra,

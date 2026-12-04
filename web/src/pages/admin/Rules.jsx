@@ -13,7 +13,7 @@ const GROUPS = [
 const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days (no slip)'], ['demotionBuffer', 'Demotion buffer (LP)']];
 const LADDER = [
   ['scale', 'LP scale'], ['par', 'Par: points in a normal day'], ['margin', 'Slip margin'], ['mmrHalfLife', 'Level half-life (days)'], ['mmrDailyCap', 'Level daily cap (points)'],
-  ['targetScale', 'Rank target scale'], ['formSpan', 'Pull span (LP)'], ['formMin', 'Pull minimum'], ['formMax', 'Pull maximum'], ['dealCooldownDays', 'Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
+  ['targetScale', 'Rank target scale'], ['formSpan', 'Pull span (LP)'], ['formMin', 'Pull minimum'], ['formMax', 'Pull maximum'], ['dealBankMinUsd', 'Deal minimum (USD)'],
 ];
 const words = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
 

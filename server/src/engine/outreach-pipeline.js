@@ -8,7 +8,12 @@
 //
 //   { channel: 'calendar', ref, player, stage: 'meeting', at: when it ended, participants, title, attendees, ... }
 //   { channel: 'email', ref, player, stage: 'deal', document: signed-document id, at, sender, subject, snippet, body }
-//   { channel: 'drive', ref, player, stage: 'deal', counterparty, at, subject, reason }
+//   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
+//
+// Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach, reply and
+// meeting once per party (one email address or one LinkedIn profile, never linked across channels); qualified and
+// deal once per counterparty and signed document. Only a signed-document notice states a deal: a customer folder is a
+// qualified signal.
 //
 // offer(items) -> { counted, rejected, waiting }: each candidate is classified by the judge, then settled with its
 // ledger award in one transaction. An item is idempotent per (channel, ref): a pending candidate is replaced, a settled
@@ -28,6 +33,10 @@ const prospectKeyOf = (channel, identity) => (channel === 'email' ? prospectOf(i
 // Where an item's candidates are filed: the channel, or 'signed' for a signed-document notice.
 const sourceOf = (item) => (item.document ? 'signed' : item.channel);
 const core = ({ channel, ref, participants = [], messages = [] }) => ({ channel, ref, participants, messages });
+const DOCUMENT_STAGES = new Set(['qualified', 'deal']);
+// The key a stage counts once under. A notice without a document id is its own document.
+const keyOf = (event) => (DOCUMENT_STAGES.has(event.stage) ? `${event.prospect}#${event.document ?? event.ref}` : event.party);
+const keyed = (event) => ({ ...event, key: keyOf(event) });
 
 // The first messages of a conversation, with only the people on them.
 function opening(conversation, count) {
@@ -37,7 +46,7 @@ function opening(conversation, count) {
 }
 
 // Outreach: the player opened the conversation to an outside person. Reply: an outside person answered the player,
-// or the player answered an outside person who wrote. Each counts once per conversation.
+// or the player answered an outside person who wrote. Each names the party it was with.
 export function stagesOf(item) {
   const conversation = core(item);
   const { channel, ref, participants, messages } = conversation;
@@ -46,14 +55,14 @@ export function stagesOf(item) {
   const outside = (identity) => people.get(identity)?.role === 'party' && !people.get(identity)?.automated;
   const fromOwner = (m) => m.sender === owner && !m.automated;
   const fromParty = (m) => outside(m.sender) && !m.automated;
-  const base = { perThread: true, title: item.title ?? '' };
+  const base = { title: item.title ?? '' };
   const found = [];
   const [first] = messages;
   if (!first || !owner) return found;
   if (fromOwner(first)) {
     const recipients = (first.to ?? participants.map((p) => p.identity)).filter(outside);
     if (recipients.length) {
-      found.push({ prospect: prospectKeyOf(channel, recipients[0]), ...base, at: first.at, ref: `${ref}:outreach`, conversation: opening(conversation, 3), stage: 'outreach' });
+      found.push({ prospect: prospectKeyOf(channel, recipients[0]), party: recipients[0], ...base, at: first.at, ref: `${ref}:outreach`, conversation: opening(conversation, 3), stage: 'outreach' });
     }
   }
   if (messages.length >= 2) {
@@ -66,30 +75,33 @@ export function stagesOf(item) {
       const answer = outsider && messages.slice(1).find(fromOwner);
       if (answer) reply = { party: outsider.sender, at: answer.at };
     }
-    if (reply) found.push({ prospect: prospectKeyOf(channel, reply.party), ...base, at: reply.at, ref, conversation, stage: 'reply' });
+    if (reply) found.push({ prospect: prospectKeyOf(channel, reply.party), party: reply.party, ...base, at: reply.at, ref, conversation, stage: 'reply' });
   }
   return found.filter((event) => event.at).map((event) => ({ ...event, at: iso(event.at), player: item.player, source: sourceOf(item) }));
 }
 
-// A meeting goes to the outside organisation most of its outside attendees belong to.
+// A meeting goes to the outside organisation most of its outside attendees belong to, and counts for one party of
+// it: the first of its people by address, so the same group meeting again is the same party.
 function meetingOf(item) {
-  const counts = new Map();
+  const people = new Map();
   for (const p of item.participants ?? []) {
-    if (p.role !== 'party') continue;
+    if (p.role !== 'party' || p.automated || !p.identity) continue;
     const key = prospectKeyOf('email', p.identity);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
+    people.set(key, [...(people.get(key) ?? []), String(p.identity).toLowerCase()]);
   }
-  const prospect = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const [prospect, identities] = [...people].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
   if (!prospect || !item.at) return null;
   const { channel, participants, stage, player, owner, ...evidence } = item;
-  return { prospect, ...evidence, at: iso(item.at), player, stage, source: sourceOf(item) };
+  return { prospect, party: [...identities].sort()[0], ...evidence, at: iso(item.at), player, stage, source: sourceOf(item) };
 }
 
-// A signed-document notice or a customer folder, kept as a signal until it is classified.
+// A signed-document notice or a customer folder, kept as a signal until it is classified. A folder is a qualified
+// signal whatever its adapter says, so a deal is never counted from both a folder and a notice.
 function signalOf(item) {
   const { channel, stage, player, ...evidence } = item;
   const preclassified = Boolean(item.counterparty);
-  return { ...evidence, source: sourceOf(item), at: iso(item.at), player: player ?? outreachOwner(), ...(preclassified ? { stage } : {}) };
+  const stated = item.document ? stage : 'qualified';
+  return { ...evidence, source: sourceOf(item), at: iso(item.at), player: player ?? outreachOwner(), ...(preclassified ? { stage: stated } : {}) };
 }
 
 export function createOutreachPipeline({ store, judge = null, now = () => new Date(), log = () => {}, wake = () => {},
@@ -103,12 +115,12 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     return verdict.relevant && points > 0 ? { ...event, points } : null;
   }
 
-  // A deal goes to every teammate whose mailbox saw the counterparty, else to the deal owner. The mailboxes are read
-  // once per offer, and only when there is a deal.
+  // A deal or a customer folder goes to every teammate whose mailbox saw the counterparty, else to the deal owner.
+  // The mailboxes are read once per offer, and only when there is one.
   const attributor = () => {
     let evidence = null;
     return async (candidate) => {
-      if (candidate.stage !== 'deal') return candidate;
+      if (candidate.stage !== 'deal' && candidate.source !== 'drive') return candidate;
       evidence ??= store.gmailAttributionEvidence ? await store.gmailAttributionEvidence(configuredMailboxes) : { signals: [], outreachRows: [], mailboxes: [] };
       const matched = new Set(findMatchingEmailPlayers({
         prospect: candidate.prospect, counterparty: candidate.counterparty ?? candidate.prospect,
@@ -170,16 +182,16 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     return { candidates, placeholders };
   }
 
-  // Classify every pending candidate, then settle each (prospect, stage) in line: verdicts may finish in any order,
+  // Classify every pending candidate, then settle each (key, stage) in line: verdicts may finish in any order,
   // ledger writes may not. The earliest sighting wins.
   async function settle(events, placeholders, tally) {
-    await store.addCandidates([...events, ...placeholders]);
-    const keyOf = (event) => JSON.stringify([event.prospect, event.stage]);
+    await store.addCandidates([...events, ...placeholders].map(keyed));
+    const lineOf = (event) => JSON.stringify([event.key ?? event.prospect, event.stage]);
     const work = (await store.pendingCandidates()).filter((event) => !event.pending);
     const remaining = new Map();
-    for (const event of work) remaining.set(keyOf(event), (remaining.get(keyOf(event)) ?? 0) + 1);
+    for (const event of work) remaining.set(lineOf(event), (remaining.get(lineOf(event)) ?? 0) + 1);
     const flush = async (event) => {
-      const { counted, settled } = await store.finalizeCandidates(event.prospect, event.stage);
+      const { counted, settled } = await store.finalizeCandidates(event.key ?? event.prospect, event.stage);
       tally.counted += counted; tally.rejected += settled - counted;
     };
     await parallel(work, async (event) => {
@@ -190,12 +202,12 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
         if (error.transient) tally.reason = error.message;
         else log('ranked_event_failed', { ref: event.ref, error: error.message });
       }
-      const key = keyOf(event);
+      const key = lineOf(event);
       remaining.set(key, remaining.get(key) - 1);
       if (!remaining.get(key)) await flush(event);
     });
     // Classified but not settled (a store failure, a crash): settled now.
-    for (const event of await store.unsettledClassified()) if (!remaining.has(keyOf(event))) await flush(event);
+    for (const event of await store.unsettledClassified()) if (!remaining.has(lineOf(event))) await flush(event);
   }
 
   async function offer(items = []) {

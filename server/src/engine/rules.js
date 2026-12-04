@@ -11,7 +11,6 @@ export const DEFAULT_RULES = Object.freeze({
   attendance: Object.freeze({ graceMinutes: 3, late: 3, absent: 10 }),
   social: Object.freeze({ dailyCap: 2, post: 3, launch: 5, substantial: 8 }),
   outreach: Object.freeze({ outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 }),
-  dealCooldownDays: 30,
   dealBankMinUsd: 1000,
   // F + MMR. Every scored work event adds LP at once, never negative, with diminishing returns inside a game day (from
   // the week-close time to the same time the next day, weekends included):
@@ -90,7 +89,7 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numbersIn = (obj, keys) => keys.every((k) => isNum(obj?.[k]) && obj[k] >= 0);
 export function checkRules(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be an object';
-  const scalars = ['dealCooldownDays', 'dealBankMinUsd', 'scale', 'margin', 'par', 'mmrHalfLife', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'placement', 'raid', 'target', 'demotionBuffer'];
+  const scalars = ['dealBankMinUsd', 'scale', 'margin', 'par', 'mmrHalfLife', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'placement', 'raid', 'target', 'demotionBuffer'];
   const bad = scalars.find((k) => !isNum(v[k]) || v[k] < 0);
   if (bad) return `${bad} must be a number of at least 0`;
   if (v.par <= 0 || v.mmrHalfLife <= 0 || v.formSpan <= 0) return 'par, mmrHalfLife and formSpan must be above 0';

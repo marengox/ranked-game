@@ -19,6 +19,10 @@ export function directNumber(repo, player, day, week, branch = null) {
 export const featureNumber = (groupNumber, index) => -parseInt(createHash('sha256').update(`${groupNumber}:${index}`).digest('hex').slice(0, 7), 16) - 1;
 export const playerByEmail = (email) => PLAYERS.find((p) => p.email === String(email ?? '').trim().toLowerCase()) ?? null;
 const EXCLUDED = 'Excluded';
+// The key of a candidate stored before the pipeline keyed candidates (no candidate.key): per thread or per company.
+const legacyEntryKey = ({ prospect, stage, ref, perThread, document }) => (['qualified', 'deal'].includes(stage)
+  ? `${prospect}#${document ?? ref ?? ''}`
+  : perThread && ref ? `${prospect}#${String(ref).replace(/:outreach$/, '')}` : prospect);
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
 
 export class Store {
@@ -316,45 +320,29 @@ export class Store {
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
   }
-  // Outreach, reply or meeting read from Google or settled bank inflows.
-  // Per-thread stages score once per thread; deals allow follow-on rounds after RULES.dealCooldownDays.
-  async recordAutomatic({ prospect, stage, at, source, ref, title, perThread = false, player = outreachOwner(), players = null, points = RULES.outreach[stage], dealCooldownDays = RULES.dealCooldownDays }) {
+  // A stage the outreach pipeline settled, under the key it counts once under (candidate.key, see
+  // engine/outreach-pipeline.js). A key already counted for the stage adds nothing: the first to reach it keeps it.
+  // The one exception adds and never takes away: a teammate's copy of a signed notice for a document already counted
+  // credits that teammate too, at the original time.
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, perThread = false, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage] }) {
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
+    const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, perThread, document });
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
-      let entryKey = perThread && ref ? `${prospect}#${String(ref).replace(/:outreach$/, '')}` : prospect;
-      if (stage === 'deal' && !perThread) {
-        const existing = (await db.query(
-          "SELECT entry_key, status, occurred_at, source, title FROM outreach WHERE prospect = $1 AND stage = 'deal' ORDER BY occurred_at DESC",
-          [prospect],
-        )).rows;
-        const atMs = new Date(at).getTime();
-        const cooldownMs = dealCooldownDays * 86_400_000;
-        const withinCooldown = existing.find((r) => r.status === 'counted' && Math.abs(atMs - new Date(r.occurred_at).getTime()) < cooldownMs);
-        if (withinCooldown) {
-          // Sequential Pub/Sub deliveries of the exact same signing notice can arrive seconds apart across teammates' inboxes.
-          const sameNotice = source === 'signed' && withinCooldown.source === 'signed'
-            && title && withinCooldown.title === title
-            && Math.abs(atMs - new Date(withinCooldown.occurred_at).getTime()) <= 10 * 60_000;
-          if (!sameNotice) return false;
-          const existingAwards = await db.outreachAwards(withinCooldown.entry_key, 'deal');
-          const awardedPlayers = new Set(existingAwards.map((a) => a.player));
-          const missing = recipients.filter((p) => !awardedPlayers.has(p));
-          if (!missing.length) return false;
-          let added = false;
-          for (const recipient of missing) {
-            if (await db.award({ player: recipient, eventAt: withinCooldown.occurred_at, points, kind: 'outreach', ref: `${withinCooldown.entry_key}:deal@${recipient}` })) added = true;
-          }
-          return added;
-        }
-        if (existing.some((r) => r.entry_key === prospect)) {
-          entryKey = `${prospect}#${String(ref || new Date(at).toISOString().slice(0, 10))}`;
-        }
-      }
       const { rows } = await db.query(
-        `INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, ref, title) VALUES ($1, $2, $3, 'counted', $4, $5, $6, $7)
-         ON CONFLICT (entry_key, stage) DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title]);
-      if (!rows.length) return false;
+        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title) VALUES ($1, $1, $2, $3, 'counted', $4, $5, $6, $7)
+         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title]);
+      if (!rows.length) {
+        if (source !== 'signed') return false;
+        const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [entryKey, stage])).rows[0];
+        if (!counted) return false;
+        const awarded = new Set((await db.outreachAwards(counted.entry_key, stage)).map((a) => a.player));
+        let added = false;
+        for (const recipient of recipients.filter((p) => !awarded.has(p))) {
+          if (await db.award({ player: recipient, eventAt: counted.occurred_at, points, kind: 'outreach', ref: `${counted.entry_key}:${stage}@${recipient}` })) added = true;
+        }
+        return added;
+      }
       if (recipients.length === 1) {
         await db.award({ player: recipients[0], eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}` });
       } else {
@@ -371,10 +359,10 @@ export class Store {
     const batch = new Map();
     const flush = async () => {
       if (!batch.size) return;
-      await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,stage,occurred_at,payload)
-        SELECT e->>'source',e->>'ref',e->>'prospect',e->>'stage',(e->>'at')::timestamptz,e
+      await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,entry_key,stage,occurred_at,payload)
+        SELECT e->>'source',e->>'ref',e->>'prospect',COALESCE(e->>'key',e->>'prospect'),e->>'stage',(e->>'at')::timestamptz,e
         FROM jsonb_array_elements($1) AS e
-        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload,prospect=EXCLUDED.prospect,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
+        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload,prospect=EXCLUDED.prospect,entry_key=EXCLUDED.entry_key,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
         WHERE outreach_candidates.state='pending' AND NOT outreach_candidates.settled
           AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
           AND (outreach_candidates.payload->>'pending'='true'
@@ -396,9 +384,9 @@ export class Store {
     return (await this.query(`SELECT payload FROM outreach_candidates
       WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
   }
-  // Each (prospect, stage) with a classified candidate not yet settled.
+  // Each (entry key, stage) with a classified candidate not yet settled.
   async unsettledClassified() {
-    return (await this.query(`SELECT DISTINCT prospect, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
+    return (await this.query(`SELECT DISTINCT entry_key AS key, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
   }
   async readyCandidate(event, evaluated) {
     await this.query(`UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
@@ -409,17 +397,15 @@ export class Store {
     await this.query(`UPDATE outreach_candidates SET delayed=true,updated_at=$3
       WHERE source=$1 AND ref=$2 AND state='pending'`,[event.source,event.ref,this.now()]);
   }
-  async finalizeCandidates(prospect, stage) {
+  // Settles one key's candidates in time order. The first to reach the key is credited; an earlier candidate still
+  // pending holds every later one back, so a slow verdict cannot hand the stage to someone who reached it later.
+  async finalizeCandidates(key, stage) {
     return this.tx(async (db) => {
       const { rows } = await db.query(`SELECT source,ref,state,payload FROM outreach_candidates
-        WHERE prospect=$1 AND stage=$2 AND NOT settled ORDER BY occurred_at,source,ref FOR UPDATE`, [prospect,stage]);
+        WHERE entry_key=$1 AND stage=$2 AND NOT settled ORDER BY occurred_at,source,ref FOR UPDATE`, [key,stage]);
       let counted=0, settled=0;
       for (const row of rows) {
-        // Per-thread candidates have independent entry_keys; per-prospect stages hold behind an earlier pending claim.
-        if (row.state === 'pending') {
-          if (row.payload?.perThread) continue;
-          break;
-        }
+        if (row.state === 'pending') break;
         if (row.state === 'ready' && await db.recordAutomatic(row.payload)) counted++;
         await db.query('UPDATE outreach_candidates SET settled=true,updated_at=$3 WHERE source=$1 AND ref=$2',
           [row.source,row.ref,db.now()]);

@@ -133,18 +133,29 @@ export function exchangeOf(thread, owner) {
   return { ...conversation, owner, at: conversation.messages.at(-1)?.at ?? null };
 }
 
-// A signing platform's "it's signed" notice: a stage the channel itself states, not a conversation. The notice is
-// its own document id until a document's envelope id is read from it.
+// The signed document a notice is about, so that copies of one notice in several mailboxes, and later notices about
+// the same document, count once: the envelope or document id the platform prints, else the email's Message-ID (one
+// sent email keeps it in every recipient's mailbox), else the Gmail message itself.
+const STATED_DOCUMENT = /\b(?:envelope|document|agreement|signature request)\s*(?:id|#|number)\s*[:#]?\s*([a-z0-9][a-z0-9-]{7,})/i;
+export function documentOf(message, body = '') {
+  const stated = STATED_DOCUMENT.exec(`${message.snippet ?? ''}\n${body}`)?.[1];
+  if (stated) return `document:${stated.toLowerCase()}`;
+  const sent = header(message, 'Message-ID').trim().replace(/^<|>$/g, '').toLowerCase();
+  return sent ? `message:${sent}` : `gmail:${message.id}`;
+}
+
+// A signing platform's "it's signed" notice: a stage the channel itself states, not a conversation.
 export function signedNotice(message) {
   const subject = header(message, 'Subject');
+  const body = plainText(message.payload) || message.snippet || '';
   return {
     ref: `gmail:${message.id}`,
-    document: `gmail:${message.id}`,
+    document: documentOf(message, body),
     at: new Date(Number(message.internalDate)).toISOString(),
     sender: addressOf(header(message, 'From')),
     subject,
     snippet: message.snippet ?? '',
-    body: plainText(message.payload) || message.snippet || '',
+    body,
   };
 }
 export const isSignedNoticeMessage = (message) => {
