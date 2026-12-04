@@ -195,7 +195,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   await admin.patch('/api/admin/settings', { values: { 'company.weekClose': { day: 'thursday', time: '16:30' } } });
   book = await ben.get('/play/api/rules');
   assert.match(book.data, /pays \*\*\+120 LP\*\*/);
-  assert.match(book.data, /Your first 10 days ever/);
+  assert.match(book.data, /Its first 10 days are played as normal/);
   assert.match(book.data, /\*\*Every Thursday at 4:30 pm\*\*/);
   assert.match(book.data, /\| Legendary \| 40 \|/);
   // The engine scores with the new tiers.
@@ -238,6 +238,8 @@ test('rule book renderer: every placeholder filled, renamed ranks, seasons and c
   assert.match(md, /At most \*\*one post per game day\*\*/);
   assert.match(md, /\| Season 1 \| 1 Jan 2027 to 31 Mar 2027 \| Frozen peak \|/);
   assert.match(md, /\*\*Every Monday at 9 am\*\*/);
+  assert.match(md, /Game day: 9 am to 9 am/);
+  assert.match(md, /^\| Meeting \| \d+ \|/m);
   // The chapters the game links to are all there.
   for (const id of ['start', 'points', 'lp', 'ranks', 'raids', 'loot', 'seasons', 'home', 'auto']) assert.match(md, new RegExp(`\\{#${id} `));
 });
