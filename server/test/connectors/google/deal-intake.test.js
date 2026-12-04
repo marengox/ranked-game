@@ -22,9 +22,9 @@ test('CounterpartyIntake resolves trust wires, middle initials, and nicknames wi
   assert.equal(counterpartyMatches('Zero Index Fund I LP', 'Zero Index'), true);
 });
 
-test('a signed SAFE in two mailboxes dedupes within 30 days and credits both recipients; a follow-on after 30 days counts again', async (t) => {
+test('a signed SAFE in two mailboxes counts once and credits both recipients; another SAFE days later counts again', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-18T12:00:00Z');
-  const notice = (player, ref, at) => signedNotice(ref, player, at, 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith', { sender: 'safes@ycombinator.com' });
+  const notice = (player, ref, at, document = 'message:safe-1@ycombinator.com') => signedNotice(ref, player, at, 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith', { sender: 'safes@ycombinator.com', document });
   let ada = [notice('ada', 'gmail:safe-ada', '2026-11-13T23:38:07Z')];
   const ben = [notice('ben', 'gmail:safe-ben', '2026-11-13T23:38:07Z')];
   const judge = {
@@ -47,13 +47,12 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
   assert.equal((await readPlayerWeek(store, 'ben', '2026-11-20')).items[0].points, 50);
   assert.equal((await readPlayerWeek(store, 'ada', '2026-11-20')).items[0].points, 50);
 
-  // A follow-on notice 33 days later counts as a fresh deal.
-  ada = [...ada, notice('ada', 'gmail:safe-ada-2', '2026-12-16T10:00:00Z')];
-  clock.at = new Date('2026-12-20T12:00:00Z');
+  // Another signed document with the same investor three days later is a fresh deal: there is no cooldown.
+  ada = [...ada, notice('ada', 'gmail:safe-ada-2', '2026-11-17T10:00:00Z', 'message:safe-2@ycombinator.com')];
   const second = await pipeline.offer([...ada, ...ben]);
   assert.equal(second.counted, 1);
-  const scoresDec = Object.fromEntries((await store.weeklyScores()).filter((s) => s.week === '2026-12-25').map((s) => [s.player, s.score]));
-  assert.deepEqual(scoresDec, { ada: 50, ben: 50 });
+  const scoresNow = Object.fromEntries((await store.weeklyScores()).filter((s) => s.week === '2026-11-20').map((s) => [s.player, s.score]));
+  assert.deepEqual(scoresNow, { ada: 100, ben: 100 });
 
   // Excluding and restoring reverses and restores every award.
   await store.addExcluded('jane example-smith', 'Test reversal', 'admin@northwind.example');
@@ -62,7 +61,7 @@ test('a signed SAFE in two mailboxes dedupes within 30 days and credits both rec
   assert.equal((await store.weeklyScores()).reduce((sum, s) => sum + s.score, 0), 200);
 });
 
-test('a customers-folder deal no mailbox explains goes to the deal owner; one a mailbox saw goes to that player', async (t) => {
+test('a new customer folder no mailbox explains qualifies for the deal owner; one a mailbox saw goes to that player', async (t) => {
   const { store, db, users } = await testStore(t, '2026-11-18T12:00:00Z');
   await db.query("INSERT INTO players (id, name, lane) VALUES ('unlinked', 'Unlinked', 'engineering')");
   const { players } = await loadEngine(db);
@@ -83,7 +82,7 @@ test('a customers-folder deal no mailbox explains goes to the deal owner; one a 
   const judge = { classifySignal: async ({ subject }) => ({ stage: 'deal', counterparty: subject.includes('Finestone') ? 'Finestone' : 'West Mountain Partners', reason: 'New customer.', promptVersion: 'v', model: 'm' }) };
   const handlers = createSourceHandlers({ store, drive, configuredMailboxes, customers: { folderId: 'folder', dealOwner: 'ben' }, judge, now: () => new Date('2026-11-18T12:00:00Z') });
   assert.deepEqual(await handlers.drive(), {});
-  assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { cleo: 50, ben: 50 }, 'names starting with _ are ignored');
+  assert.deepEqual(Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score])), { cleo: 15, ben: 15 }, 'a qualified customer each; names starting with _ are ignored');
   assert.deepEqual(await handlers.drive(), {});
   assert.equal((await store.ledgerRows()).length, 2, 'offering the folders again adds nothing');
 });
@@ -124,7 +123,7 @@ test('the Gmail pass runs one refresh per scoped mailbox and offers its conversa
     store,
     createSource: () => new OutreachSource({ google, players: mailboxes }),
     judge: {
-      classifySignal: async () => ({ stage: 'deal', counterparty: 'Alice Investor', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
+      classifySignal: async ({ subject }) => ({ stage: 'deal', counterparty: subject.includes('Alice') ? 'Alice Investor' : 'Bob Investor', reason: 'Signed SAFE.', promptVersion: 'v', model: 'm' }),
       evaluator: {
         evaluate: async (ev) => ({ kind: ev.kind, ref: ev.ref, relevant: true, points: 50, tier: 'exceptional', gateAnswers: [], rationale: 'Real.', gateVersion: 'v', gateModel: 'm' }),
       },
@@ -142,7 +141,8 @@ test('the Gmail pass runs one refresh per scoped mailbox and offers its conversa
   assert.equal(fetches.filter((f) => f === 'ada@northwind.example:messages').length, 1);
 
   const byPlayer = Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score]));
-  assert.deepEqual(byPlayer, { ben: 51, ada: 51 });
+  // Each has their own signed SAFE; the reply to the same buyer counts once, for the first to reach it.
+  assert.deepEqual(byPlayer, { ben: 50, ada: 51 });
 });
 
 test('findMatchingEmailPlayers returns players in canonical order across Gmail caches and signals', () => {
@@ -179,6 +179,8 @@ test('sequential Gmail webhooks for the same signed notice credit both co-recipi
                   { name: 'From', value: 'safes@ycombinator.com' },
                   { name: 'To', value: owner },
                   { name: 'Subject', value: 'SAFE for Northwind Labs has been fully signed by Jane Example-Smith' },
+                  // One email sent to both co-recipients: the same Message-ID in each mailbox.
+                  { name: 'Message-ID', value: '<safe-jane@ycombinator.com>' },
                 ],
               },
             },

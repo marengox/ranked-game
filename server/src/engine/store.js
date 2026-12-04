@@ -361,8 +361,9 @@ export class Store {
   }
   // A stage the outreach pipeline settled, under the key it counts once under (candidate.key, see
   // engine/outreach-pipeline.js). A key already counted for the stage adds nothing: the first to reach it keeps it.
-  // The one exception adds and never takes away: a teammate's copy of a signed notice for a document already counted
-  // credits that teammate too, at the original time.
+  // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
+  // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
+  // a reminder or a re-send, adds nothing.
   async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, perThread = false, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage] }) {
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
     const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, perThread, document });
@@ -374,7 +375,7 @@ export class Store {
       if (!rows.length) {
         if (source !== 'signed') return false;
         const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [entryKey, stage])).rows[0];
-        if (!counted) return false;
+        if (!counted || Math.abs(new Date(at) - new Date(counted.occurred_at)) > 10 * 60_000) return false;
         const awarded = new Set((await db.outreachAwards(counted.entry_key, stage)).map((a) => a.player));
         let added = false;
         for (const recipient of recipients.filter((p) => !awarded.has(p))) {

@@ -36,7 +36,8 @@ async function until(check) {
 }
 const gate = () => ({ answers: [{ name: 'real', type: 'predicate', probability: 1 }, { name: 'category', type: 'choice', choice: 'customer' }] });
 const busy = () => Object.assign(new Error('usage limit'), { transient: true });
-const notices = () => [notice('early', 'cleo', '2026-11-18T10:00:00Z', 'Earlier'), notice('late', 'ada', '2026-11-18T11:00:00Z', 'Later')];
+// Two notices about one signed document, in two teammates' mailboxes.
+const notices = () => [notice('early', 'cleo', '2026-11-18T10:00:00Z', 'Earlier', { document: 'envelope:1' }), notice('late', 'ada', '2026-11-18T11:00:00Z', 'Later', { document: 'envelope:1' })];
 const signalRuling = { stage: 'deal', counterparty: 'Acme Ltd', reason: 'Signed', promptVersion: 'v', model: 'fake' };
 
 test('the pipeline reads outreach and replies from the messages: who opened the conversation, who answered whom', async (t) => {
@@ -53,10 +54,10 @@ test('the pipeline reads outreach and replies from the messages: who opened the 
   ]);
   assert.deepEqual(receipt, { counted: 5, rejected: 0, waiting: 0 });
   assert.deepEqual(await outreachRows(store), [
-    ['ada', 'acme.example#opened:outreach', 1], ['ada', 'acme.example#opened:reply', 1], ['ada', 'fund.example#answered:reply', 1],
-    ['ada', 'globex.example#auto:outreach', 1], ['ada', 'initech.example#joined:reply', 1],
+    ['ada', 'kim@initech.example:reply', 1], ['ada', 'lee@fund.example:reply', 1], ['ada', 'pat@acme.example:outreach', 1],
+    ['ada', 'pat@acme.example:reply', 1], ['ada', 'sam@globex.example:outreach', 1],
   ]);
-  const replied = (await store.query("SELECT occurred_at FROM outreach WHERE entry_key = 'acme.example#opened' AND stage = 'reply'")).rows[0];
+  const replied = (await store.query("SELECT occurred_at FROM outreach WHERE entry_key = 'pat@acme.example' AND stage = 'reply'")).rows[0];
   assert.equal(new Date(replied.occurred_at).toISOString(), '2026-11-18T10:00:00.000Z', 'a reply is dated by the answer');
   assert.deepEqual((await store.query("SELECT DISTINCT source FROM outreach")).rows.map((r) => r.source), ['email'], 'filed under the channel');
 });
@@ -99,7 +100,7 @@ test('a transient judge error waits and costs no PR attempts; offer([]) retries 
   // Nothing new to offer: retry what is waiting, not the mailbox.
   assert.deepEqual(await pipelineFor(store, clock, scriptedJudge()).offer([]), { counted: 1, rejected: 0, waiting: 0 });
   assert.equal((await store.pendingCandidates()).length, 0);
-  assert.deepEqual(await outreachRows(store), [['ada', 'fake.example#thread:reply', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@fake.example:reply', 1]]);
 });
 
 test('offer is idempotent per (channel, ref): a pending conversation is replaced, a settled one is unchanged', async (t) => {
@@ -117,13 +118,13 @@ test('offer is idempotent per (channel, ref): a pending conversation is replaced
   const later = inbound('t1', 'ada', 'pat@acme.example', '2026-11-18T11:00:00Z', { title: 'Third subject' });
   assert.deepEqual(await pipeline.offer([later, later]), { counted: 0, rejected: 0, waiting: 0 });
   assert.equal(judged.length, 2);
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:reply', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@acme.example:reply', 1]]);
   // A teammate's copy of the same thread cannot take over a pending candidate.
   blocked = true;
   await pipeline.offer([meeting('shared', 'cleo', 'pat@acme.example', AT)]);
   blocked = false;
   await pipeline.offer([meeting('shared', 'ada', 'pat@acme.example', AT)]);
-  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'acme.example:meeting').player, 'cleo');
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'pat@acme.example:meeting').player, 'cleo');
 });
 
 test('a store failure while settling leaves nothing half-settled, and the next offer settles it', async (t) => {
@@ -143,17 +144,17 @@ test('a store failure while settling leaves nothing half-settled, and the next o
   assert.equal((await store.ledgerRows()).length, 0);
   assert.equal((await store.query('SELECT count(*)::int AS n FROM outreach_candidates WHERE settled')).rows[0].n, 0);
   assert.deepEqual(await pipeline.offer([]), { counted: 1, rejected: 0, waiting: 0 });
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:reply', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@acme.example:reply', 1]]);
 });
 
-test('an accepted stage scores the points table once, whatever the conversation mentions; a new customer folder scores as a deal', async (t) => {
+test('an accepted stage scores the points table once, whatever the conversation mentions; a new customer folder scores as qualified', async (t) => {
   const { store, clock } = await testStore(t, at);
   // A reply that reads like a signed deal is still a reply: the deal scores through its own stage, not twice.
   await pipelineFor(store, clock, api({ tier: 'exceptional' }).judge).offer([inbound('customer-thread', 'ada', 'buyer@customer.example', at)]);
-  assert.deepEqual(await outreachRows(store), [['ada', 'customer.example#customer-thread:reply', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'buyer@customer.example:reply', 1]]);
   // A meeting scores its table points, and corrections use that original award.
   await pipelineFor(store, clock, api({ tier: 'small' }).judge).offer([meeting('customer-meeting', 'ada', 'buyer@customer.example', at)]);
-  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'customer.example:meeting').points, 5);
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'buyer@customer.example:meeting').points, 5);
   await store.addExcluded('customer.example', 'Operator correction', 'admin@northwind.example');
   assert.deepEqual((await store.ledgerRows()).filter((r) => r.kind === 'outreach-reversal').map((r) => r.points).sort((a, b) => a - b), [-5, -1]);
   await store.removeExcluded('customer.example');
@@ -161,10 +162,10 @@ test('an accepted stage scores the points table once, whatever the conversation 
   await pipelineFor(store, clock, api({ tier: 'exceptional' }).judge).offer([folder('folder-fake', 'Example Customer', at)]);
   const verdicts = (await store.query('SELECT * FROM verdicts')).rows;
   assert.equal(verdicts.some((v) => v.evidence.source === 'drive' && v.relevant), true);
-  assert.ok((await outreachRows(store)).some(([, ref, points]) => ref.endsWith(':deal') && points === 50));
+  assert.ok((await outreachRows(store)).some(([, ref, points]) => ref.endsWith(':qualified') && points === 15));
 });
 
-test('verdicts run in parallel but the earliest sighting of a prospect wins even when it finishes last', async (t) => {
+test('verdicts run in parallel but the earliest sighting of a party wins even when it finishes last', async (t) => {
   const { store, clock } = await testStore(t, AT); const releases = new Map();
   const evaluator = legacyEvaluator({ client: async (path, { input }) => {
     const key = input.includes('Other evidence') ? 'other' : input.includes('Earlier') ? 'earlier' : 'later'; const done = deferred(); releases.set(key, done); await done.promise;
@@ -172,25 +173,25 @@ test('verdicts run in parallel but the earliest sighting of a prospect wins even
   } });
   const pass = pipelineFor(store, clock, { evaluator }).offer([
     meeting('later', 'ada', 'pat@acme.example', '2026-11-18T11:00:00Z', 'Later'),
-    meeting('earlier', 'cleo', 'kim@acme.example', '2026-11-18T10:00:00Z', 'Earlier'),
+    meeting('earlier', 'cleo', 'pat@acme.example', '2026-11-18T10:00:00Z', 'Earlier'),
     meeting('other', 'ada', 'lee@other.example', '2026-11-18T11:30:00Z', 'Other evidence'),
   ]);
   await until(() => releases.size === 3); releases.get('later').resolve(); releases.get('other').resolve(); releases.get('earlier').resolve();
   assert.deepEqual(await pass, { counted: 2, rejected: 1, waiting: 0 });
-  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'acme.example:meeting').player, 'cleo');
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'pat@acme.example:meeting').player, 'cleo');
 });
 
-test('a known earlier pending prospect holds back a later owner, not an unrelated prospect', async (t) => {
+test('a known earlier pending party holds back a later owner, not an unrelated party', async (t) => {
   const { store, clock } = await testStore(t, AT), hold = deferred();
   const pass = pipelineFor(store, clock, scriptedJudge(async (event) => { if (event.title === 'early') await hold.promise; return { points: 2 }; })).offer([
     meeting('early', 'cleo', 'pat@acme.example', '2026-11-18T10:00:00Z', 'early'),
-    meeting('late', 'ada', 'kim@acme.example', '2026-11-18T11:00:00Z', 'late'),
+    meeting('late', 'ada', 'pat@acme.example', '2026-11-18T11:00:00Z', 'late'),
     meeting('other', 'ada', 'lee@other.example', AT, 'other'),
   ]);
-  await until(async () => (await store.ledgerRows()).some((r) => r.ref === 'other.example:meeting'));
-  assert.equal((await store.ledgerRows()).some((r) => r.ref === 'acme.example:meeting'), false);
+  await until(async () => (await store.ledgerRows()).some((r) => r.ref === 'lee@other.example:meeting'));
+  assert.equal((await store.ledgerRows()).some((r) => r.ref === 'pat@acme.example:meeting'), false);
   hold.resolve(); await pass;
-  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'acme.example:meeting').player, 'cleo');
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'pat@acme.example:meeting').player, 'cleo');
 });
 
 test('a stage the channel states for the future is not reached yet, and nothing before the season is read', async (t) => {
@@ -201,7 +202,7 @@ test('a stage the channel states for the future is not reached yet, and nothing 
   assert.equal((await store.ledgerRows()).length, 0);
   clock.at = new Date('2026-11-20T12:00:00Z');
   await pipeline.offer([meeting('tomorrow', 'ada', 'pat@acme.example', '2026-11-19T12:00:00Z')]);
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example:meeting', 5]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@acme.example:meeting', 5]]);
 });
 
 test('an unclassified earlier notice cannot block a known later deal; a retry is a duplicate', async (t) => {
@@ -301,7 +302,7 @@ test('a scoped Gmail outage still offers the cached conversations and keeps that
   const result = await handlers.gmail({ player: 'ada' });
   assert.ok(result.retryAt, 'the unread mailbox is retried');
   assert.deepEqual(scoped, [['ada']]);
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#cached:reply', 1]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@acme.example:reply', 1]]);
   assert.equal(await store.getState('outreach_synced_at:ada'), null);
   assert.equal(await store.getState('outreach_synced_at:cleo'), null);
   assert.deepEqual(reads, ['ada', 'cleo-cache']);
@@ -324,7 +325,7 @@ test('the Gmail and Calendar passes keep their own checkpoints, and the retry pa
   assert.equal(await store.getState('meetings_synced_at:ada'), null);
   blocked = false;
   assert.deepEqual(await handlers.outreach({}), {});
-  assert.deepEqual(await outreachRows(store), [['ada', 'acme.example#t1:outreach', 1], ['ada', 'acme.example#t1:reply', 1], ['cleo', 'globex.example:meeting', 5]]);
+  assert.deepEqual(await outreachRows(store), [['ada', 'pat@acme.example:outreach', 1], ['ada', 'pat@acme.example:reply', 1], ['cleo', 'kim@globex.example:meeting', 5]]);
 });
 
 test('Calendar retries from history, then resumes from each player\'s own successful checkpoint', async (t) => {

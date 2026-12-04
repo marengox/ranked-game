@@ -72,7 +72,7 @@ test('a connected player\'s customer thread and an attended meeting become score
   assert.deepEqual(await sources.gmail({ player: 'ada' }), {});
   assert.deepEqual(await sources.calendar({ player: 'ada' }), {});
   const rows = (await store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => [r.player, r.ref, Number(r.points)]).sort();
-  assert.deepEqual(rows, [['ada', 'contoso.example#thread-contoso:outreach', 1], ['ada', 'contoso.example#thread-contoso:reply', 1], ['ada', 'contoso.example:meeting', 5]],
+  assert.deepEqual(rows, [['ada', 'jo@contoso.example:meeting', 5], ['ada', 'jo@contoso.example:outreach', 1], ['ada', 'jo@contoso.example:reply', 1]],
     'her outbound mail, the outside reply and the meeting each score once');
   assert.ok(g.calls.every((c) => c.endsWith('Bearer tok-ada')), 'every Google call uses Ada\'s own token');
   const [conn] = await ctx.connections();

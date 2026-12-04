@@ -63,12 +63,12 @@ test('legacy in-flight evidence migrates once, remains private until consumed, a
   assert.deepEqual(box.replies.map(r => r.ref).sort(), ['first','next','old']);
 });
 
-test('40 offered conversations share one candidate upsert; settlement runs once per prospect/stage', async t => {
+test('40 offered conversations share one candidate upsert; settlement runs once per party and stage', async t => {
   const {db} = await testStore(t);
   const {store,calls} = meter(db);
   const conversations = Array.from({length:40}, (_,i) => inbound('t'+i, 'ada', 'pat@acme.com', at));
   const receipt = await createOutreachPipeline({ store, now: () => new Date('2026-11-18T12:00:00Z') }).offer(conversations);
-  assert.deepEqual(receipt, { counted: 40, rejected: 0, waiting: 0 }, 'one reply per thread');
+  assert.deepEqual(receipt, { counted: 1, rejected: 39, waiting: 0 }, 'one reply per party');
   assert.equal(calls.filter(c => c.sql.startsWith('INSERT INTO outreach_candidates')).length,1);
   assert.equal(calls.filter(c => c.sql.includes('FROM outreach_candidates') && c.sql.includes('FOR UPDATE')).length,1);
 });

@@ -112,7 +112,7 @@ test('Gmail 429 does not prevent real Calendar meeting ingestion; failed model d
   const handlers=handlersFor(store,google);
   assert.ok((await handlers.gmail({player:'ada'})).retryAt, 'the unread mailbox is retried');
   assert.deepEqual(await handlers.calendar({player:'ada'}), {});
-  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),['acme.com:meeting']);
+  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),['pat@acme.com:meeting']);
 });
 
 test('failed thread fetch retains consumed cursor and durable staged evidence, then resumes without refetch', async () => {
@@ -146,7 +146,7 @@ test('403 safe quota reasons share cooldown with evidence lookups; checkpoint ex
   assert.equal(JSON.parse(await fresh.getState('gmail_mailbox:'+owner)).retryAt,undefined);
 });
 
-test('model failure leaves Gmail consumed, settles independent threads immediately, and retries delayed threads beyond watermark', async t => {
+test('model failure leaves Gmail consumed, holds a later reply to the same party behind the delayed one, and retries beyond watermark', async t => {
   const {store}=await testStore(t,'2026-11-18T12:00:00Z'), f=fixture();
   const google={...f.google,get:async (...args)=>{
     const u=new URL(args[2]);
@@ -161,13 +161,13 @@ test('model failure leaves Gmail consumed, settles independent threads immediate
   }}};
   const handlers=handlersFor(store,google,judge);
   assert.ok((await handlers.gmail({player:'ada'})).retryAt, 'the delayed thread asks for a retry');
-  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),['acme.com#late:reply'], 'the independent ready thread settles immediately without nested-tx failure');
+  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),[], 'the later reply to Pat waits behind the earlier one, so it cannot take the stage');
   assert.equal((await store.query('SELECT state FROM gmail_mailboxes')).rows[0].state.consumed,'100');
   await store.setState('outreach_synced_at:ada','2026-11-18T12:00:00Z');
   blocked=false;
-  assert.deepEqual(await handlers.outreach({}), {}, 'the delayed thread retries beyond the overlap watermark and also awards');
+  assert.deepEqual(await handlers.outreach({}), {}, 'the delayed thread retries beyond the overlap watermark and awards');
   const rows=(await store.query("SELECT entry_key, occurred_at FROM outreach WHERE prospect='acme.com' AND stage='reply' ORDER BY occurred_at")).rows;
-  assert.equal(rows.length,2, 'each distinct thread with acme.com scores its own reply');
+  assert.equal(rows.length,1, 'a reply counts once per party, for the earliest thread');
   assert.equal(new Date(rows[0].occurred_at).toISOString(),'2026-11-01T12:00:00.000Z');
 });
 
@@ -198,7 +198,7 @@ test('outbound outreach and inbound replies both score per thread, and v1 mailbo
     listEvents: async () => ({ items: [] }),
   };
   assert.deepEqual(await handlersFor(store, google, scriptedJudge()).gmail({ player: 'ada' }), {});
-  assert.deepEqual((await store.ledgerRows()).map((r) => r.ref).sort(), ['contoso.io#in1:reply', 'fabrikam.example#out1:outreach']);
+  assert.deepEqual((await store.ledgerRows()).map((r) => r.ref).sort(), ['buyer@fabrikam.example:outreach', 'founder@contoso.io:reply']);
 });
 
 test('a scoped pass does not wake an unrelated mailbox and reports checkpoint/cooldown status', async () => {
@@ -221,5 +221,5 @@ test('a stage never earns more than its own value: a reply thread about a signed
     meeting('m1','ada','jo@angel.example','2026-11-17T12:00:00Z'),
   ]);
   const rows=(await store.query("SELECT ref, points::float8 AS points FROM ledger WHERE kind='outreach' ORDER BY ref")).rows;
-  assert.deepEqual(rows,[{ref:'angel.example#t1:reply',points:1},{ref:'angel.example#t2:outreach',points:1},{ref:'angel.example:meeting',points:5}]);
+  assert.deepEqual(rows,[{ref:'jo@angel.example:meeting',points:5},{ref:'jo@angel.example:outreach',points:1},{ref:'jo@angel.example:reply',points:1}]);
 });
