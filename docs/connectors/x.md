@@ -32,8 +32,8 @@ Nothing is posted to X and no access to the player's account is requested: only 
 - Not counted: reposts, bare quote posts, replies to other people, and anything posted before the handle was linked
   (linking never imports history). Changing the handle starts again from that moment.
 - The AI judge screens every post (relevance gate) and scores it on the impact scale. Points are bucketed by the
-  rules in **Admin > Rules** (`social`): a relevant post is worth `post` (3 by default), a substantial launch or
-  backing announcement `launch` (5), a major evidenced launch or demo `substantial` (8).
+  rules in **Admin > Rules** (`social`): a relevant post is worth `post` (2 by default), and a substantial post (a
+  launch, a backing or customer announcement, or an evidenced demo) `substantial` (5).
 - At most `dailyCap` (2 by default) social posts score per player per company day, across X and LinkedIn together,
   oldest first. The company day turns at the week-close time.
 - The same content posted on X and LinkedIn scores once (exact text match after normalising links and case).

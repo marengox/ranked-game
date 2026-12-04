@@ -6,13 +6,13 @@ const when = (d) => new Date(d).toLocaleString(undefined, { day: 'numeric', mont
 // Point values most companies tune, grouped; the ladder (the LP curve and the ranks) lives behind "advanced".
 const GROUPS = [
   { key: 'outreach', title: 'Pipeline stages (fixed points)', description: 'The judge only decides whether a stage is valid; a valid one scores these points. An edit applies to awards settled after it, never to past ones.', fields: ['outreach', 'reply', 'meeting', 'qualified', 'deal'] },
-  { key: 'social', title: 'Social posts', fields: ['post', 'launch', 'substantial', 'dailyCap'], labels: { post: 'Qualifying post', launch: 'Substantial post', substantial: 'Exceptional post', dailyCap: 'Posts per game day' } },
+  { key: 'social', title: 'Social posts', fields: ['post', 'substantial', 'dailyCap'], labels: { post: 'Qualifying post', substantial: 'Substantial post', dailyCap: 'Posts per game day' } },
   { key: 'attendance', title: 'Attendance', fields: ['graceMinutes', 'late', 'absent'], labels: { graceMinutes: 'Grace (minutes)', late: 'Late (LP lost)', absent: 'Absent (LP lost)' } },
   { key: 'sizes', title: 'Pull request sizes (legacy buckets)', fields: ['none', 'S', 'M', 'L'] },
 ];
 const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days'], ['demotionBuffer', 'Demotion buffer (LP)']];
 const LADDER = [
-  ['scale', 'Curve scale s (LP)'], ['par', 'Curve width p (points)'], ['mmrHalfLife', 'MMR half-life (days)'], ['mmrWeight', 'MMR weight c (0 turns MMR off)'], ['Deal cooldown (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
+  ['scale', 'Curve scale s (LP)'], ['par', 'Curve width p (points)'], ['mmrHalfLife', 'MMR half-life (days)'], ['mmrWeight', 'MMR weight c (0 turns MMR off)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
 ];
 const words = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
 

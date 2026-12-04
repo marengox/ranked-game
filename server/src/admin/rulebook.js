@@ -61,7 +61,7 @@ export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT
     raid: num(rules.raid),
     placement: num(rules.placement),
     demotionBuffer: num(rules.demotionBuffer),
-    'social.post': num(rules.social.post), 'social.launch': num(rules.social.launch), 'social.substantial': num(rules.social.substantial),
+    'social.post': num(rules.social.post), 'social.substantial': num(rules.social.substantial),
     socialCap: `${(WORDS[cap] ?? num(cap)).toLowerCase()} post${cap === 1 ? '' : 's'}`,
     'attendance.graceMinutes': num(rules.attendance.graceMinutes), 'attendance.late': num(rules.attendance.late), 'attendance.absent': num(rules.attendance.absent),
     closeTime: clockTime(weekClose.time), closeDay: capital(weekClose.day),

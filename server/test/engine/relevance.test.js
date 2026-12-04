@@ -81,13 +81,13 @@ test('the gate prompt is picked per kind of event; the classifier reason reaches
 test('scorer uses typed scale, persists all gate answers and maps fixed points', async () => {
   const runner = fakeRunner({ score: () => ({ tier: 'major', rationale: 'Signed NDA' }) });
   const verdict = await createEvaluator({ runner, prompts, effort: 'high' }).evaluate({ kind: 'social', ref: 'synthetic', text: 'We signed an NDA with a customer.' });
-  assert.equal(verdict.points, 15); assert.equal(verdict.tier, 'major');
+  assert.equal(verdict.points, 20); assert.equal(verdict.tier, 'major');
   assert.deepEqual(verdict.gateAnswers.map((a) => a.name), ['real']);
   assert.deepEqual(runner.calls.map((c) => c.role), ['gate', 'score']);
   assert.deepEqual(runner.calls[1].schema, SCORE_SCHEMA());
   assert.match(runner.calls[1].prompt, /^\[impact-scorer\]/);
   assert.equal(verdict.gateModel, 'fake/gate-model'); assert.equal(verdict.scoreModel, 'fake/score-model'); assert.equal(verdict.scoreVersion, 'v-impact-scorer');
-  assert.deepEqual(IMPACT_TIERS.map((t) => t.points), [0, 1, 3, 5, 8, 15, 50]);
+  assert.deepEqual(IMPACT_TIERS.map((t) => t.points), [0, 2, 3, 5, 8, 20]);
   assert.equal(runner.calls[1].effort, 'high');
   assert.throws(() => createEvaluator({ prompts }), /needs a runner/);
   assert.throws(() => createEvaluator({ runner }), /needs prompts/);

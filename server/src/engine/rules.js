@@ -6,10 +6,12 @@ import { createHash } from 'node:crypto';
 import { registerSettings } from '../core/settings.js';
 
 export const DEFAULT_RULES = Object.freeze({
-  sizes: Object.freeze({ none: 0, S: 1, M: 3, L: 8 }),
+  // A PR's points by size, when the judge sizes it directly; the impact scorer's tiers (below) carry the same values.
+  sizes: Object.freeze({ none: 0, S: 3, M: 8, L: 20 }),
   // Shipped to a customer doubles the PR: the bonus equals the PR's size points.
   attendance: Object.freeze({ graceMinutes: 3, late: 3, absent: 10 }),
-  social: Object.freeze({ dailyCap: 2, post: 3, launch: 5, substantial: 8 }),
+  // A relevant social post scores post, a substantial one (a launch, an announcement, an evidenced demo) substantial.
+  social: Object.freeze({ dailyCap: 2, post: 2, substantial: 5 }),
   // The points table for pipeline stages: the judge only classifies a stage (valid or not), and a valid one scores these
   // points, read when its award is settled, so an edit never reprices past awards.
   outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
@@ -45,12 +47,11 @@ export const DEFAULT_RULES = Object.freeze({
 // table instead). The descriptions are given to the impact scorer.
 export const DEFAULT_IMPACT_TIERS = Object.freeze([
   { id: 'none', label: 'None', points: 0, description: 'No demonstrated impact.' },
-  { id: 'minimal', label: 'Minimal', points: 1, description: 'A small shipped change (S), outbound outreach, or an outside reply.' },
-  { id: 'small', label: 'Small', points: 3, description: 'A medium shipped change (M) or relevant personal social post.' },
-  { id: 'moderate', label: 'Moderate', points: 5, description: 'An attended or completed outside meeting, or substantial launch post.' },
-  { id: 'significant', label: 'Significant', points: 8, description: 'A large shipped change (L) or major evidenced launch/demo.' },
-  { id: 'major', label: 'Major', points: 15, description: 'A qualified opportunity or signed NDA.' },
-  { id: 'exceptional', label: 'Exceptional', points: 50, description: 'A signed deal.' },
+  { id: 'minimal', label: 'Minimal', points: 2, description: 'A relevant personal social post.' },
+  { id: 'small', label: 'Small', points: 3, description: 'A small shipped change (S).' },
+  { id: 'moderate', label: 'Moderate', points: 5, description: 'A substantial social post: a launch, a backing or customer announcement, or an evidenced demo.' },
+  { id: 'significant', label: 'Significant', points: 8, description: 'A medium shipped change (M): a real feature.' },
+  { id: 'major', label: 'Major', points: 20, description: 'A large shipped change (L): a big piece of work.' },
 ].map(Object.freeze));
 
 const deepFreeze = (value) => {
@@ -82,8 +83,8 @@ export const rulesVersion = () => createHash('sha256').update(JSON.stringify({ R
 // Who outreach with no other owner belongs to: the first player whose lane is outreach, else the first player.
 export const outreachOwner = () => (PLAYERS.find((p) => p.lane === 'outreach') ?? PLAYERS[0])?.id ?? null;
 
-// Legacy display buckets only; the ledger always carries the tier's actual points.
-export const impactSize = (points) => points >= 8 ? 'L' : points >= 2 ? 'M' : points >= 1 ? 'S' : 'none';
+// The size bucket a PR card shows for the points its tier carries; the ledger always carries the tier's actual points.
+export const impactSize = (points) => points >= RULES.sizes.L ? 'L' : points >= RULES.sizes.M ? 'M' : points > 0 ? 'S' : 'none';
 
 // Validation of the two settings.
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -97,7 +98,7 @@ export function checkRules(v) {
   if (!numbersIn(v.sizes, ['none', 'S', 'M', 'L'])) return 'sizes must give points for none, S, M and L';
   if (!numbersIn(v.outreach, ['outreach', 'reply', 'meeting', 'qualified', 'deal'])) return 'outreach must give points for every stage';
   if (!numbersIn(v.attendance, ['graceMinutes', 'late', 'absent'])) return 'attendance must give graceMinutes, late and absent';
-  if (!numbersIn(v.social, ['dailyCap', 'post', 'launch', 'substantial'])) return 'social must give dailyCap, post, launch and substantial';
+  if (!numbersIn(v.social, ['dailyCap', 'post', 'substantial'])) return 'social must give dailyCap, post and substantial';
   if (!Array.isArray(v.bands) || !v.bands.length || !v.bands.every(isNum) || v.bands.some((b, i) => i && b <= v.bands[i - 1])) return 'bands must be increasing numbers';
   if (!Array.isArray(v.ranks) || v.ranks.length !== v.bands.length + 1 || !v.ranks.every((r) => typeof r === 'string' && r.trim() && r.length <= 40)) return 'ranks must name one more rank than there are bands';
   return null;

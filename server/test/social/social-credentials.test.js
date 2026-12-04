@@ -64,7 +64,7 @@ test('a linked player\'s LinkedIn post becomes a scored social event in portabil
   const rows = await f.ledger();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].player, 'ada');
-  assert.equal(Number(rows[0].points), 3);
+  assert.equal(Number(rows[0].points), 2);
   const note = JSON.parse(rows[0].note);
   assert.equal(note.source, 'linkedin');
   assert.equal(note.title, 'Northwind shipped a new release');

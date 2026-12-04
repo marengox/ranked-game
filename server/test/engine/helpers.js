@@ -27,9 +27,9 @@ export const TEST_SETTINGS = {
   // 1.0 from the first day of Season 1: the tests run the median-gap model and MMR throughout.
   'engine.launchDay': '2026-10-10',
   'access.allowedDomains': ['northwind.example'],
-  // The suites pin the pre-1.0 points table, so their point assertions stay about stages, dedup and credit rather than
-  // the defaults (stage-points.test.js covers the defaults and the table itself).
-  'rules.scoring': { ...DEFAULT_RULES, outreach: { outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 } },
+  // The suites pin the pre-1.0 points table and PR sizes, so their point and LP assertions stay about stages, dedup,
+  // credit and the curve rather than the defaults (stage-points.test.js covers the defaults and the table itself).
+  'rules.scoring': { ...DEFAULT_RULES, outreach: { outreach: 1, reply: 1, meeting: 5, qualified: 15, deal: 50 }, sizes: { none: 0, S: 1, M: 3, L: 8 } },
 };
 export const TEST_SEASONS = [{ name: 'Season 1', start: '2026-10-16', end: '2026-12-31' }];
 

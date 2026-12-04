@@ -256,7 +256,7 @@ test('the company day turns at the week-close time (16:00 Pacific), not UTC midn
   assert.deepEqual(rows.map((r) => dayOf(r.event_at)), ['2026-11-18', '2026-11-18', '2026-11-19']);
 });
 
-test('scores are baseline 3 and bounded to 5/8; an invalid or incomplete verdict cannot award', async (t) => {
+test('scores are baseline 2 and bounded to 5; an invalid or incomplete verdict cannot award', async (t) => {
   const f = await setup(t);
   f.setRoute(() => xPage([tweet(1)]));
   for (const verdict of [{ points: 8 }, { relevant: true }, ruling({ scorePending: true }), ruling({ relevant: 'true' })]) {
@@ -264,9 +264,9 @@ test('scores are baseline 3 and bounded to 5/8; an invalid or incomplete verdict
     await f.sync();
     assert.equal((await f.ledger()).length, 0);
   }
-  f.setJudge({ evaluateEvent: async () => ruling({ tier: 'exceptional', points: 50 }) });
+  f.setJudge({ evaluateEvent: async () => ruling({ tier: 'major', points: 20 }) });
   await f.sync();
-  assert.equal(Number((await f.ledger())[0].points), 8);
+  assert.equal(Number((await f.ledger())[0].points), 5);
 });
 
 test('HTTP timeouts, partial errors and looping pagination fail closed without moving the watermark', async (t) => {
@@ -334,19 +334,19 @@ test('unlinking drops the source; relinking starts a new activation', async (t) 
   assert.equal((await f.ledger()).length, 0);
 });
 
-test('tiers map to 3, 5 and 8 points and the X window starts at activation', async (t) => {
+test('tiers map to 2 and 5 points and the X window starts at activation', async (t) => {
   const f = await setup(t);
   const values = [
-    { id: 1, at: '2026-11-18T01:00:00Z', until: NOW, tier: 'minimal', points: 1 },
+    { id: 1, at: '2026-11-18T01:00:00Z', until: NOW, tier: 'minimal', points: 2 },
     { id: 2, at: '2026-11-19T01:00:00Z', until: '2026-11-19T12:00:00Z', tier: 'moderate', points: 5 },
-    { id: 3, at: '2026-11-20T01:00:00Z', until: '2026-11-20T12:00:00Z', tier: 'significant', points: 8 },
+    { id: 3, at: '2026-11-20T01:00:00Z', until: '2026-11-20T12:00:00Z', tier: 'major', points: 20 },
   ];
   for (const value of values) {
     f.setRoute(() => xPage([tweet(value.id, `Original work ${value.id}`, value.at)]));
     f.setJudge({ evaluateEvent: async () => ruling({ tier: value.tier, points: value.points }) });
     await f.sync(value.until);
   }
-  assert.deepEqual((await f.ledger()).map((r) => Number(r.points)), [3, 5, 8]);
+  assert.deepEqual((await f.ledger()).map((r) => Number(r.points)), [2, 5, 5]);
   const calls = f.apiCalls();
   assert.equal(calls[0].url.searchParams.get('start_time'), '2026-11-18T00:00:00Z');
   assert.equal(calls[0].url.searchParams.get('end_time'), '2026-11-18T12:00:00Z');
@@ -476,12 +476,12 @@ test('real self-replies form one thread and de-duplicate its LinkedIn cross-post
 test('accepted and rejected social verdicts are recorded; the scored one carries its tier', async (t) => {
   const f = await setup(t);
   f.setRoute(() => xPage([tweet(1, 'Original Northwind post'), tweet(2, 'Unrelated personal chatter', '2026-11-18T02:00:00Z')]));
-  f.setJudge({ evaluateEvent: async (event) => ruling({ relevant: !event.text.includes('Unrelated'), tier: event.text.includes('Unrelated') ? 'none' : 'small', points: event.text.includes('Unrelated') ? 0 : 3 }) });
+  f.setJudge({ evaluateEvent: async (event) => ruling({ relevant: !event.text.includes('Unrelated'), tier: event.text.includes('Unrelated') ? 'none' : 'minimal', points: event.text.includes('Unrelated') ? 0 : 2 }) });
   await f.sync();
   const rows = (await f.store.query("SELECT * FROM verdicts WHERE kind = 'social' ORDER BY relevant")).rows;
   assert.equal(rows.length, 2);
   assert.deepEqual(rows.map((r) => r.relevant), [false, true]);
-  assert.equal(rows[1].points, 3);
+  assert.equal(rows[1].points, 2);
   assert.equal(rows[1].evidence.kind, 'social');
   assert.ok((await f.store.eventLabels()).tiers.has('social:' + rows[1].ref));
 });
