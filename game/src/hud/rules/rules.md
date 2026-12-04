@@ -64,10 +64,10 @@ The judge only decides whether a conversation counts and which stage it reached.
 | Stage | Points | What it is |
 | --- | --- | --- |
 | Outreach | 1 | A conversation you start with a customer, prospect, partner or candidate, by email or LinkedIn message, or one that gets an investor to a call |
-| Reply | 1 | A real two-way exchange with them, inbound or outbound: booking a call counts, and so does delivery mail with a customer |
-| Meeting | 5 | A real outside meeting took place |
+| Reply | 3 | A real two-way exchange with them, inbound or outbound: booking a call counts, and so does delivery mail with a customer |
+| Meeting | 8 | A real outside meeting took place |
 | Qualified | 15 | An NDA is signed, or a new customer folder appears on Google Drive |
-| Deal | 50 | A signed investment, contract, order form or LOI |
+| Deal | 40 | A signed investment, contract, order form or LOI |
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.
 
