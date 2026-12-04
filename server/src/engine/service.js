@@ -38,7 +38,10 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   let current = null;
   Object.defineProperty(handlers, 'reconcileKeys', { enumerable: false, value: () => current?.reconcileKeys() ?? [] });
   const request = (key, payload, options) => (processing ?? (idle ??= createProcessing({ store, game, handlers, now, log }))).request(key, payload, options);
-  const host = createConnectorHost({ db, keys, fetch, log, now, appUrl, store, judge: () => judge, request: async (...args) => { if (!current) await reloadConnectors(); return request(...args); } });
+  // A connector's wake (new awards landed) publishes at once: the LP update need not wait for the next poll.
+  const wake = () => { processing?.publish().catch((error) => log('ranked_publication_failed', { error: error.message })); };
+  const host = createConnectorHost({ db, keys, fetch, log, now, appUrl, store, judge: () => judge, wake,
+    request: async (...args) => { if (!current) await reloadConnectors(); return request(...args); } });
 
   function rebuildHandlers() {
     current = createSourceHandlers({ store, judge, connectors: [...connectors, ...host.adapters()], now, log });

@@ -128,7 +128,7 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     const since = last ? iso(Date.parse(last) - OFFER_OVERLAP_MS) : historyStart();
     const { conversations } = await feed.evidence({ conversations: since });
     const items = conversations.map((c) => ({ ...c, player: mine.player }));
-    const offer = pipeline ?? createOutreachPipeline({ store: ctx.store, judge: ctx.judge, now: ctx.now, log: ctx.log });
+    const offer = pipeline ?? createOutreachPipeline({ store: ctx.store, judge: ctx.judge, now: ctx.now, log: ctx.log, wake: ctx.wake });
     const receipt = await offer.offer(items);
     if (!failed) {
       await ctx.store.setState(key, iso(at));

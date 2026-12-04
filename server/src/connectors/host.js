@@ -7,14 +7,14 @@ import { enabledConnectors, loadConnectors } from './registry.js';
 import { buildContext } from './context.js';
 import { recordSuccess, recordError } from './status.js';
 
-export function createConnectorHost({ db, keys, fetch = globalThis.fetch, log = () => {}, now = () => new Date(), appUrl = '', store = null, judge = () => null, request = null }) {
+export function createConnectorHost({ db, keys, fetch = globalThis.fetch, log = () => {}, now = () => new Date(), appUrl = '', store = null, judge = () => null, request = null, wake = () => {} }) {
   let contexts = new Map(); // id -> ctx (enabled connectors only)
   let feeds = [];
   let stops = [];
   let jobsRunning = false;
   let loaded = false;
 
-  const options = (connector, settings) => ({ connector, db, keys, fetch, log, now, appUrl, store, judge, request, settings });
+  const options = (connector, settings) => ({ connector, db, keys, fetch, log, now, appUrl, store, judge, request, wake, settings });
 
   // Runs connector work and records the result on the connector's status.
   async function tracked(id, source, work) {
