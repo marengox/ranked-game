@@ -148,7 +148,7 @@ test('no points ever reach Slack, whatever is on the board', async (t) => {
   const day = (d, extra) => dayRow(d, { band: 1, lp: 50, ...extra });
   await pass(w, board());
   const b = withEvents([ev(1)], { openDay: '2026-11-18' });
-  for (const p of b.players) p.days = [day('2026-11-16'), day('2026-11-17', { band: 2, gain: 3, slip: -1, delta: 2 }), day('2026-11-18', { open: true })];
+  for (const p of b.players) p.days = [day('2026-11-16'), day('2026-11-17', { band: 2, gain: 3, close: -1, delta: 2 }), day('2026-11-18', { open: true })];
   b.players[0].band = 2;
   await pass(w, b);
   assert.ok(w.poster.sent.length >= 2);

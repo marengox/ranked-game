@@ -60,9 +60,8 @@ function weeksPane(st) {
     [gap[1], gap[0]],
     ['PLACE', `#${p.place}`],
     ['TODAY', !parts ? '–' : `<span class="${tone(parts.net)}">${M.signed(parts.net)}</span>`],
-    ['FROM TASKS TODAY', parts?.gain === null || !parts ? '–' : `<span class="up">${M.lpCell(parts.gain)}</span>`],
+    ['FROM TASKS TODAY', parts?.gain === null || !parts ? '–' : `<span class="${tone(parts.gain)}">${M.signed(parts.gain)}</span>`],
     ['PENALTIES TODAY', `<span class="${tone(last?.penalty ?? 0)}">${M.lpCell(last ? last.penalty ?? 0 : null)}</span>`],
-    ['SLIP TODAY', !parts || parts.slip === null ? '–' : placing ? 'NONE' : `<span class="dn">${M.signed(parts.slip)}</span>`],
     ['THIS WEEK', week.net === null ? '–' : `<span class="${tone(week.net)}">${M.signed(week.net)}</span>`],
     ['STATUS', placing ? 'PLACING' : p.atRisk ? 'AT RISK' : 'STEADY'],
   ];
@@ -70,7 +69,7 @@ function weeksPane(st) {
   const wk = day ? M.weekOfDay(day, b) : null;
   const lefts = [card('DAILY LP', `${p.days?.length ?? 0} DAYS · WEEK ${b.season.weekNumber} OF ${b.season.totalWeeks}`,
     `<div class="tl-chartbox">${dailyChartSvg(p, b, { selected: st.readout })}</div>
-     <div class="tl-legend"><span><i class="rating"></i>LP</span><span><i class="lane"></i>Tasks (a step up)</span><span><i class="decay"></i>Penalties (a step down)</span><span><i class="decay"></i>Slip (a slope down)</span><span><i class="raid"></i>Raid +${b.rules.raid}</span><span><i class="target"></i>Rank floors</span></div>
+     <div class="tl-legend"><span><i class="rating"></i>LP</span><span><i class="lane"></i>LP gained (a step up)</span><span><i class="decay"></i>LP lost (a step down)</span><span><i class="raid"></i>Raid +${b.rules.raid}</span><span><i class="target"></i>Rank floors</span></div>
      <div class="tl-readrow"><p class="tl-read" aria-live="polite">${day ? penaltyReadout(p, b, day) : ''}</p>
      <div class="tl-btns">${day ? `<button type="button" class="tl-btn" data-act="open-day" data-day="${esc(day)}" title="Open that day in the match history">THAT DAY'S TASKS</button>` : ''}${wk ? `<button type="button" class="tl-btn" data-act="open-week" data-week="${esc(wk)}" title="Open that week in the WORK tab">THAT WEEK'S WORK</button>` : ''}</div></div>`, 'wide')];
   const right = [card('THE NUMBERS', '', `<dl class="tl-stats">${stats.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`)];
@@ -83,24 +82,24 @@ const tone = (x) => (x > 0.05 ? 'up' : x < -0.05 ? 'dn' : '');
 // Initial render and chart interactions share one penalty-aware accounting formatter.
 export const penaltyReadout = dayReadout;
 
-// ---- MATCH HISTORY: tasks, penalties, slip and net, then the events with their signed LP ----
+// ---- MATCH HISTORY: tasks, the close line and net, then the events with their signed LP ----
 // The whole pane is one list that scrolls inside the fixed frame; the day the chart pointed at is marked.
 function historyPane(st) {
   const p = M.playerOf(st.board, st.player), b = st.board;
   const placing = Boolean(p.placing ?? p.days?.at(-1)?.placing);
   const days = M.matchDays(p, b);
   const row = (d) => {
-    const cells = d.gain === null ? ['<span class="dim">–</span>', '<span class="dim">–</span>'] : [`<span class="up">${M.lpCell(d.gain)}</span>`, d.placing ? '<span class="dim">PLACING</span>' : `<span class="dn">${M.signed(d.slip ?? 0)}</span>`];
+    const cells = d.gain === null ? ['<span class="dim">–</span>', '<span class="dim">–</span>'] : [`<span class="${tone(d.gain)}">${M.signed(d.gain)}</span>`, d.today ? '<span class="dim">AT CLOSE</span>' : `<span class="${tone(d.close ?? 0)}">${M.signed(d.close ?? 0)}</span>`];
     const tasks = d.events.map((e) => `<li><span class="what"><span class="k${e.kind === 'raid' ? ' raid' : ''}">${esc(UP(e.label))}</span><span class="t" title="${esc([e.title, M.SOURCES[e.source] ?? e.source, e.reason].filter(Boolean).join(' · '))}">${e.url ? link(e.url, e.title) : esc(e.title)}</span></span>${historyLp(e.lp)}</li>`).join('');
     const penalty = d.penalty < 0 ? `<li aria-label="Daily attendance penalties"><span class="what"><span class="k">PENALTIES</span><span class="t">Attendance total (included in net)</span></span>${historyLp(d.penalty)}</li>` : '';
     const raid = d.raid ? `<li><span class="what"><span class="k raid">RAID</span><span class="t">A month goal beaten, paid to the whole team</span></span><b class="up">+${M.f1(d.raid)}</b></li>` : '';
     const missingPenalty = d.penalty < 0 && !d.events.some((e) => e.kind === 'attendance') ? 'Earlier attendance penalties are not listed here.' : '';
-    const note = d.gain !== null && d.gain > 0.05 && !d.listed ? 'Earlier tasks are not listed here.' : d.events.length || (d.gain ?? 0) > 0.05 ? '' : 'No tasks.';
+    const note = d.gain !== null && !d.listed ? 'Earlier tasks are not listed here.' : d.events.length || Math.abs(d.gain ?? 0) > 0.05 ? '' : 'No tasks.';
     return `<article class="tl-day${d.today ? ' today' : ''}${st.focusDay === d.day ? ' focus' : ''}" data-day="${esc(d.day)}" role="listitem"><header><span class="d"><b>${esc(M.dayMonth(d.day).toUpperCase())}</b>${d.today ? '<em>TODAY</em>' : ''}</span>${cells[0]}${cells[1]}<span class="net ${tone(d.net)}">${M.signed(d.net ?? 0)}</span></header>${tasks || raid || penalty || note || missingPenalty ? `<ul>${penalty}${tasks}${raid}${missingPenalty ? `<li class="more"><span class="what"><span class="t">${esc(missingPenalty)}</span></span></li>` : ''}${note ? `<li class="more"><span class="what"><span class="t">${esc(note)}</span></span></li>` : ''}</ul>` : ''}</article>`;
   };
-  const head = '<div class="tl-histhead" aria-hidden="true"><span>DAY AND TASKS</span><span>FROM TASKS</span><span>SLIP</span><span>NET</span></div>';
+  const head = '<div class="tl-histhead" aria-hidden="true"><span>DAY AND TASKS</span><span>FROM TASKS</span><span>CLOSE</span><span>NET</span></div>';
   const body = days.length ? `<div class="tl-scroll tl-hist" role="list" aria-label="Match history">${head}${days.map(row).join('')}</div>` : none('No days yet.');
-  return `<section class="tl-card hist"><h3><span>MATCH HISTORY</span><small>${placing ? 'PLACING: NO SLIP YET' : 'NEWEST FIRST'}</small></h3>${body}</section>`;
+  return `<section class="tl-card hist"><h3><span>MATCH HISTORY</span><small>${placing ? 'PLACING · NEWEST FIRST' : 'NEWEST FIRST'}</small></h3>${body}</section>`;
 }
 
 // The history CSS colours all event amounts green; signed losses use the same theme's negative colour.

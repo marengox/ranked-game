@@ -24,7 +24,7 @@ export function sampleItems(theme) {
   const t = (key) => `${key}:${theme}`;
   const player = (p, extra = {}) => ({ ...p, ...extra });
   const rank = itemView('gilded-aegis'), legendary = itemView(theme === 'haunted' ? 'soulreaper' : theme === 'glacier' ? 'winters-heart' : theme === 'meadow' ? 'verdant-wings' : 'mountain-heart');
-  const day = (p, place, lp, gain, slip, extra = {}) => ({ ...p, place, lp, gain, slip, delta: Math.round((gain + slip) * 100) / 100, raid: 0, rankName: 'Gold', from: null, rankUp: false, ...extra });
+  const day = (p, place, lp, gain, close, extra = {}) => ({ ...p, place, lp, gain, close, delta: Math.round((gain + close) * 100) / 100, raid: 0, rankName: 'Gold', from: null, rankUp: false, ...extra });
   const bossView = { id: second.id, name: second.name };
   return {
     'event-pr-L': { ...ev(1, cleo, { kind: 'pr', ref: 'northwind/app#412', size: 'L', title: 'Rebuild the sync engine <fast> & safe', lp: 6.7 }), key: t('event:cleo:northwind/app#412') },

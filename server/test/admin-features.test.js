@@ -178,7 +178,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   const scoring = { ...r.data.scoring, raid: 120, placement: 10 };
   // Invalid values are refused with the validator's reason.
   assert.match((await admin.put('/api/admin/rules', { tiers: tiers.filter((x) => x.id !== 'none') })).data.error.fields['rules.tiers'], /'none'/);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, formMin: 3 } })).data.error.fields['rules.scoring'], /formMin/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, par: 0 } })).data.error.fields['rules.scoring'], /par/);
   assert.match((await admin.put('/api/admin/rules', { other: 1 })).data.error.fields.other, /not part/);
   // The preview renders a draft without saving it.
   r = await admin.post('/api/admin/rules/preview', { tiers });

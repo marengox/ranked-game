@@ -18,8 +18,8 @@ const boardEvent = ({ at, kind, ref, title, url, lp }) => ({ at, kind, ref, titl
 const player = {
   ...fixture.board.players[0], weeks: [], rating: 90.4, placing: false,
   days: [
-    { day: '2026-12-14', lp: 100, gain: 0, slip: 0, penalty: 0, delta: 0, change: 0, band: 1 },
-    { day, lp: 90.4, gain: 4.2, slip: -2, penalty: -11.8, delta: -9.6, change: -9.6, raid: 0, band: 1 },
+    { day: '2026-12-14', lp: 100, gain: 0, close: 0, penalty: 0, delta: 0, change: 0, band: 1 },
+    { day, lp: 90.4, gain: 4.2, close: -2, penalty: -11.8, delta: -9.6, change: -9.6, raid: 0, band: 1 },
   ],
   events: [absent, late, social].map(boardEvent),
 };
@@ -56,13 +56,13 @@ test('LP lookup uses actual LP and same-kind refs, never nominal penalties or un
   assert.equal(M.lpOfItem({}, { kind: 'attendance', penalty: -10, points: 0 }), null);
 });
 
-test('weekly accounting separates positive task gains, penalties, slip and raids without double-counting', () => {
+test('weekly accounting separates task lines, penalties, the close line and raids without double-counting', () => {
   const w = M.weekLp(player, board, week);
   assert.equal(w.gain, 4.2);
   assert.equal(w.penalty, -11.8);
-  assert.equal(w.slip, -2);
-  assert.ok(Math.abs(w.net - (w.gain + w.penalty + w.slip + w.raid)) < 1e-9);
-  assert.match(M.weekSummary(player, board, week).text, /\+4.2 from tasks · −2.0 slip · −11.8 penalties · net −9.6 so far/);
+  assert.equal(w.close, -2);
+  assert.ok(Math.abs(w.net - (w.gain + w.penalty + w.close + w.raid)) < 1e-9);
+  assert.match(M.weekSummary(player, board, week).text, /\+4.2 from tasks · −2.0 at the close · −11.8 penalties · net −9.6 so far/);
   const raided = { ...player, days: [{ ...player.days[1], raid: 110, change: 100.4 }] };
   assert.match(M.weekSummary(raided, board, week).text, /−11.8 penalties · raid \+110 · net \+100.4/);
   const legacy = { ...player, days: player.days.map(({ penalty, ...d }) => d) };
@@ -93,12 +93,12 @@ test('match history preserves negative events and keeps gain and penalties separ
 test('the LP path steps down for attendance and up for social when both totals are covered', () => {
   const path = lpPath(player.days, player.events);
   const steps = path.slice(1).map((p, i) => [path[i], p]).filter(([a, b]) => a[0] === b[0]).map(([a, b]) => b[1] - a[1]);
-  assert.equal(steps.length, 3);
-  for (const [i, lp] of [4.2, -1.8, -10].entries()) assert.ok(Math.abs(steps[i] - lp) < 1e-9);
+  assert.equal(steps.length, 4, 'three events, then the close line');
+  for (const [i, lp] of [4.2, -1.8, -10, -2].entries()) assert.ok(Math.abs(steps[i] - lp) < 1e-9);
   assert.deepEqual(path.at(-1), [1, 90.4]);
   const partial = lpPath(player.days, [social, late]);
   assert.deepEqual(partial, [[0, 100], [1, 90.4]], 'a partial penalty list must not draw misleading steps');
-  const floored = lpPath([{ day: '2026-12-14', lp: 1.8 }, { day, lp: 0, gain: 0, slip: 0, penalty: -1.8 }], [late]);
+  const floored = lpPath([{ day: '2026-12-14', lp: 1.8 }, { day, lp: 0, gain: 0, close: 0, penalty: -1.8 }], [late]);
   assert.ok(floored.every(([, lp]) => lp >= 0));
   assert.deepEqual(floored.at(-1), [1, 0]);
 });
@@ -139,10 +139,10 @@ test('new tables escape all evidence and reject unsafe links without introducing
   }
 });
 
-test('daily accounting and the selected day readout show penalties separately from tasks and slip', () => {
+test('daily accounting and the selected day readout show penalties separately from tasks and the close line', () => {
   const html = frame(state({ tab: 'weeks' })).replace(/\u00a0/g, ' ');
   assert.match(html, /PENALTIES TODAY<\/dt><dd><span class="dn">−11.8<\/span>/);
-  assert.match(html, /\+4.2 from tasks · −2.0 slip · −11.8 penalties · net −9.6/);
+  assert.match(html, /\+4.2 from tasks · −2.0 at the close · −11.8 penalties · net −9.6/);
   assert.doesNotMatch(html, /FROM TASKS TODAY<\/dt><dd><span class="up">−/);
 });
 
@@ -151,8 +151,8 @@ test('the exported penalty-aware readout handles any selected day, placement and
   assert.match(text, /−11.8 penalties · net −9.6/);
   assert.doesNotMatch(penaltyReadout(player, board, '2026-12-14'), /penalt/);
   assert.equal(penaltyReadout(player, board, '2026-12-01'), '');
-  const p = { ...player, days: [{ ...player.days[1], placing: true, slip: 0, raid: 110, change: 102.4 }] };
-  assert.match(penaltyReadout(p, board, day).replace(/\u00a0/g, ' '), /no slip while placing · −11.8 penalties · raid \+110 · net \+102.4/);
+  const p = { ...player, days: [{ ...player.days[1], placing: true, close: 0, raid: 110, change: 102.4 }] };
+  assert.match(penaltyReadout(p, board, day).replace(/\u00a0/g, ' '), /±0.0 at the close · −11.8 penalties · raid \+110 · net \+102.4/);
 });
 
 test('history shows penalty totals, negative event styling, evidence links and no false positive-task summary', () => {

@@ -63,46 +63,50 @@ test('eventCards: today\'s unseen events, mine first, only LP; older events are 
 
 const rows = [
   { day: '2026-12-13', lp: 100 },
-  { day: '2026-12-14', lp: 100, gain: 0, slip: -12 },
-  { day: T, lp: 100 + 6.7 + 5 - 12, gain: 11.7, slip: -12 }, // a full day: 6.7 + 5 earned, 12 slipped
+  { day: '2026-12-14', lp: 100, gain: 0, close: 0 },
+  { day: T, lp: 100 + 6.7 + 5 - 12, gain: 11.7, close: -12 }, // a full day: 6.7 + 5 on the events, then 12 back at the close
 ];
-test('lpPath: the slip is a slope, each event a step, the day ends on its LP; a day whose events do not add up is a straight line', () => {
+test('lpPath: flat between lines, a step at each event and at the close, the day ends on its LP; a day whose events do not add up is a straight line', () => {
   const events = [ev(10, 6.7), ev(14, 5)]; // 10:00 and 14:00 PT of the game day that opened at 16:00 the day before
   const path = lpPath(rows, events, { offset: 10 });
   assert.deepEqual(path.slice(0, 2), [[10, 100], [11, 100]], 'a quiet day with no events: a straight line from the day before');
   const day = path.filter(([x]) => x > 11 && x <= 12);
   assert.equal(path.at(-1)[0], 12); assert.ok(Math.abs(path.at(-1)[1] - 99.7) < 1e-9, 'ends on the day\'s LP');
-  const steps = day.map((p, i) => [day[i - 1], p]).filter(([a, b]) => a && a[0] === b[0]);
-  assert.equal(steps.length, 2, 'two steps');
-  assert.ok(steps.every(([a, b]) => b[1] > a[1]), 'each step goes up');
+  const steps = day.map((p, i) => [i ? day[i - 1] : [11, 100], p]).filter(([a, b]) => a[0] === b[0] && a[1] !== b[1]);
+  assert.equal(steps.length, 3, 'two events and the close');
   assert.ok(Math.abs(steps[0][1][1] - steps[0][0][1] - 6.7) < 1e-9 && Math.abs(steps[1][1][1] - steps[1][0][1] - 5) < 1e-9, 'by the event\'s LP');
+  assert.ok(Math.abs(steps[2][1][1] - steps[2][0][1] + 12) < 1e-9 && steps[2][0][0] === 12, 'the close line, at the cutoff');
   for (let i = 1; i < path.length; i++) assert.ok(path[i][0] >= path[i - 1][0], 'x never goes back');
-  // 10:00 PT is 18 h after the 16:00 close: 75% through the day, so the slip so far is 9 and the step starts from 100 - 9 = 91
+  // 10:00 PT is 18 h after the 16:00 close: the line is flat until then, so the first step starts from the day before's 100
   const first = day.find((p) => Math.abs(p[0] - (11 + 18 / 24)) < 1e-9);
-  assert.ok(Math.abs(first[1] - 91) < 1e-9, String(first));
-  // events that do not make up the day's gain (only recent ones listed): joined straight
+  assert.equal(first[1], 100, String(first));
+  // a step can go down: an event line that lost LP
+  const down = lpPath([{ day: '2026-12-14', lp: 10 }, { day: T, lp: 7, gain: -3, close: 0 }], [ev(10, -3)], {});
+  assert.deepEqual(down.filter(([x]) => x === 18 / 24).map(([, v]) => v), [10, 7]);
+  // events that do not make up the day's lines (only recent ones listed): joined straight
   const partial = lpPath(rows, [ev(14, 5)], { offset: 10 });
   assert.deepEqual(partial.slice(-2), [[11, 100], [12, 99.7]]);
   // an unfinished day ends at "now", not at its close
   const now = lpPath(rows, events, { offset: 10, until: `${T}T20:00:00Z` }); // 12:00 PT: 20 of 24 hours
   assert.ok(Math.abs(now.at(-1)[0] - (11 + 20 / 24)) < 1e-9);
   // the line never goes below 0
-  const low = lpPath([{ day: '2026-12-14', lp: 2 }, { day: T, lp: 0, gain: 0, slip: -12 }], [], {});
+  const low = lpPath([{ day: '2026-12-14', lp: 2 }, { day: T, lp: 0, gain: -2, close: 0 }], [ev(10, -5)], {});
   assert.ok(low.every(([, v]) => v >= 0));
 });
 
-test('matchDays: newest first, each day\'s tasks, slip and net with its events; days without a list say so', () => {
-  const player = { days: rows.map((r) => ({ ...r, change: r.gain === undefined ? 0 : r.gain + r.slip })), events: [ev(10, 6.7), ev(14, 5)] };
+test('matchDays: newest first, each day\'s event lines, close line and net with its events; days without a list say so', () => {
+  const player = { days: rows.map((r) => ({ ...r, change: r.gain === undefined ? 0 : r.gain + r.close })), events: [ev(10, 6.7), ev(14, 5)] };
   const days = matchDays(player, { openDay: T });
   assert.deepEqual(days.map((d) => d.day), [T, '2026-12-14', '2026-12-13']);
   const today = days[0];
   assert.equal(today.today, true);
-  assert.equal(today.gain, 11.7); assert.equal(today.slip, -12); assert.ok(Math.abs(today.net + 0.3) < 1e-9);
+  assert.equal(today.gain, 11.7); assert.equal(today.close, -12); assert.ok(Math.abs(today.net + 0.3) < 1e-9);
+  assert.ok(!('slip' in today), 'no slip line');
   assert.deepEqual(today.events.map((e) => [e.label, e.title, e.lp]), [['L PR', 'PR 14', 5], ['L PR', 'PR 10', 6.7]], 'newest first');
   assert.equal(today.listed, true);
-  assert.equal(days[1].gain, 0); assert.equal(days[1].listed, true, 'a day that earned nothing has nothing to list');
-  assert.equal(days[2].gain, null, 'the first day has no Model F fields');
-  assert.equal(matchDays({ ...player, events: [] }, { openDay: T })[0].listed, false, 'earned LP but no events on the board');
+  assert.equal(days[1].gain, 0); assert.equal(days[1].listed, true, 'a day with no lines has nothing to list');
+  assert.equal(days[2].gain, null, 'the first day has no lines');
+  assert.equal(matchDays({ ...player, events: [] }, { openDay: T })[0].listed, false, 'event lines but no events on the board');
   assert.deepEqual([signed(-0.04), signed(0), signed(6.74), signed(-1), signed(2)], ['±0.0', '±0.0', '+6.7', '−1.0', '+2.0'], 'one decimal, always');
 });
 
@@ -114,20 +118,18 @@ test('kindLabel on the backend\'s own events: kind "pr" + size, kind "outreach" 
   assert.equal(kindLabel({ kind: 'override', size: 'M' }), 'M PR');
 });
 
-test('lpPath: a raid win steps up at the close; the open day ends where the slip so far puts it (no clock needed)', () => {
+test('lpPath: the close line and then a raid win step at the close; the open day ends at its latest event (no clock needed)', () => {
   const days = [
     { day: '2026-12-10', lp: 100 },
-    { day: '2026-12-11', lp: 100 - 12 + 110, gain: 0, slip: -12, delta: -12, raid: 110 },
-    { day: '2026-12-12', lp: 198 - 3, gain: 0, slip: -3, delta: -3, raid: 0, open: true }, // a quarter of the day's 12 slip
+    { day: '2026-12-11', lp: 100 - 12 + 110, gain: 0, close: -12, delta: -12, raid: 110 },
+    { day: '2026-12-12', lp: 198, gain: 0, close: 0, delta: 0, raid: 0, open: true },
   ];
   const path = lpPath(days, [], { offset: 0 });
-  assert.deepEqual(path.filter((p) => p[0] === 1).map((p) => p[1]), [88, 198], 'the day ends on 88, then the raid steps it to 198');
-  assert.deepEqual(path.at(-1), [1.25, 195], 'the open day: slip 3 of 12 is a quarter of the day');
-  // an event inside that quarter (18:00 PT the evening before is 2 h into the day) lands before the end, on the whole day's rate
-  const open = { ...days[2], gain: 2, lp: 198 + 2 - 3 };
+  assert.deepEqual(path.filter((p) => p[0] === 1).map((p) => p[1]), [88, 198], 'the close takes the day to 88, then the raid steps it to 198');
+  assert.deepEqual(path.at(-1), [2, 198], 'an open day with nothing yet: flat');
+  // an event 2 h into the open day (18:00 PT the evening before) is where the open day ends
+  const open = { ...days[2], gain: 2, delta: 2, lp: 200 };
   const withEvent = lpPath([days[0], days[1], open], [{ at: '2026-12-12T02:00:00Z', kind: 'pr', size: 'M', ref: 'x#1', lp: 2 }], { offset: 0 });
-  const step = withEvent.filter((p) => p[0] === 1 + 2 / 24).map((p) => p[1]);
-  assert.equal(step.length, 2);
-  assert.ok(Math.abs(step[0] - (198 - 12 * (2 / 24))) < 1e-9 && Math.abs(step[1] - step[0] - 2) < 1e-9);
-  assert.deepEqual(withEvent.at(-1), [1.25, 197]);
+  assert.deepEqual(withEvent.filter((p) => p[0] === 1 + 2 / 24).map((p) => p[1]), [198, 200]);
+  assert.deepEqual(withEvent.at(-1), [1 + 2 / 24, 200]);
 });

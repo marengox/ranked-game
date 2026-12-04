@@ -26,10 +26,10 @@ registerSettings({
 
 export async function readPlayers(q, { all = false } = {}) {
   const { rows } = await q.query(
-    `SELECT p.id, p.name, p.lane, p.active, p.user_id, p.identities, u.email
+    `SELECT p.id, p.name, p.lane, p.active, p.active_from::text AS active_from, p.active_until::text AS active_until, p.user_id, p.identities, u.email
        FROM players p LEFT JOIN users u ON u.id = p.user_id
       ${all ? '' : 'WHERE p.active'} ORDER BY p.position, p.created_at, p.id`);
-  return rows.map((r) => ({ id: r.id, name: r.name, lane: r.lane, active: r.active, userId: r.user_id, email: r.email ?? null, identities: r.identities ?? {} }));
+  return rows.map((r) => ({ id: r.id, name: r.name, lane: r.lane, active: r.active, activeFrom: r.active_from ?? null, activeUntil: r.active_until ?? null, userId: r.user_id, email: r.email ?? null, identities: r.identities ?? {} }));
 }
 
 export async function readSeasons(q) {

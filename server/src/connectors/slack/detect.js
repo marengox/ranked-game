@@ -126,11 +126,12 @@ function dailyItem(board, now) {
     const was = rankOfBand(board, before ? before.band : 0);
     const changed = rankOfBand(board, d.band) !== was;
     return {
-      id: p.id, name: p.name, place: p.place, lp: d.lp, gain: round2(d.gain), slip: round2(d.slip), penalty: round2(d.penalty ?? 0), delta: round2(d.delta), raid: d.raid ?? 0,
+      id: p.id, name: p.name, place: p.place, lp: d.lp, gain: round2(d.gain), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), delta: round2(d.delta), raid: d.raid ?? 0,
       rankName, from: changed ? was : null, rankUp: d.band > (before ? before.band : 0),
     };
   }).sort((a, b) => a.place - b.place);
-  const moved = players.some((p) => p.gain > 0 || p.penalty < 0 || p.raid > 0 || p.from);
+  // A close line alone is not news: it only squares a day in which someone else did something.
+  const moved = players.some((p) => p.gain !== 0 || p.penalty < 0 || p.raid > 0 || p.from);
   if (!moved) return null;
   const best = Math.max(...players.map((p) => p.gain));
   return {

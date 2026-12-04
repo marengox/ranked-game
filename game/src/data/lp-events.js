@@ -1,12 +1,14 @@
-// Model F's player-facing pieces, from the board's per-player `events` (newest first: { at, kind, ref, title?, lp }) and day rows
-// ({ day, lp, band, change, gain, penalty, slip, placing }). Pure: no DOM, runs in node. Points never appear here, only LP.
+// The LP model's player-facing pieces, from the board's per-player `events` (newest first: { at, kind, ref, title?, lp }) and day rows
+// ({ day, lp, band, change, gain, close, penalty, placing }). Pure: no DOM, runs in node. Points never appear here, only LP.
+// LP moves only in lines: one on each of the player's events (up or down, against the team's median at that moment) and one close line
+// at the day's cutoff.
 //   gameDayOf(at)         the game day (16:00 PT to 16:00 PT, named by the day it closes) an instant belongs to
-//   dayFraction(at)       how far through its game day an instant is, 0..1 (slip is pro rata over the day)
+//   dayFraction(at)       how far through its game day an instant is, 0..1
 //   kindLabel(event)      "L PR", "Meeting", "Deal" ...
 //   eventCards(...)       the events to flash after a refresh: new to this device, of the open game day
-//   lpPath(rows, events)  a player's LP as a line: the slip as a slope, each positive or negative event as a step
-//   matchDays(player)     the match history: per day the event LP, the slip, the net and the events, newest first
-// Boards from before Model F carry no events or gain/slip: everything below then degrades to the plain day-by-day line.
+//   lpPath(rows, events)  a player's LP as a line: flat between lines, a step at each event and at the close
+//   matchDays(player)     the match history: per day the event lines, the close line, the net and the events, newest first
+// Boards without event lines carry no events or gain/close: everything below then degrades to the plain day-by-day line.
 
 export const f1 = (x) => (Math.round(Number(x) * 10) / 10).toString();
 // A signed LP figure with one decimal, always: +6.7, −1.0, ±0.0 (under 0.05 is nothing).
@@ -89,43 +91,35 @@ export function eventCards(board, seen = new Set(), { me = null, force = false, 
 // ---- the line ----
 // rows: the player's day rows in order; offset: the day index of rows[0] on the chart's axis; events: the player's events.
 // -> [[x, lp], ...] with x in chart days: day j's close is at x = offset + j, and the day before it ran from x - 1. Within a day the
-// line slopes down at the day's slip and steps up at each event, ending on the day's own LP (a raid win steps up at the close). A day whose
-// events do not cover its gain and penalties (the list only holds the latest) is drawn straight from the day before. The open day (row.open) ends
-// at "now": `until` (an ISO instant) when the board has one, else how far the slip got against the day before's.
+// line is flat and steps at each event (up or down), then at the close by the close line and a raid win, ending on the day's own LP. A
+// day whose events do not add up to its event lines and penalties (the list only holds the latest) is drawn straight from the day before.
+// The open day (row.open) ends at "now": `until` (an ISO instant) when the board has one, else its latest event.
 export function lpPath(rows, events = [], { offset = 0, until = null } = {}) {
   const byDay = new Map();
   for (const e of events) { const d = gameDayOf(e.at); if (d) (byDay.get(d) ?? byDay.set(d, []).get(d)).push(e); }
   const path = [];
   const put = (x, lp) => { const last = path.at(-1); if (!last || last[0] !== x || last[1] !== lp) path.push([x, lp]); };
-  const sum = (list, part) => list.reduce((s, e) => s + part(Number(e.lp)), 0);
   rows.forEach((row, j) => {
     const x1 = offset + j;
     if (!Number.isFinite(row.lp)) return;
     if (j === 0) { put(x1, row.lp); return; }
-    const prevRow = rows[j - 1], prev = prevRow.lp, x0 = x1 - 1;
+    const prev = rows[j - 1].lp, x0 = x1 - 1;
     const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)));
     const raid = Number(row.raid) > 0 ? Number(row.raid) : 0;
     const isOpen = row.open === true || (j === rows.length - 1 && until && gameDayOf(until) === row.day);
-    // how far through the day the row's LP is as of, and the slip over the whole day
-    let end = 1, rate = Number.isFinite(row.slip) ? row.slip : 0;
-    if (isOpen) {
-      if (until && gameDayOf(until) === row.day) end = dayFraction(until);
-      else if (prevRow.slip < 0 && row.slip <= 0) end = Math.min(1, Math.max(0.02, row.slip / prevRow.slip));
-      else if (own.length) end = Math.max(...own.map((e) => dayFraction(e.at)));
-      if (prevRow.slip < 0) rate = prevRow.slip;
-    }
+    let end = 1;
+    if (isOpen) end = until && gameDayOf(until) === row.day ? dayFraction(until) : own.length ? Math.max(...own.map((e) => dayFraction(e.at))) : 1;
     const slack = 0.06 + 0.05 * own.length; // each event's LP is rounded on its own
-    const covered = Number.isFinite(row.gain) && own.length
-      && Math.abs(sum(own, (lp) => Math.max(0, lp)) - row.gain) < slack
-      && Math.abs(sum(own, (lp) => Math.min(0, lp)) - (row.penalty ?? 0)) < slack;
+    const lines = (Number(row.gain) || 0) + (Number(row.penalty) || 0);
+    const covered = Number.isFinite(row.gain) && own.length && Math.abs(own.reduce((s, e) => s + Number(e.lp), 0) - lines) < slack;
     put(x0, prev);
     if (covered) {
-      let banked = 0;
+      let lp = prev;
       for (const e of own) {
-        const f = Math.min(end, dayFraction(e.at)), before = Math.max(0, prev + banked + rate * f);
-        banked += Number(e.lp);
-        put(x0 + f, before); put(x0 + f, Math.max(0, prev + banked + rate * f));
+        const f = Math.min(end, dayFraction(e.at));
+        put(x0 + f, lp); lp = Math.max(0, lp + Number(e.lp)); put(x0 + f, lp);
       }
+      put(x0 + end, lp);
     }
     if (raid) put(x0 + end, row.lp - raid);
     put(x0 + end, row.lp);
@@ -134,22 +128,23 @@ export function lpPath(rows, events = [], { offset = 0, until = null } = {}) {
 }
 
 // ---- the match history ----
-// Newest first: { day, gain, penalty, slip, net, raid, lp, band, placing, events: [{ at, kind, label, title, lp }], listed, today } per day.
-// gain / slip are null on a board without Model F's fields; `listed` is false when the day's events are not (all) on the board;
-// net is the day's change with a raid win (delta + raid).
+// Newest first: { day, gain, penalty, close, net, raid, lp, band, placing, events: [{ at, kind, label, title, lp }], listed, today } per day.
+// gain (the event lines) / close (the close line) are null on a board without them; `listed` is false when the day's events are not (all)
+// on the board; net is the day's change with a raid win (delta + raid).
 export function matchDays(player, board = null) {
   const byDay = new Map();
   for (const e of player.events ?? []) { const d = gameDayOf(e.at); if (d) (byDay.get(d) ?? byDay.set(d, []).get(d)).push(e); }
   const rows = player.days ?? [];
   return rows.map((row, j) => {
     const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    const gain = Number.isFinite(row.gain) ? row.gain : null, slip = Number.isFinite(row.slip) ? row.slip : null;
+    const gain = Number.isFinite(row.gain) ? row.gain : null, close = Number.isFinite(row.close) ? row.close : null;
     const penalty = Number.isFinite(row.penalty) ? row.penalty : 0;
     const raid = Number(row.raid) > 0 ? Number(row.raid) : 0;
     const net = Number.isFinite(row.change) ? row.change : Number.isFinite(row.delta) ? row.delta + raid : j > 0 ? row.lp - rows[j - 1].lp : null;
-    const listed = gain === null ? own.length > 0 : own.some((e) => Number(e.lp) > 0) || Math.abs(gain) < 0.05;
+    const work = own.filter((e) => String(e.kind ?? '').toLowerCase() !== 'attendance');
+    const listed = gain === null ? own.length > 0 : Math.abs(work.reduce((s, e) => s + Number(e.lp), 0) - gain) < 0.06 + 0.05 * work.length;
     return {
-      day: row.day, gain, penalty, slip, net, raid, lp: row.lp, band: row.band, placing: Boolean(row.placing),
+      day: row.day, gain, penalty, close, net, raid, lp: row.lp, band: row.band, placing: Boolean(row.placing),
       events: own.map((e) => ({ at: e.at, kind: e.kind, label: kindLabel(e), title: eventTitle(e), lp: Number(e.lp), url: e.url, source: e.source, reason: e.reason })), listed,
       today: board ? row.day === board.openDay : row.open === true,
     };

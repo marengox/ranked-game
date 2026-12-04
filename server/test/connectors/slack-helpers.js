@@ -2,7 +2,7 @@
 import { RULES } from '../../src/engine/rules.js';
 
 export const RULES_VIEW = { ranks: [...RULES.ranks], bands: [...RULES.bands], raid: RULES.raid };
-export const dayRow = (day, extra = {}) => ({ day, season: 1, lp: 0, band: 0, gain: 0, slip: 0, delta: 0, raid: 0, placing: false, open: false, ...extra });
+export const dayRow = (day, extra = {}) => ({ day, season: 1, lp: 0, band: 0, gain: 0, close: 0, delta: 0, raid: 0, placing: false, open: false, ...extra });
 // The sentinels below must never reach a message: points are hidden.
 export const POINTS = { score: 7777.5, openScore: 4242.25 };
 

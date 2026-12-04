@@ -1,5 +1,5 @@
-// Pure scoring (F + MMR): a player's scored events in, LP and ranks out. No I/O here. The rules are in rules.js and
-// explained in the design notes.
+// Pure scoring (PvP): the roster's scored events in, every player's LP and ranks out. No I/O here. The rules are in
+// rules.js and explained in the rulebook.
 import { RULES } from './rules.js';
 import { addDays, closeInstant, dayOf, daysBetween } from './weeks.js';
 
@@ -10,106 +10,137 @@ export function bandIndex(lp, rules = RULES) {
 }
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
-const clamp = (x, low, high) => Math.max(low, Math.min(high, x));
 
-// The LP one event pays before form: its marginal share of the day's curve. before / after are the player's points in the
-// game day before and after the event. Never negative while after >= before.
-export const eventGain = (before, after, rules = RULES) => rules.scale * (Math.log(1 + after / rules.par) - Math.log(1 + before / rules.par));
-// The background slip of a whole day, as a positive number of LP, at a hidden MMR.
-export const slipPerDay = (mmr, rules = RULES) => rules.scale * Math.log(1 + rules.margin * mmr / rules.par);
-// The LP a hidden MMR deserves (the rank target). Hidden: never shown to players.
-export const rankTarget = (mmr, rules = RULES) => rules.targetScale * Math.log(1 + mmr / rules.par);
-// How much a task's LP is multiplied: above 1 while LP is under the target, below 1 while above it. Hidden. During
-// placement there is no MMR yet (null) and the form is 1.
-export const formOf = (lp, mmr, rules = RULES) => (mmr == null ? 1 : clamp(1 + (rankTarget(mmr, rules) - lp) / rules.formSpan, rules.formMin, rules.formMax));
-// One day of the MMR: an exponential moving average of the day's points with a half-life of mmrHalfLife days.
-export const nextMmr = (mmr, points, rules = RULES) => mmr + (1 - Math.exp(-Math.LN2 / rules.mmrHalfLife)) * (points - mmr);
+// The curve: what a gap (a player's points today minus the median) is worth in LP. Symmetric and logarithmic, so one
+// enormous day or one bad day cannot swing LP without limit. s (scale) and p (par) are the admin's.
+export const curve = (gap, rules = RULES) => rules.scale * Math.sign(gap) * Math.log(1 + Math.abs(gap) / rules.par);
 
-// events: [{ at, points, ...anything }] one player's scored events across seasons (a Date, a timestamp or an ISO string
-// for `at`; any order). points is what the item is worth: hidden, an input only. Everyone is scored the same, whatever
-// the kind of work. A game day runs from the week-close time to the same time the next day, named by the date it closes on, weekends
-// included. An event counts toward the game day of its `at`.
-// Options:
-//   seasonOf  (day) => season number, or null for a day outside every season (its events do nothing)
-//   raidDays  the days a raid win pays on (one entry per win), at the day's close
-//   from      the first day to score (default: the day of the first event). Placement starts at the player's first
-//             event, not here: the quiet days before it (someone who joins mid-season) have no slip and count for nothing
-//   now       the instant to score up to: the open day's slip is prorated to it, and later events are ignored
-// Returns { days, events }.
-//   days: one row per game day from `from` to the day `now` falls in, per season, oldest first:
-//     { day, season, points, n, gain, slip, penalty, raid, delta, lp, band, atRisk, change, placing, open, mmr }
-//     penalty: LP deducted for attendance (<= 0), independent of work points and MMR.
-//     points: the day's points (hidden; a take-back lowers it, never below 0). n: events. gain: LP from events (>= 0).
-//     slip: LP lost to the background (<= 0; 0 while placing; the floor at 0 can shrink it). raid: a raid win paid at the
-//     close. delta: gain + slip + penalty, the day's net LP change (raid not included). lp: LP at the day's close, or at `now` for the
-//     open day. change: 'up' | 'down' | null, a rank change that day. placing: before the player's first event, or one of
-//     their first `placement` days ever counted from it (never again, in any later season). mmr: the hidden MMR the day ran on (null while
-//     placing); internal, for tests and the replay tool, never put it in a player-facing payload.
-//   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is 0 for a
-//     take-back (a negative work-points row) and for 0 points; only attendance events directly subtract LP. lp: LP right after it.
-// The hidden MMR is the mean of the first `placement` days, then an exponential moving average of the daily points
-// (half-life mmrHalfLife days; quiet days are 0), carried across seasons and never reset. LP starts each season at 0 and
-// never goes below 0. A task pays its marginal share of the day's curve times the form (target − LP, clamped); the slip
-// runs through each day at the rate of the MMR. A raid win pays at the close of its day, so an open day does not show it
-// yet. Promotion is immediate; you drop a rank only once more than demotionBuffer LP below its floor.
-export function scoreEvents(events, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES } = {}) {
-  const nowMs = new Date(now).getTime();
-  const counted = events.map((e, i) => ({ e, i, t: new Date(e.at).getTime() })).filter(({ t }) => Number.isFinite(t) && t <= nowMs)
-    .sort((a, b) => a.t - b.t || a.i - b.i);
-  const firstEvent = counted.length ? dayOf(counted[0].t) : null;
-  const firstWork = counted.find(({ e }) => e.kind !== 'attendance');
-  const firstWorkDay = firstWork ? dayOf(firstWork.t) : null;
-  const first = from ?? firstEvent;
-  if (!first) return { days: [], events: [] };
-  const byDay = new Map();
-  for (const x of counted) { const day = dayOf(x.t); if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push(x); }
-  const rows = [], scored = [];
-  let season = null, lp = 0, band = 0, mmr = null, placed = [];
-  for (const day of daysBetween(first, dayOf(nowMs))) {
-    const s = seasonOf(day);
-    if (s == null) continue;
-    if (s !== season) { season = s; lp = 0; band = 0; }
-    const start = closeInstant(addDays(day, -1)).getTime(), end = closeInstant(day).getTime(), limit = Math.min(end, nowMs);
-    const placing = mmr == null;
-    const dayMmr = mmr;
-    const perMs = placing ? 0 : slipPerDay(dayMmr, rules) / (end - start);
-    let t = start, today = 0, gain = 0, slip = 0, penalty = 0, n = 0;
-    const drift = (to) => { const lost = Math.min(lp, perMs * (to - t)); lp -= lost; slip -= lost; t = to; };
-    for (const { e, t: at } of byDay.get(day) ?? []) {
-      drift(at);
-      const points = Number(e.points) || 0;
-      // Attendance rows are LP deductions, never work points or MMR input.
-      if (e.kind === 'attendance') {
-        const deduction = Math.min(lp, Math.max(0, -points));
-        lp -= deduction; penalty -= deduction;
-        scored.push({ ...e, at: new Date(at).toISOString(), day, season, gain: deduction ? -deduction : 0, lp });
-        continue;
-      }
-      const after = Math.max(0, today + points);
-      const g = points > 0 ? eventGain(today, after, rules) * formOf(lp, dayMmr, rules) : 0;
-      today = after; lp += g; gain += g; n += 1;
-      scored.push({ ...e, at: new Date(at).toISOString(), day, season, gain: g, lp });
-    }
-    drift(limit);
-    const closed = nowMs >= end;
-    const raid = closed ? raidDays.filter((d) => d === day).length * rules.raid : 0;
-    lp += raid;
-    const mmrInput = Number.isFinite(rules.mmrDailyCap) && rules.mmrDailyCap > 0 ? Math.min(today, rules.mmrDailyCap) : today;
-    if (placing) {
-      if (firstWorkDay && day >= firstWorkDay) placed.push(mmrInput);
-      if (placed.length >= rules.placement) mmr = sum(placed) / placed.length;
-    } else mmr = nextMmr(mmr, mmrInput, rules);
-    const raw = bandIndex(lp, rules);
-    const before = band;
-    band = raw >= band ? raw : Math.min(band, bandIndex(lp + rules.demotionBuffer, rules));
-    rows.push({ day, season: s, points: today, n, gain, slip, penalty, raid, delta: gain + slip + penalty, lp, band, atRisk: band > raw, change: band > before ? 'up' : band < before ? 'down' : null, placing, open: !closed, mmr: dayMmr });
-  }
-  return { days: rows, events: scored };
+// The median of a list of numbers (0 for an empty list).
+function median(values) {
+  if (!values.length) return 0;
+  const v = [...values].sort((a, b) => a - b), m = v.length >> 1;
+  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-// weeks: [{ week, score }] closed weeks, oldest first. days: that player's scoreEvents day rows.
-// Each week gets its points, the LP it closed on, and what LP did over it: gain (from events), delta (net: the sum of
-// its days' net change) and raid. streak counts weeks in a row at the target or more, for the raid bosses.
+// Each game day is a match against the team. players: [{ id, events, active = true, from, until }] the whole roster, each with
+// their scored events across seasons ({ at, points, kind?, ...anything }; `at` is the instant the event counts at, a Date,
+// a timestamp or an ISO string; any order). points are hidden: an input only, the same for every kind of work.
+// A game day runs from one company-time cutoff to the next, named by the date it closes on, weekends included. An event
+// counts toward the game day of its `at`: the ledger hands in the moment a verdict was decided when it came after its
+// own day had closed (view.js), so a closed day never changes.
+// The roster on a day, whose points make the median (players on zero included): everyone who scored that day, every
+// active player between `from` and `until` (the admin's "plays from / until" dates; open-ended when missing), and a former
+// player (active: false) from `from` (else their first event) to `until` (else their last event). Dates keep a player who
+// joins or leaves from rewriting the medians of days already played.
+// On each of a player's work events, LP moves by m · (f(gap now) − f(gap at their previous event today)), both gaps
+// against the median at that moment, so other players' events never move it. At the cutoff one close line moves the
+// day to m · f(gap final). LP starts each season at 0 and never goes below 0, so near 0 a line can move less than that.
+// Attendance rows are flat LP deductions, never points. A raid win pays at the close of its day.
+// Promotion is immediate; you drop a rank only once more than demotionBuffer LP below its floor.
+// Options:
+//   seasonOf    (day) => season number, or null for a day outside every season (nothing happens on it)
+//   raidDays    the days a raid win pays on (one entry per win), at the day's close
+//   from        the first day to score (default: the day of the first event)
+//   now         the instant to score up to: later events are ignored, and the open day has no close line yet
+//   multiplier  (change, { player, day, season, lp, placing, line }) => m, the hidden MMR multiplier on a line's change
+//               (line: 'event' | 'close'). 1 until MMR sets it; whatever it is, a placing day should get 1.
+//   away        (player, day) => true when the player is not playing that day (a PTO day): no match, no LP change, and
+//               not in the median
+// Returns { [id]: { days, events } }.
+//   days: one row per game day from `from` to the day `now` falls in, oldest first:
+//     { day, season, points, median, n, gain, close, penalty, raid, delta, lp, band, atRisk, change, placing, open, away }
+//     points: the day's points (a take-back lowers it, never below 0). median: the roster's median at the close, or now.
+//     Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the event lines.
+//     close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a raid win
+//     paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
+//     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: before
+//     the player's first work event, or one of their first `placement` days counted from it (never again).
+//   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is the LP the
+//     event line moved (0 for a 0-point row); lp: LP right after it.
+export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, multiplier = () => 1, away = () => false } = {}) {
+  const nowMs = new Date(now).getTime();
+  const state = players.map((p, index) => {
+    const counted = (p.events ?? []).map((e, i) => ({ e, i, t: new Date(e.at).getTime() })).filter(({ t }) => Number.isFinite(t) && t <= nowMs)
+      .sort((a, b) => a.t - b.t || a.i - b.i);
+    const days = counted.map(({ t }) => dayOf(t));
+    const firstWork = counted.find(({ e }) => e.kind !== 'attendance');
+    const active = p.active !== false;
+    return {
+      id: p.id, index, counted, days: new Set(days),
+      firstDay: days[0] ?? null, firstWorkDay: firstWork ? dayOf(firstWork.t) : null,
+      // a former player with no events and no dates never played: an empty range
+      joined: p.from ?? (active ? null : days[0] ?? '9999-12-31'), left: p.until ?? (active ? null : days.at(-1) ?? ''),
+      season: null, lp: 0, band: 0, placed: 0, rows: [], scored: [],
+    };
+  });
+  const firstDays = state.map((s) => s.firstDay).filter(Boolean).sort();
+  const first = from ?? firstDays[0];
+  const out = Object.fromEntries(state.map((s) => [s.id, { days: s.rows, events: s.scored }]));
+  if (!first) return out;
+  const byDay = new Map();
+  for (const s of state) for (const x of s.counted) { const day = dayOf(x.t); if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push({ s, ...x }); }
+  const rostered = (s, day) => s.days.has(day) || ((s.joined == null || s.joined <= day) && (s.left == null || day <= s.left));
+
+  for (const day of daysBetween(first, dayOf(nowMs))) {
+    const season = seasonOf(day);
+    if (season == null) continue;
+    const end = closeInstant(day).getTime(), closed = nowMs >= end;
+    const raid = closed ? raidDays.filter((d) => d === day).length * rules.raid : 0;
+    const playing = new Set(state.filter((s) => rostered(s, day) && !away(s.id, day)));
+    const today = new Map(), last = new Map(), day_ = new Map();
+    for (const s of state) {
+      if (s.season !== season) { s.season = season; s.lp = 0; s.band = 0; }
+      today.set(s, 0); last.set(s, 0);
+      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing: s.firstWorkDay == null || day < s.firstWorkDay || s.placed < rules.placement });
+    }
+    const medianNow = () => median([...playing].map((s) => today.get(s)));
+    // A line moves LP by m times its change, never below 0, and returns what it actually moved.
+    const move = (s, change, line) => {
+      if (!change) return 0;
+      const m = multiplier(change, { player: s.id, day, season, lp: s.lp, placing: day_.get(s).placing, line });
+      const moved = Math.max(-s.lp, m * change) || 0; // no -0 at the floor
+      s.lp += moved;
+      return moved;
+    };
+    const events = (byDay.get(day) ?? []).sort((a, b) => a.t - b.t || a.s.index - b.s.index || a.i - b.i);
+    for (const { s, e, t } of events) {
+      if (!playing.has(s)) continue;
+      const row = day_.get(s), points = Number(e.points) || 0;
+      let gain = 0;
+      if (e.kind === 'attendance') {
+        // Attendance rows are LP deductions, never work points.
+        gain = -Math.min(s.lp, Math.max(0, -points)) || 0;
+        s.lp += gain; row.penalty += gain;
+      } else if (points !== 0) {
+        today.set(s, Math.max(0, today.get(s) + points));
+        const value = curve(today.get(s) - medianNow(), rules);
+        gain = move(s, value - last.get(s), 'event');
+        last.set(s, value);
+        row.gain += gain; row.n += 1;
+      }
+      s.scored.push({ ...e, at: new Date(t).toISOString(), day, season, gain, lp: s.lp });
+    }
+    const finalMedian = medianNow();
+    for (const s of state) {
+      const row = day_.get(s);
+      if (closed && playing.has(s)) row.close = move(s, curve(today.get(s) - finalMedian, rules) - last.get(s), 'close');
+      s.lp += raid;
+      if (row.placing && s.firstWorkDay != null && day >= s.firstWorkDay) s.placed += 1;
+      const raw = bandIndex(s.lp, rules), before = s.band;
+      s.band = raw >= s.band ? raw : Math.min(s.band, bandIndex(s.lp + rules.demotionBuffer, rules));
+      s.rows.push({
+        day, season, points: today.get(s), median: finalMedian, n: row.n, gain: row.gain, close: row.close, penalty: row.penalty, raid,
+        delta: row.gain + row.close + row.penalty, lp: s.lp, band: s.band, atRisk: s.band > raw,
+        change: s.band > before ? 'up' : s.band < before ? 'down' : null, placing: row.placing, open: !closed, away: rostered(s, day) && !playing.has(s),
+      });
+    }
+  }
+  return out;
+}
+
+// weeks: [{ week, score }] closed weeks, oldest first. days: that player's scoreRoster day rows.
+// Each week gets its points, the LP it closed on, and what LP did over it: gain (the event lines), close (the close lines),
+// delta (net: the sum of its days' net change) and raid. streak counts weeks in a row at the target or more, for the raid bosses.
 export function weekRows(weeks, days, { seasonOf = () => 1, weekOfDay, rules = RULES } = {}) {
   const rows = [];
   let season = null, streak = 0;
@@ -122,7 +153,7 @@ export function weekRows(weeks, days, { seasonOf = () => 1, weekOfDay, rules = R
     streak = w.score >= rules.target ? streak + 1 : 0;
     rows.push({
       week: w.week, season: s, score: w.score, zero: w.score <= 0, streak,
-      gain: sum(own.map((d) => d.gain)), penalty: sum(own.map((d) => d.penalty ?? 0)), delta: sum(own.map((d) => d.delta)), raid: sum(own.map((d) => d.raid)),
+      gain: sum(own.map((d) => d.gain)), close: sum(own.map((d) => d.close ?? 0)), penalty: sum(own.map((d) => d.penalty ?? 0)), delta: sum(own.map((d) => d.delta)), raid: sum(own.map((d) => d.raid)),
       lp: closing?.season === s ? closing.lp : 0, band: closing?.season === s ? closing.band : 0,
     });
   }

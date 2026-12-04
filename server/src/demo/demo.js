@@ -3,7 +3,7 @@
 // prospects only (northwind.example, *.example).
 import { RULES } from '../engine/rules.js';
 import { seasonWeeks, addDays, addWeeks, calendar, closeInstant, daysBetween, weekOfDay } from '../engine/weeks.js';
-import { scoreEvents, standings, weekRows } from '../engine/scoring.js';
+import { scoreRoster, standings, weekRows } from '../engine/scoring.js';
 import { publicPlayer, publicRules, recentEvents, seasonDays } from '../engine/view.js';
 import { seasonRaids } from '../engine/raids.js';
 
@@ -24,9 +24,9 @@ export const DEMO_PLAYERS = Object.freeze([
 export const DEMO_SEASON = Object.freeze({ number: 1, name: 'Season 1', start: '2026-10-01', end: '2026-12-31', theme: 'haunted' });
 
 const RAW = {
-  ben: [105, 95, 110, 120, 100, 115, 125, 110, 130], // steady: climbs on placement, then holds near his usual
+  ben: [105, 95, 110, 120, 100, 115, 125, 110, 130], // steady: a little over the team's median most days
   ada: [80, 140, 55, 120, 150, 65, 135, 170, 110], // uneven: big weeks, quiet weeks
-  cleo: [70, 85, 95, 110, 130, 160, 190, 230, 300], // improving every week, so the slip never catches her
+  cleo: [70, 85, 95, 110, 130, 160, 190, 230, 300], // improving every week, so she pulls ahead of the median
   dev: [60, 70, 90, 40, 85, 95, 100, 80, 120], // a slower start, then regular
 };
 const REPO = 'northwind/clinic-app';
@@ -96,13 +96,16 @@ export function demoBoard() {
   const open = addDays(closed, 1);
   const now = new Date(closeInstant(closed).getTime() + 20 * 3_600_000);
   const seasonOfDay = (day) => (day <= info.end ? 1 : null);
-  const players = standings(DEMO_PLAYERS.map((p) => {
+  const ledger = Object.fromEntries(DEMO_PLAYERS.map((p) => {
     const history = days.flatMap((day, i) => dayEvents(p.lane, day, Math.round(RAW[p.id][Math.floor(i / 7)] * SPLIT[i % 7])));
     const todays = ITEMS[p.id].filter((item) => item.points > 0).map((item, i, list) => ({
       at: new Date(closeInstant(closed).getTime() + ((i + 1) / (list.length + 1)) * 18 * 3_600_000), points: item.points, kind: item.kind, ref: item.ref,
     }));
-    const events = [...history, ...todays];
-    const scored = scoreEvents(events, { seasonOf: seasonOfDay, raidDays: [raidWeek], from: days[0], now });
+    return [p.id, [...history, ...todays]];
+  }));
+  const matches = scoreRoster(DEMO_PLAYERS.map((p) => ({ id: p.id, events: ledger[p.id] })), { seasonOf: seasonOfDay, raidDays: [raidWeek], from: days[0], now });
+  const players = standings(DEMO_PLAYERS.map((p) => {
+    const events = ledger[p.id], scored = matches[p.id];
     const rows = weekRows(weeks.map((week, i) => ({ week, score: RAW[p.id][i] })), scored.days, { weekOfDay }).map((row, i) => ({ ...row, label: i + 1 }));
     const labels = DEMO_LABELS(events);
     for (const item of ITEMS[p.id]) { labels.prs.set(item.ref, { title: item.title, size: item.type }); if (item.prospect) labels.outreach.set(item.ref, item.prospect); }

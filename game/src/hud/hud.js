@@ -59,7 +59,7 @@ export function createHud(root, { onSelect, onLayout }) {
       <div class="hud-top"><span>${esc(UP(p.name))}</span><span class="lv"><span class="gem">${gemSvg(p.rank)}</span><i class="lvt">${esc(tierAbbr(p.rankName))}</i></span></div>
       <div class="hud-mid"><span><b class="count" data-count="${p.rating}" data-dec="0">${Math.round(p.rating)}</b><small>LP</small></span>${sparkHTML(p.id)}</div>
       <div class="hp exp"><span class="tag">EXP</span><span class="trk"><i style="--w:${(p.xp * 100).toFixed(1)}%;--hpc:#4aa8f8"></i></span><span class="to">${p.toNext ? `${esc(tierAbbr(p.toNext.rankName))} ${fmt(p.toNext.gap, 1)}` : 'MAX'}</span></div>
-      <div class="hud-stats"><span><i class="lg2">TO</i>DAY <b class="${moveClass(p.lastDay?.change)}">${moveText(p.lastDay?.change)}</b></span>${p.placing ? '<span class="placing" title="Placement: no slip yet, LP only climbs">PLACING</span>' : `<span class="wk"><i class="lg">THIS </i>WK <b class="${moveClass(p.weekNet)}">${moveText(p.weekNet)}</b></span>`}</div>
+      <div class="hud-stats"><span><i class="lg2">TO</i>DAY <b class="${moveClass(p.lastDay?.change)}">${moveText(p.lastDay?.change)}</b></span>${p.placing ? '<span class="placing" title="Placement: your first days in the game">PLACING</span>' : `<span class="wk"><i class="lg">THIS </i>WK <b class="${moveClass(p.weekNet)}">${moveText(p.weekNet)}</b></span>`}</div>
     </div></div>`;
 
   // Keep IDs across a standings refresh: focus may be on a card, its Work link or the all-players button.

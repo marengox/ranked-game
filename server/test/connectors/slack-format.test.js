@@ -109,15 +109,15 @@ test('only LP is shown, never points', () => {
   assert.equal(whatOf({ kind: 'outreach', ref: 'x:qualified', stage: 'qualified' }), 'a *qualified lead*');
 });
 
-test('the daily recap shows each player\'s net LP (tasks vs slip), ranks, the MVP and the boss', () => {
+test('the daily recap shows each player\'s net LP (tasks and the close line), ranks, the MVP and the boss', () => {
   const ctx = sampleContext('glacier');
   const { blocks, text } = formatItem(sampleItems('glacier').daily, ctx);
   const all = blocks.map((b) => b.text?.text ?? b.elements?.map((e) => e.text).join(' ')).join('\n');
   assert.match(all, /Daily recap · Wed, Nov 18/);
   assert.match(all, /MVP: \*Ada\* \+8\.2 LP/);
   assert.match(all, /Ada\* ⬆️ Gold → \*Platinum\*/);
-  assert.match(all, /\+6\.7 tasks · −2\.2 slip = \*\+4\.5\*/);
-  assert.match(all, /Ben\* Gold · 80\.1 LP: no tasks · −1\.9 slip = \*−1\.9\*/);
+  assert.match(all, /\+6\.7 tasks · −2\.2 close = \*\+4\.5\*/);
+  assert.match(all, /Ben\* Gold · 80\.1 LP: no tasks · −1\.9 close = \*−1\.9\*/);
   assert.match(all, /50% HP · 2\/4 goals · 12 days left/);
   assert.match(text, /Ada \+6\.8, Cleo \+4\.5, Ben −1\.9/);
 });
