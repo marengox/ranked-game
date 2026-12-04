@@ -64,7 +64,7 @@ test('retrieval ranks the passage about the event first', () => {
     { id: 4, text: 'Initech evaluated the field app last spring and paused.' },
   ];
   const index = buildIndex(docs);
-  const event = { kind: 'outreach', title: 'Re: Globex pilot scope', messages: [{ text: 'Can we start the pilot with 10 warehouse sites?' }] };
+  const event = { kind: 'outreach', title: 'Re: Globex pilot scope', conversation: { channel: 'email', messages: [{ sender: 'hana.ito@globex.example', text: 'Can we start the pilot with 10 warehouse sites?' }] } };
   const hits = index.search(queryOf(event));
   assert.equal(hits[0].doc.id, 2);
   assert.ok(!hits.some((h) => h.doc.id === 3), 'unrelated passages do not match');
@@ -138,7 +138,7 @@ async function seeded() {
   return db;
 }
 
-const outreach = { kind: 'outreach', stage: 'reply', title: 'Re: Pilot scope', counterparty: 'globex.example', people: ['Hana Ito <hana.ito@globex.example>'], messages: [{ text: 'Can we start the pilot with 10 warehouse sites?' }] };
+const outreach = { kind: 'outreach', stage: 'reply', title: 'Re: Pilot scope', counterparty: 'globex.example', people: ['Hana Ito <hana.ito@globex.example>'], conversation: { channel: 'email', messages: [{ sender: 'hana.ito@globex.example', text: 'Can we start the pilot with 10 warehouse sites?' }] } };
 
 test('provider: brief, parties, passages and sources for an event', async () => {
   const db = await seeded();

@@ -80,6 +80,45 @@ curl -H "Authorization: Bearer rk_..." "${window.location.origin}/api/v1/prs?pla
   );
 }
 
+const STAGE_LABELS = { seen: 'Message to seen', classified: 'Seen to classified', awarded: 'Classified to awarded', applied: 'Awarded to LP' };
+const secs = (s) => (s === null ? '-' : s < 120 ? `${s} s` : s < 7200 ? `${Math.round(s / 6) / 10} min` : `${Math.round(s / 360) / 10} h`);
+
+// Outreach latency: p50 and p95 per stage and from message to LP, for a chosen window.
+function Latency() {
+  const [range, setRange] = useState('7d');
+  const { data, error, loading, reload } = useResource(`/api/admin/latency?window=${range}`);
+  if (loading && !data) return <Loading />;
+  if (error) return <ErrorNote error={error} />;
+  const e2e = data.endToEnd;
+  const actions = (
+    <div className="row">
+      <select value={range} onChange={(e) => setRange(e.target.value)} aria-label="Window">
+        {data.windows.map((w) => <option key={w} value={w}>Last {w}</option>)}
+      </select>
+      <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={reload}>Refresh</Button>
+    </div>
+  );
+  return (
+    <Card title="Outreach latency" description={`How long outreach takes to show up as LP, from the message to the published board. Target: p50 under ${data.targetSeconds} s.`} actions={actions}>
+      <div className="stack">
+        <div className="grid-3">
+          <div><div className="field-label">Message to LP, p50</div><strong>{secs(e2e.p50)}</strong> {e2e.withinTarget !== null && <Badge tone={e2e.withinTarget ? 'accent' : 'warn'}>{e2e.withinTarget ? 'on target' : 'over target'}</Badge>}</div>
+          <div><div className="field-label">Message to LP, p95</div><strong>{secs(e2e.p95)}</strong></div>
+          <div><div className="field-label">Applied to LP</div><strong>{e2e.count}</strong> <span className="muted small">of {data.events} seen</span></div>
+        </div>
+        <table className="table">
+          <thead><tr><th>Stage</th><th>Events</th><th>p50</th><th>p95</th></tr></thead>
+          <tbody>
+            {data.stages.map((s) => <tr key={s.stage}><td>{STAGE_LABELS[s.stage] ?? s.stage}</td><td>{s.count}</td><td>{secs(s.p50)}</td><td>{secs(s.p95)}</td></tr>)}
+            {data.channels.map((c) => <tr key={c.channel}><td>Message to LP: <code>{c.channel}</code></td><td>{c.count}</td><td>{secs(c.p50)}</td><td>{secs(c.p95)}</td></tr>)}
+          </tbody>
+        </table>
+        {data.catchUp > 0 && <p className="muted small">{data.catchUp} read as history (seen more than a day after the message) are left out.</p>}
+      </div>
+    </Card>
+  );
+}
+
 export default function System() {
   const { data, error, loading, reload } = useResource('/api/admin/system');
   if (loading && !data) return <Loading />;
@@ -126,6 +165,7 @@ export default function System() {
           )}
         </div>
       </Card>
+      <Latency />
       <Tokens />
     </div>
   );

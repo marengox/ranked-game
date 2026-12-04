@@ -1,5 +1,6 @@
 // Single evidence-shaping & budget module for both single-stage judging and two-stage gate+scorer evaluation.
-import { partiesOf, outreachView } from './parties.js';
+import { partiesOf } from './parties.js';
+import { evidenceView } from './conversation.js';
 
 const NOISE = [
   /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|Cargo\.lock|poetry\.lock|uv\.lock|go\.sum|composer\.lock|Gemfile\.lock)$/,
@@ -138,7 +139,7 @@ export function gateInput(event) {
       commits: (event.perCommit ?? []).slice(0, 100).map((c) => ({ message: clipped(c.message, 1_000), files: noDiffs(c.files, 4_000) })),
     };
   } else if (event?.kind === 'outreach') {
-    const { parties, counterpartyProfile, companyContext, ...rest } = outreachView(event);
+    const { parties, counterpartyProfile, companyContext, ...rest } = evidenceView(event);
     summary = { ...(parties ? { parties } : {}), ...(counterpartyProfile ? { counterpartyProfile } : {}), ...(companyContext ? { companyContext } : {}), ...rest };
   }
   return clipped(JSON.stringify(summary), GATE_MAX_CHARS);
@@ -150,7 +151,7 @@ export function scoreEvidence(event) {
     const perCommit = (event.perCommit ?? []).map((c) => ({ ...c, message: c.message ?? '', files: c.files ?? [] }));
     return `Feature: ${event.title ?? ''}\n${event.summary ?? ''}\n\n${buildDirectInput({ repo: event.repo, author: event.author, perCommit })}`;
   }
-  return clipped(JSON.stringify(event?.kind === 'outreach' ? outreachView(event) : event), MAX_INPUT_CHARS);
+  return clipped(JSON.stringify(event?.kind === 'outreach' ? evidenceView(event) : event), MAX_INPUT_CHARS);
 }
 
 export { partiesOf };

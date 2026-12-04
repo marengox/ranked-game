@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { testStore, legacyEvaluator as createEvaluator } from '../../engine/helpers.js';
+import { testStore, inbound, legacyEvaluator as createEvaluator } from '../../engine/helpers.js';
 import { counterpartyOf, nameMatches, createExa, createEnricher } from '../../../src/connectors/google/enrich.js';
 import { buildGateRequest } from '../../../src/engine/relevance.js';
-import { syncOutreach } from '../../../src/connectors/google/sync.js';
+import { createOutreachPipeline } from '../../../src/engine/outreach-pipeline.js';
 
 const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 const exaHit = (extra = {}) => ({
@@ -18,10 +18,10 @@ const exaHit = (extra = {}) => ({
 
 test('what to look up: a domain, or a name, only for outreach that came from mail, calendar or a signed notice', () => {
   assert.deepEqual(counterpartyOf({ kind: 'outreach', source: 'calendar', prospect: 'Fortescue.com' }), { domain: 'fortescue.com' });
-  assert.deepEqual(counterpartyOf({ kind: 'outreach', source: 'gmail', prospect: 'fortescue.com#thread1' }), { domain: 'fortescue.com' });
-  assert.equal(counterpartyOf({ kind: 'outreach', source: 'gmail', prospect: 'gmail.com' }), null, 'free mail is not a company');
-  assert.equal(counterpartyOf({ kind: 'outreach', source: 'gmail', prospect: 'northwind.example' }), null, 'never ourselves');
-  assert.equal(counterpartyOf({ kind: 'outreach', source: 'gmail', prospect: 'jane@gmail.com' }), null);
+  assert.deepEqual(counterpartyOf({ kind: 'outreach', source: 'email', prospect: 'fortescue.com#thread1' }), { domain: 'fortescue.com' });
+  assert.equal(counterpartyOf({ kind: 'outreach', source: 'email', prospect: 'gmail.com' }), null, 'free mail is not a company');
+  assert.equal(counterpartyOf({ kind: 'outreach', source: 'email', prospect: 'northwind.example' }), null, 'never ourselves');
+  assert.equal(counterpartyOf({ kind: 'outreach', source: 'email', prospect: 'jane@gmail.com' }), null);
   assert.equal(counterpartyOf({ kind: 'outreach', source: 'drive', prospect: 'repas' }), null, 'a Customers folder already says what it is');
   assert.equal(counterpartyOf({ kind: 'outreach', source: 'claim', prospect: 'acme.com' }), null);
   assert.equal(counterpartyOf({ kind: 'pr', source: 'signed', prospect: 'acme.com' }), null);
@@ -128,11 +128,10 @@ test('a sync pass looks the counterparty up once, shows it to the gate and keeps
   const lookups = []; const inputs = [];
   const enrich = createEnricher({ store, lookup: async (who) => { lookups.push(who); return { source: 'exa', matched: 'Acme Robotics', description: 'Builds robots.' }; } });
   const evaluator = createEvaluator({ enrich, client: async (_p, body) => { inputs.push(body.input); return { answers: [{ name: 'real', type: 'predicate', probability: 1 }, { name: 'category', type: 'choice', choice: 'customer' }] }; }, run: async () => ({ tier: 'minimal', rationale: 'Useful' }) });
-  const rows = [{ prospect: 'acme.example', ref: 'r1', title: 'Hello', player: 'ada', at: '2026-11-18T11:00:00Z' }];
-  await syncOutreach({ store, source: { replies: async () => rows, meetings: async () => [] }, judge: { evaluator }, now: '2026-11-18T12:00:00Z' });
+  await createOutreachPipeline({ store, judge: { evaluator }, now: () => new Date('2026-11-18T12:00:00Z') }).offer([inbound('r1', 'ada', 'pat@acme.example', '2026-11-18T11:00:00Z')]);
   assert.deepEqual(lookups, [{ domain: 'acme.example' }]);
   assert.match(inputs[0], /Acme Robotics/);
-  const stored = await store.getVerdict('outreach', 'gmail:r1');
+  const stored = await store.getVerdict('outreach', 'email:r1');
   assert.equal(stored.evidence.parties[0].profile.matched, 'Acme Robotics');
   assert.ok(await store.getState('counterparty_profile:domain:acme.example'));
 });

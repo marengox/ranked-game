@@ -33,7 +33,7 @@ function capturingRunner() {
 const event = {
   kind: 'outreach', source: 'gmail', stage: 'reply', ref: 'gmail:t1', counterparty: 'globex.example',
   title: 'Re: Pilot scope', people: ['Hana Ito <hana.ito@globex.example>'],
-  messages: [{ from: 'hana.ito@globex.example', text: 'Can we start the pilot with 10 sites?' }],
+  conversation: { channel: 'email', ref: 't1', participants: [{ role: 'party', identity: 'hana.ito@globex.example', name: 'Hana Ito' }], messages: [{ sender: 'hana.ito@globex.example', at: '2026-11-02T09:00:00.000Z', text: 'Can we start the pilot with 10 sites?' }] },
 };
 
 test('a judged event\'s prompts contain the company context; with every source off judging still works', async () => {

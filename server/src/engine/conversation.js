@@ -1,0 +1,46 @@
+// A conversation: an exchange between a player and outside parties on one channel, the only outreach evidence the
+// engine and the models read. Each channel's adapter builds it from its own wire format (Gmail threads:
+// connectors/google/gmail.js), so nothing here knows about headers, encodings or quoting.
+//
+//   {
+//     channel        'email' | 'linkedin'
+//     ref            the channel's own reference for it (a Gmail thread id, a LinkedIn chat id)
+//     title?         what it is about, when the channel says (an email subject)
+//     participants   [{ role: 'player' | 'party', identity, name?, automated? }]
+//                      identity   one email address or one LinkedIn profile
+//                      automated  a machine, not a person (a booking tool, a no-reply address): never a party
+//     messages       [{ sender: a participant's identity, to?, at: ISO time, text: the sender's own words, automated? }]
+//                      to         the identities it was addressed to, on a channel that says so (email: To and Cc);
+//                                 without it, a message is to everyone on the conversation
+//                      automated  the channel marks this message as machine-sent (an auto-reply, a mailing list)
+//   }
+//
+// Offered to the outreach pipeline (engine/outreach-pipeline.js), a conversation also says whose it is: player (the
+// player id) and owner (that player's own identity on the channel).
+
+const clip = (text, max) => { const s = String(text ?? ''); return s.length <= max ? s : `${s.slice(0, max)} [${s.length - max} more characters not shown]`; };
+const MAX_PARTICIPANTS = 30;
+
+// A long conversation keeps its start (who opened it, about what) and its end (where it stands).
+export function conversationView(conversation, { head = 3, tail = 12, perMessage = 3_000 } = {}) {
+  const participants = conversation.participants ?? [];
+  const names = new Map(participants.map((p) => [p.identity, p.name ? `${p.name} <${p.identity}>` : p.identity]));
+  const who = (identity) => clip(names.get(identity) ?? identity, 200);
+  const numbered = (conversation.messages ?? []).map((m, index) => ({ n: index + 1, from: who(m.sender), ...(m.at ? { at: m.at } : {}), text: clip(m.text, perMessage), ...(m.automated ? { automated: true } : {}) }));
+  const omitted = Math.max(0, numbered.length - head - tail);
+  return {
+    channel: conversation.channel,
+    participants: participants.slice(0, MAX_PARTICIPANTS).map((p) => ({ who: who(p.identity), role: p.role, ...(p.automated ? { automated: true } : {}) })),
+    ...(participants.length > MAX_PARTICIPANTS ? { participantsOmitted: participants.length - MAX_PARTICIPANTS } : {}),
+    messageCount: numbered.length,
+    ...(omitted ? { messagesOmitted: `${omitted} messages in the middle are not shown` } : {}),
+    messages: omitted ? [...numbered.slice(0, head), ...numbered.slice(-tail)] : numbered,
+  };
+}
+
+// An event as the models read it: its conversation (or, for a claim, every conversation found for it) in view form.
+export function evidenceView(event) {
+  if (event?.conversation) return { ...event, conversation: conversationView(event.conversation) };
+  if (Array.isArray(event?.conversations)) return { ...event, conversations: event.conversations.map((c) => conversationView(c)) };
+  return event;
+}

@@ -3,6 +3,7 @@
 // callers never branch on evaluator presence. Models are called through the judges runner (judge-runner.js).
 import { IMPACT_TIERS, impactSize } from './rules.js';
 import { buildPrInput, buildDirectInput, listFiles, isNoise, sealed, boundedEvent } from './evidence.js';
+import { conversationView } from './conversation.js';
 import { callRole } from './judge-runner.js';
 import { PLAYERS } from './rules.js';
 
@@ -123,7 +124,7 @@ export function createJudge({ runner, prompts, metrics = GOAL_METRICS, evaluator
     },
     classifySignal: ({ sender, subject, snippet, body, at, player }) => rule('signal-judge', `<notice>\n${sealed(`Inbox of: ${player || 'a teammate'}\nDate: ${at}\nFrom: ${sender}\nSubject: ${subject}\nSnippet: ${snippet ?? ''}${body ? `\nBody: ${body}` : ''}`, 'notice')}\n</notice>`, SIGNAL_SCHEMA),
     readGoal: ({ goal, month }) => rule('goal-judge', `Month: ${month}\n\n<goal>\n${sealed(goal, 'goal')}\n</goal>`, goalSchema(metrics), { metrics: Object.entries(metrics).map(([id, meaning]) => `- ${id}: ${meaning}`).join('\n') }),
-    checkOutreach: ({ prospect, stage, note, threads = [], meetings = [] }) => rule('outreach-judge', `Claim: ${prospect} reached the stage "${stage}".\n\n<evidence>\n${sealed(`Note from the player: ${note?.trim() || '(none)'}\n\nMeetings:\n${meetings.join('\n') || '(none)'}\n\nEmail threads:\n${threads.join('\n\n---\n\n') || '(none)'}`, 'evidence')}\n</evidence>`, OUTREACH_SCHEMA),
+    checkOutreach: ({ prospect, stage, note, conversations = [], meetings = [] }) => rule('outreach-judge', `Claim: ${prospect} reached the stage "${stage}".\n\n<evidence>\n${sealed(`Note from the player: ${note?.trim() || '(none)'}\n\nMeetings:\n${meetings.join('\n') || '(none)'}\n\nConversations:\n${conversations.map((c) => JSON.stringify(conversationView(c))).join('\n\n') || '(none)'}`, 'evidence')}\n</evidence>`, OUTREACH_SCHEMA),
   };
   return asJudge(base);
 }

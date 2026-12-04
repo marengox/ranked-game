@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { connectorContext } from '../connectors/helpers.js';
 import { loadConnectors, settingKey } from '../../src/connectors/registry.js';
-import { linkIdentity, saveOAuthConnection } from '../../src/connectors/connections.js';
+import { linkIdentity, saveConnection } from '../../src/connectors/connections.js';
 import { authorizeUrl, oauthScopes } from '../../src/connectors/oauth.js';
 import { SETTINGS } from '../../src/core/settings.js';
 import { SECRETS } from '../../src/core/secrets.js';
@@ -74,7 +74,7 @@ test('a player who connects LinkedIn gets their post scored, read with their own
     secrets: { clientSecret: 'li-secret' }, fetch, now: () => clock.at, judge: { evaluateEvent: async () => ruling() } });
   t.after(() => db.close());
   const ben = await userOf(db, 'ben');
-  await saveOAuthConnection(db, keys, { connector: 'linkedin', userId: ben, scopes: ['openid', 'profile', 'r_member_social'],
+  await saveConnection(db, keys, { connector: 'linkedin', userId: ben, scopes: ['openid', 'profile', 'r_member_social'],
     tokens: { access_token: 'fw-ben-token', expires_at: Date.parse('2027-01-15T00:00:00Z') }, profile: { externalId: 'urn:li:person:ben1', label: 'Ben' } });
   const handler = linkedin.sources(ctx).linkedin;
   await handler({}, { key: 'linkedin:scan' });

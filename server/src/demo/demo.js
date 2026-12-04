@@ -50,8 +50,8 @@ const ITEMS = {
   cleo: [
     stage('lakeside-clinic.example', 'qualified', 'Qualified', 'claim'),
     stage('harbor-health.example', 'meeting', 'Meeting', 'calendar'),
-    stage('elm-dental.example', 'reply', 'Reply', 'gmail'),
-    stage('summit-physio.example', 'reply', 'Reply', 'gmail'),
+    stage('elm-dental.example', 'reply', 'Reply', 'email'),
+    stage('summit-physio.example', 'reply', 'Reply', 'email'),
   ],
   dev: [
     pr('dev', 501, 'Redesign the booking page', 'M', 'A clearer booking flow on mobile.', 'A visible improvement across the main patient flow.'),

@@ -51,7 +51,8 @@ export function eventText(event, max = 4000) {
   const parts = [];
   let size = 0;
   const walk = (v, depth) => {
-    if (size >= max || depth > 3 || v == null) return;
+    // Deep enough to reach the messages of a conversation (event.conversations[i].messages[j].text).
+    if (size >= max || depth > 5 || v == null) return;
     if (typeof v === 'string') {
       if (/^https?:\/\//.test(v) || /^[0-9a-f]{20,}$/i.test(v)) return;
       parts.push(v.slice(0, max - size));

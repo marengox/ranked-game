@@ -7,7 +7,7 @@ connector is one folder, `server/src/connectors/<id>/`, whose `index.js` default
 runs their sources, jobs, feeds and webhooks, and stores per-user connections.
 
 Framework files (ask in the project channel before changing them): `registry.js`, `fields.js`, `context.js`,
-`host.js`, `oauth.js`, `connections.js`, `status.js`, this README, `server/src/api/connectors.js`, the `/hooks` and
+`host.js`, `oauth.js`, `hosted.js`, `connections.js`, `status.js`, this README, `server/src/api/connectors.js`, the `/hooks` and
 `/connect` mounts in `server/src/app.js`, the connector wiring in `server/src/engine/service.js`, and migrations
 050-054. A connector owns only its folder, its `docs/connectors/<id>.md`, its tests and its migration range.
 
@@ -62,6 +62,15 @@ export default {
   //     privacy: 'What Ranked reads with it',                      // optional, shown on the user dashboard
   //     fromSignIn: 'github',                                      // optional: offer "use my GitHub sign-in"
   //     async resolve(ctx, { subject, email }) { return 'ada-l'; } }   // sign-in identity -> handle
+  // An account linked on the provider's own hosted login page; the provider keeps the session, Ranked keeps only its
+  // account id (no tokens). The provider reports the linked account to a signed notify URL:
+  //   { kind: 'hosted', provider: 'Unipile', label: 'LinkedIn', privacy: '...',
+  //     ready(ctx) { return true; },                                 // optional: false until the company part is set
+  //     async link(ctx, { userId, connection, expiresAt, notifyUrl, successUrl, failureUrl }) { return { url }; },
+  //                                                                 // connection: the existing one (reconnect) or null
+  //     async complete(ctx, payload) { return { externalId, label, email, extra }; },   // the notify body -> account,
+  //                                                                 // or null when it is not a finished link
+  //     async disconnect(ctx, connection) {} }                      // optional: release the account at the provider
 
   emits: ['pr', 'direct'],            // event kinds it records (shown on the admin page)
 
@@ -138,18 +147,22 @@ subset) or null. The processing loop seeds it before the first score, calls `mat
 ## Per-user connections
 
 Table `connections` (migration 050): `user_id, connector, external_id, label, email, profile, tokens` (AES-256-GCM
-under APP_SECRET, associated data `connection:<connector>:<user_id>`), `scopes, status ('connected' | 'error'),
+under APP_SECRET, associated data `connection:<connector>:<user_id>`; NULL for identity and hosted connections), `scopes, status ('connected' | 'error'),
 last_sync_at, last_error`. One row per user and connector; `external_id` is unique per connector.
 
 | Route | What it does |
 | --- | --- |
 | `GET /api/me/connections` | enabled connectors with a `user` part, each with this user's connection (no tokens) |
-| `GET /connect/<id>` | OAuth: redirect to the provider (state + PKCE verifier in a signed 10-minute cookie) |
+| `GET /connect/<id>` | OAuth: redirect to the provider (state + PKCE verifier in a signed 10-minute cookie). Hosted: `user.link`, then redirect to the provider's login page |
 | `GET /connect/<id>/callback` | OAuth: exchange the code, store the tokens, back to `/me` |
+| `POST /connect/<id>/notify?state=<signed>` | hosted: the provider's call when an account is linked. No session; the signed state (link lifetime, one hour, plus 15 minutes) names the user. `user.complete` turns the body into the account; a transient failure answers 503 so the provider retries |
 | `POST /api/me/connections/<id>` | identity: `{ value }` or `{ fromSignIn: true }` |
-| `DELETE /api/me/connections/<id>` | disconnect (drops the tokens; identity: also clears the player's handle) |
+| `DELETE /api/me/connections/<id>` | disconnect (drops the tokens; identity: also clears the player's handle; hosted: `user.disconnect` first, a failure goes to the connector's recent errors and never blocks) |
 
-Linking an identity also writes it to the user's player (`players.identities[field]`), so admins see it.
+Linking an identity also writes it to the user's player (`players.identities[field]`), so admins see it. A hosted
+connection that links a different account than before releases the old one at the provider. Hosted connections have
+no tokens: `ctx.connection(userId)` returns them with `accessToken: null`; the connector calls the provider with its
+company credentials and the connection's `externalId`.
 
 ## Admin
 

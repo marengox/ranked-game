@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MailboxCache } from '../../../src/connectors/google/mailbox.js';
-import { recordCandidates } from '../../../src/connectors/google/deals.js';
+import { createOutreachPipeline } from '../../../src/engine/outreach-pipeline.js';
 import { Store } from '../../../src/engine/store.js';
-import { testStore } from '../../engine/helpers.js';
+import { testStore, inbound } from '../../engine/helpers.js';
 
 const owner = 'ada@northwind.example';
 const at = '2026-11-17T12:00:00.000Z';
@@ -25,18 +25,18 @@ function meter(db) {
 test('80 changed threads checkpoint in batches independent of 15,000 cached threads', async t => {
   const { db } = await testStore(t);
   await db.query('INSERT INTO gmail_mailboxes VALUES ($1,$2)', [owner, '{"v":2,"consumed":"10"}']);
-  await db.query(`INSERT INTO gmail_evidence SELECT $1,'replies','old-' || n,'2026-01-01',
+  await db.query(`INSERT INTO gmail_evidence SELECT $1,'conversations','old-' || n,'2026-01-01',
     jsonb_build_object('title', repeat('z',200)) FROM generate_series(1,15000) n`, [owner]);
   const { store, calls } = meter(db);
   const ids = Array.from({length:80}, (_, i) => 't' + i);
-  const cache = new MailboxCache({ store, owner, since: at, extract: ({id}) => ({ replies: [{ref:id, at}] }),
+  const cache = new MailboxCache({ store, owner, since: at, extract: ({id}) => ({ conversations: [{ref:id, at}] }),
     get: async url => new URL(url).pathname.endsWith('/history')
       ? {historyId:'11',history:[{messagesAdded:ids.map(threadId => ({message:{threadId}}))}]}
       : {id:new URL(url).pathname.split('/').at(-1)},
   });
   await cache.refresh();
   assert.equal((await cache.read()).consumed, '11');
-  assert.equal((await cache.evidence({ replies: at })).replies.length, 80);
+  assert.equal((await cache.evidence({ conversations: at })).conversations.length, 80);
   assert.ok(calls.filter(c => c.sql.startsWith('UPDATE gmail_mailboxes')).length <= 5);
   assert.ok(calls.reduce((n,c) => n + c.bytes, 0) < 80_000, 'no historical payload crosses the SQL boundary');
   assert.equal((await db.query('SELECT count(*)::int AS n FROM gmail_evidence')).rows[0].n, 15080);
@@ -63,13 +63,12 @@ test('legacy in-flight evidence migrates once, remains private until consumed, a
   assert.deepEqual(box.replies.map(r => r.ref).sort(), ['first','next','old']);
 });
 
-test('distinct candidate refs share an upsert; finalization runs once per prospect/stage', async t => {
+test('40 offered conversations share one candidate upsert; settlement runs once per prospect/stage', async t => {
   const {db} = await testStore(t);
   const {store,calls} = meter(db);
-  const events = Array.from({length:40}, (_,i) => ({source:'gmail', stage:'reply',prospect:'acme.com',
-    ref:'t'+i,at,player:'ada',perThread:true}));
-  const result = await recordCandidates(store,null,events,()=>{});
-  assert.equal(result.counted,40);
+  const conversations = Array.from({length:40}, (_,i) => inbound('t'+i, 'ada', 'pat@acme.com', at));
+  const receipt = await createOutreachPipeline({ store, now: () => new Date('2026-11-18T12:00:00Z') }).offer(conversations);
+  assert.deepEqual(receipt, { counted: 40, rejected: 0, waiting: 0 }, 'one reply per thread');
   assert.equal(calls.filter(c => c.sql.startsWith('INSERT INTO outreach_candidates')).length,1);
   assert.equal(calls.filter(c => c.sql.includes('FROM outreach_candidates') && c.sql.includes('FOR UPDATE')).length,1);
 });

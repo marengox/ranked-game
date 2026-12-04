@@ -179,6 +179,7 @@ function sources(ctx) {
   if (ctx.settings.calendar) out.calendar = run('calendar');
   if (ctx.settings.gmail || ctx.settings.calendar) out.claims = run('claims');
   if (ctx.settings.customersFolder) out.drive = run('drive');
+  if (ctx.settings.gmail || ctx.settings.calendar || ctx.settings.customersFolder) out.outreach = run('outreach');
   if (ctx.settings.standupSeries && ctx.settings.standupCalendar) out.attendance = run('attendance');
   if (ctx.settings.ptoFromCalendar) out.pto = async () => {
     const rt = await runtime(ctx);
@@ -193,6 +194,8 @@ function reconcile(ctx) {
   if (ctx.settings.calendar) keys.push(['calendar:scan', {}]);
   if (ctx.settings.gmail || ctx.settings.calendar) keys.push(['claims:pending', {}]);
   if (ctx.settings.customersFolder) keys.push(['drive:scan', {}]);
+  // What the outreach pipeline still has waiting (a judge that was busy, a candidate held behind an earlier one).
+  if (ctx.settings.gmail || ctx.settings.calendar || ctx.settings.customersFolder) keys.push(['outreach:retry', {}]);
   if (ctx.settings.standupSeries && ctx.settings.standupCalendar) keys.push(['attendance:scan', {}]);
   if (ctx.settings.ptoFromCalendar) keys.push(['pto:scan', {}]);
   return keys;

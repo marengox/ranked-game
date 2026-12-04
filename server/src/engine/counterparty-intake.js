@@ -1,4 +1,5 @@
-// Deep module for inbound signal extraction, counterparty identity resolution, and email cross-checking.
+// Deep module for counterparty identity: who is us, prospect keys, counterparty name resolution, and cross-checking
+// which players' mailboxes saw a counterparty. Channel wire formats are read by their adapters, never here.
 import { PLAYERS } from './rules.js';
 
 // The company's own email domains (set by loadEngine from access.allowedDomains and the players' sign-in addresses):
@@ -12,147 +13,10 @@ export const FREE_MAIL = new Set([
   'yahoo.com', 'icloud.com', 'me.com', 'proton.me', 'protonmail.com', 'aol.com',
 ]);
 
-export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b/i;
-
-// E-signature services and signing platforms. Only their "it's signed" notices count, never
-// requests, reminders, "viewed" notices or marketing.
-export const SIGN_SENDERS = [
-  'docusign.net', 'pandadoc.com', 'pandadoc.net', 'hellosign.com', 'dropboxsign.com',
-  'echosign.com', 'adobesign.com', 'signnow.com', 'yousign.com', 'clerky.com', 'ycombinator.com',
-];
-
-// Bank notification domains: settled bank inflows come from kpi_v1.bank_transactions, never alert emails.
-export const BANK_ALERT_DOMAINS = ['mercury.com', 'rho.co', 'brex.com'];
-
-export const isSignedNotice = (subject) => /\b(completed|fully signed|final signed|executed|has been signed|you just signed|countersigned)\b/i.test(subject ?? '')
-  && !/\b(reminder|viewed|trial|template|update about)\b/i.test(subject ?? '');
-
-export const isSignPlatform = (addr) => SIGN_SENDERS.some((d) => addr.endsWith(`@${d}`) || addr.endsWith(`.${d}`))
-  && /^(dse|safes|docs|sign|signature|documents?|hello|noreply|no-reply)\b/i.test(addr.split('@')[0]);
-
-export const isBankAlertSender = (addr) => BANK_ALERT_DOMAINS.some((d) => addr.endsWith(`@${d}`) || addr.endsWith(`.${d}`));
-
-export const addressOf = (headerValue) => {
-  const match = /<([^>]+)>/.exec(headerValue ?? '');
-  return (match ? match[1] : String(headerValue ?? '')).trim().toLowerCase();
-};
-
-export const addressesOf = (headerValue) => {
-  if (!headerValue) return [];
-  return String(headerValue).split(',').map((part) => addressOf(part)).filter((addr) => addr.includes('@'));
-};
-
 // A prospect is a company, so its email domain. Free mail has no company behind it: use the person.
 export function prospectOf(email) {
   const domain = String(email ?? '').toLowerCase().split('@')[1] ?? '';
   return FREE_MAIL.has(domain) ? String(email).toLowerCase() : domain;
-}
-
-export const isExternalAddress = (addr) => addr.includes('@')
-  && !isOwnAddress(addr)
-  && !addr.endsWith('calendar.google.com')
-  && !addr.endsWith('.luma-mail.com')
-  && addr !== 'luma-mail.com'
-  && !AUTOMATED_SENDER.test(addr.split('@')[0])
-  && !isSignPlatform(addr)
-  && !isBankAlertSender(addr);
-
-const header = (message, name) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
-
-const isAutomated = (message, from) => AUTOMATED_SENDER.test(from.split('@')[0])
-  || /^auto-/i.test(header(message, 'Auto-Submitted'))
-  || /^(bulk|auto_reply|list)$/i.test(header(message, 'Precedence'))
-  || Boolean(header(message, 'List-Id'));
-
-export const isExternalHumanMessage = (message, from) => isExternalAddress(from) && !isAutomated(message, from);
-
-const decode = (data) => Buffer.from(data ?? '', 'base64url').toString('utf8');
-export function plainText(part) {
-  if (!part) return '';
-  if (['text/plain', 'text/html'].includes(part.mimeType) && part.body?.data) return decode(part.body.data);
-  for (const child of part.parts ?? []) { const text = plainText(child); if (text) return text; }
-  return '';
-}
-
-const serializeMessages = (messages) => messages.map((m) => ({
-  from: header(m, 'From'), to: header(m, 'To'), cc: header(m, 'Cc'),
-  ...(Number(m.internalDate) ? { date: new Date(Number(m.internalDate)).toISOString() } : {}),
-  subject: header(m, 'Subject'), text: plainText(m.payload) || m.snippet || '',
-}));
-
-// Outbound outreach counts once per thread when the mailbox owner initiated the thread to a real outside recipient.
-export function outreachInThread(thread, owner) {
-  const messages = [...(thread.messages ?? [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
-  if (!messages.length) return null;
-  const first = messages[0];
-  if (addressOf(header(first, 'From')) !== owner || isAutomated(first, owner)) return null;
-  const recipients = [...addressesOf(header(first, 'To')), ...addressesOf(header(first, 'Cc'))].filter(isExternalAddress);
-  if (!recipients.length) return null;
-  return {
-    prospect: prospectOf(recipients[0]),
-    perThread: true,
-    at: new Date(Number(first.internalDate)).toISOString(),
-    ref: `${thread.id}:outreach`,
-    title: header(first, 'Subject'),
-    messages: serializeMessages(messages.slice(0, 3)),
-  };
-}
-
-// Any real reply counts once per thread:
-// 1. Outbound thread started by owner where a real outside person answered, OR
-// 2. Inbound / warm-intro thread from a real outside person where owner replied.
-export function replyInThread(thread, owner) {
-  const messages = [...(thread.messages ?? [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
-  if (messages.length < 2) return null;
-  const firstFrom = addressOf(header(messages[0], 'From'));
-  if (firstFrom === owner) {
-    for (const message of messages.slice(1)) {
-      const from = addressOf(header(message, 'From'));
-      if (!isExternalHumanMessage(message, from)) continue;
-      return {
-        prospect: prospectOf(from),
-        perThread: true,
-        at: new Date(Number(message.internalDate)).toISOString(),
-        ref: thread.id,
-        title: header(messages[0], 'Subject'),
-        messages: serializeMessages(messages),
-      };
-    }
-    return null;
-  }
-  const externalMessages = messages.filter((m) => isExternalHumanMessage(m, addressOf(header(m, 'From'))));
-  if (!externalMessages.length) return null;
-  const ownerReply = messages.slice(1).find((m) => addressOf(header(m, 'From')) === owner && !isAutomated(m, owner));
-  if (!ownerReply) return null;
-  const firstExternal = addressOf(header(externalMessages[0], 'From'));
-  return {
-    prospect: prospectOf(firstExternal),
-    perThread: true,
-    at: new Date(Number(ownerReply.internalDate)).toISOString(),
-    ref: thread.id,
-    title: header(messages[0], 'Subject'),
-    messages: serializeMessages(messages),
-  };
-}
-
-// Single extraction path shared by cached and uncached Gmail reads.
-export function extractThreadEvidence(thread, owner) {
-  const sent = outreachInThread(thread, owner);
-  const reply = replyInThread(thread, owner);
-  const signed = (thread.messages ?? []).filter((message) => {
-    const sender = addressOf(header(message, 'From'));
-    return SIGN_SENDERS.some((domain) => sender.endsWith(`@${domain}`) || sender.endsWith(`.${domain}`))
-      && isSignedNotice(header(message, 'Subject'));
-  }).map((message) => ({
-    ref: `gmail:${message.id}`,
-    source: 'signed',
-    at: new Date(Number(message.internalDate)).toISOString(),
-    sender: addressOf(header(message, 'From')),
-    subject: header(message, 'Subject'),
-    snippet: message.snippet ?? '',
-    body: plainText(message.payload) || message.snippet || '',
-  }));
-  return { outreach: sent ? [sent] : [], replies: reply ? [reply] : [], signed };
 }
 
 // Canonical corporate/legal suffixes shared across Ranked and KPI finance.
@@ -279,6 +143,7 @@ export function findMatchingEmailPlayers({
       ...(Array.isArray(box.outreach) ? box.outreach : Object.values(box.outreach ?? {})),
       ...(Array.isArray(box.replies) ? box.replies : Object.values(box.replies ?? {})),
       ...(Array.isArray(box.signed) ? box.signed : Object.values(box.signed ?? {})),
+      ...(Array.isArray(box.conversations) ? box.conversations : Object.values(box.conversations ?? {})),
     ];
     for (const row of rows) {
       if (!within(row.at)) continue;
@@ -286,9 +151,11 @@ export function findMatchingEmailPlayers({
         matched.add(box.player);
         break;
       }
+      const conversation = row.conversation ?? (row.participants ? row : null);
       const messageText = [
         row.title, row.subject, row.snippet, row.body, row.sender,
-        ...(row.messages ?? []).flatMap((m) => [m.from, m.to, m.cc, m.subject, m.text]),
+        ...(conversation?.participants ?? []).flatMap((p) => [p.name, p.identity]),
+        ...(conversation?.messages ?? []).map((m) => m.text),
       ].filter(Boolean).join('\n');
       if (textMentionsCounterparty(messageText, { key, raw, email, domain })) {
         matched.add(box.player);
@@ -311,7 +178,7 @@ export function findMatchingEmailPlayers({
 
   // 3. Prior counted/pending email-based outreach rows with player attribution.
   for (const row of outreachRows) {
-    if (!row?.player || !['gmail', 'signed'].includes(row.source)) continue;
+    if (!row?.player || !['email', 'signed'].includes(row.source)) continue;
     if (!within(row.occurred_at ?? row.at)) continue;
     if (counterpartyMatches(row.prospect, name) || counterpartyMatches(row.prospect, prospect)) {
       matched.add(row.player);

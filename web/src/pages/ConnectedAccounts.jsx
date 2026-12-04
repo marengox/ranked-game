@@ -13,7 +13,12 @@ const CONNECT_ERRORS = {
   no_verified_email: 'That account has no verified email address.',
   provider_error: 'The provider returned an error. Try again, or ask your admin to check the connector.',
   expired: 'The connection expired. Connect again.',
+  hosted_failed: 'The sign-in did not finish. Try again.',
 };
+const CONNECTS = ['oauth', 'hosted'];
+// A hosted login reports the account to the server on its own, just before or after the player is sent back here.
+const HOSTED_POLL_MS = 2000;
+const HOSTED_POLLS = 15;
 
 function IdentityForm({ c, onDone }) {
   const toast = useToast();
@@ -43,7 +48,7 @@ function IdentityForm({ c, onDone }) {
 }
 
 export default function ConnectedAccounts({ productName }) {
-  const { data, error, loading, set } = useResource('/api/me/connections');
+  const { data, error, loading, set, reload } = useResource('/api/me/connections');
   const [params] = useSearchParams();
   const toast = useToast();
   const [busy, setBusy] = useState(null);
@@ -66,9 +71,16 @@ export default function ConnectedAccounts({ productName }) {
       .then((next) => { set(next); toast(`${c.label} linked`); })
       .catch((err) => toast(err.message, 'error'));
   }, [verified, data, set, toast]);
+  const pending = connected && data?.connections.find((c) => c.id === connected && c.kind === 'hosted' && !c.connection);
+  const polls = useRef(0);
+  useEffect(() => {
+    if (!pending || polls.current >= HOSTED_POLLS) return undefined;
+    const timer = setTimeout(() => { polls.current += 1; reload(); }, HOSTED_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [pending, data, reload]);
   return (
     <Card title="Connected accounts" description={`Connect the accounts your work happens in. ${productName} only reads; you can disconnect at any time.`}>
-      {connected && <div className="note">Connected.</div>}
+      {connected && <div className="note">{pending ? (polls.current >= HOSTED_POLLS ? 'Still waiting for the connection to finish. Refresh in a minute, or connect again.' : 'Finishing the connection…') : 'Connected.'}</div>}
       {failed && <div className="note note-error">{CONNECT_ERRORS[failed] || 'The connection failed.'}</div>}
       {loading && !data ? <Loading /> : error ? <ErrorNote error={error} /> : data.connections.length === 0 ? (
         <p className="muted small">Nothing to connect yet. Your admin turns connectors on in the admin dashboard.</p>
@@ -97,7 +109,7 @@ export default function ConnectedAccounts({ productName }) {
                 </div>
                 <div className="row">
                   {conn && <Button kind="ghost" busy={busy === c.id} onClick={() => disconnect(c)}>Disconnect</Button>}
-                  {c.kind === 'oauth' && (!conn || conn.status === 'error') && (
+                  {CONNECTS.includes(c.kind) && (!conn || conn.status === 'error') && (
                     c.ready
                       ? <a className="btn btn-secondary" href={`/connect/${c.id}`}>{conn ? 'Reconnect' : 'Connect'}</a>
                       : <Button kind="secondary" disabled title="Your admin has not finished setting up this connector">Connect</Button>

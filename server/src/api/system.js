@@ -2,6 +2,7 @@
 // source jobs, judge queues). API tokens are in api/tokens.js.
 import { readFileSync, readdirSync } from 'node:fs';
 import { loadJudges } from '../engine/judge-runner.js';
+import { readLatency } from '../admin/latency.js';
 
 const VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 const MIGRATIONS = readdirSync(new URL('../../migrations/', import.meta.url)).filter((f) => /^\d{3}_[a-z0-9_]+\.sql$/.test(f)).map((f) => f.slice(0, -4)).sort();
@@ -47,4 +48,5 @@ export async function systemState({ db, keys, fetch, log }) {
 
 export const systemRoutes = [
   { method: 'GET', path: '/api/admin/system', auth: 'admin', handler: (ctx) => systemState(ctx) },
+  { method: 'GET', path: '/api/admin/latency', auth: 'admin', handler: (ctx) => readLatency(ctx.db, { window: ctx.url.searchParams.get('window') ?? undefined }) },
 ];

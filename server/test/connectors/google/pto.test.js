@@ -6,7 +6,7 @@ import { testStore } from '../../engine/helpers.js';
 import { createPto, outOfOfficeDays } from '../../../src/connectors/google/pto.js';
 import { createKeys } from '../../../src/core/crypto.js';
 import { buildContext } from '../../../src/connectors/context.js';
-import { saveOAuthConnection } from '../../../src/connectors/connections.js';
+import { saveConnection } from '../../../src/connectors/connections.js';
 import { loadConnectors } from '../../../src/connectors/registry.js';
 import google, { scopesFor } from '../../../src/connectors/google/index.js';
 
@@ -94,7 +94,7 @@ test('the admin option turns the out-of-office sync on in the Google connector',
     const ctx = await buildContext({ connector: google, db, keys, fetch, now: () => new Date(NOW), appUrl: 'http://localhost:3000', store, request: async () => {} });
     return { ctx, seen };
   };
-  await saveOAuthConnection(db, keys, { connector: 'google', userId: users.ada, scopes: scopesFor(settings),
+  await saveConnection(db, keys, { connector: 'google', userId: users.ada, scopes: scopesFor(settings),
     tokens: { access_token: 'tok-ada', refresh_token: 'refresh-ada', expires_at: Date.parse('2030-01-01T00:00:00Z') },
     profile: { externalId: '1001', email: ADA, label: ADA } });
   let { ctx } = await setup(settings);

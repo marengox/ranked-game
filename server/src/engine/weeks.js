@@ -130,6 +130,11 @@ export function firstScoredClose() {
   if (date < first.start) date = addWeeks(date, 1);
   return date;
 }
+// Nothing before the week ending at the first scored close is read (the start of season 1).
+export function historyStart() {
+  const first = firstScoredClose();
+  return first ? new Date(closeInstant(addWeeks(first, -1))).toISOString() : new Date(0).toISOString();
+}
 // Every closing date in a season, in order.
 export function seasonWeeks(s) {
   const weeks = [];

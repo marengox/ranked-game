@@ -10,13 +10,17 @@ export const SAMPLE_EVENTS = {
     additions: 420, deletions: 35, files: ['api/export.js', 'api/export.test.js', 'web/pages/Usage.jsx'],
   },
   outreach: {
-    kind: 'outreach', source: 'gmail', stage: 'reply', ref: 'gmail:thread-7f3a', player: 'ben', counterparty: 'globex.example',
+    kind: 'outreach', source: 'email', stage: 'reply', ref: 'email:thread-7f3a', player: 'ben', counterparty: 'globex.example',
     title: 'Re: Pilot scope for the Q3 rollout',
     people: ['Hana Ito <hana.ito@globex.example>'],
-    messages: [
-      { from: 'ben@northwind.example', to: 'hana.ito@globex.example', text: 'Following up on our call: attached is the pilot scope for the warehouse sensors, with pricing for 40 sites.' },
-      { from: 'hana.ito@globex.example', to: 'ben@northwind.example', text: 'Thanks Ben. Procurement reviewed it; can we start with 10 sites in September and expand after the review?' },
-    ],
+    conversation: {
+      channel: 'email', ref: 'thread-7f3a',
+      participants: [{ role: 'player', identity: 'ben@northwind.example', name: 'Ben' }, { role: 'party', identity: 'hana.ito@globex.example', name: 'Hana Ito' }],
+      messages: [
+        { sender: 'ben@northwind.example', at: '2026-11-02T09:00:00.000Z', text: 'Following up on our call: attached is the pilot scope for the warehouse sensors, with pricing for 40 sites.' },
+        { sender: 'hana.ito@globex.example', at: '2026-11-03T09:00:00.000Z', text: 'Thanks Ben. Procurement reviewed it; can we start with 10 sites in September and expand after the review?' },
+      ],
+    },
   },
   social: {
     kind: 'social', source: 'linkedin', ref: 'linkedin:post-5521', player: 'cleo',
