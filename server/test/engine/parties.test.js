@@ -25,7 +25,7 @@ const intro = {
 };
 
 test('a conversation lists every outside party with what it did, the ones who wrote first', () => {
-  assert.deepEqual(partiesOf({ kind: 'outreach', source: 'gmail', stage: 'reply', prospect: 'accelerator.example#t1', conversation: intro }), [
+  assert.deepEqual(partiesOf({ kind: 'outreach', source: 'email', stage: 'reply', prospect: 'accelerator.example', conversation: intro }), [
     { party: 'fund.vc', people: ['Ana Lee <ana@fund.vc>'], role: 'wrote 2 of 4 messages' },
     { party: 'accelerator.example', people: ['Ana Lee via Accelerator <investors@accelerator.example>'], role: 'started the conversation, wrote 1 of 4 messages' },
     { party: 'zed@gmail.com', people: ['Zed <zed@gmail.com>'], role: 'only addressed, never wrote' },
@@ -47,7 +47,7 @@ test('a meeting lists its outside attendees; a signed notice its named party; co
     { party: 'northwind.io', people: ['Ana Lee <ana@northwind.io>'], role: 'organizer, accepted' },
     { party: 'other.co', people: ['bo@other.co'], role: 'invited, tentative' }]);
   assert.deepEqual(partiesOf({ kind: 'outreach', source: 'signed', stage: 'deal', prospect: 'jane doe', counterparty: 'Jane Doe' }), [{ party: 'jane doe', name: 'Jane Doe', people: [], role: 'named in the signed notice' }]);
-  assert.deepEqual(partiesOf({ kind: 'outreach', source: 'gmail', stage: 'reply', prospect: 'acme.example#t9' }), [{ party: 'acme.example', people: [], role: 'the recorded counterparty' }]);
+  assert.deepEqual(partiesOf({ kind: 'outreach', source: 'email', stage: 'reply', prospect: 'acme.example#t9' }), [{ party: 'acme.example', people: [], role: 'the recorded counterparty' }]);
   for (const event of [{ kind: 'pr' }, { kind: 'social' }, { kind: 'outreach', source: 'drive', prospect: 'repas' }, null]) assert.deepEqual(partiesOf(event), []);
 });
 

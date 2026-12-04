@@ -89,19 +89,21 @@ const notice = (account, member, chatId, messageId, text = 'Hello') => ({
   attendees: [], attachments: [],
 });
 
-// Ada and Cleo linked LinkedIn; the engine's processing queue runs the connector's sources.
+// Ada and Cleo linked LinkedIn; the engine's processing queue runs the connector's sources, and a counted award wakes
+// its publication (the LP update) as the engine does.
 async function world(t, { secrets = SECRETS } = {}) {
   const clock = { at: plus(0) };
   const api = fakeUnipile();
   let processing = null;
   const env = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets, fetch: api.fetch, now: () => clock.at,
-    request: (...args) => processing.request(...args) });
+    request: (...args) => processing.request(...args), wake: () => processing.publish() });
   const users = Object.fromEntries((await env.db.query("SELECT u.id, p.id AS player FROM users u JOIN players p ON p.user_id = u.id")).rows.map((r) => [r.player, r.id]));
   await saveConnection(env.db, env.keys, { connector: 'unipile', userId: users.ada, profile: { externalId: 'acc-ada', label: 'Ada', extra: { linkedinId: ADA, publicIdentifier: 'ada' } } });
   await saveConnection(env.db, env.keys, { connector: 'unipile', userId: users.cleo, profile: { externalId: 'acc-cleo', label: 'Cleo', extra: { linkedinId: CLEO, publicIdentifier: 'cleo' } } });
   processing = createProcessing({ store: env.store, handlers: unipileConnector.sources(env.ctx), now: () => clock.at, setInterval: () => 0, clearInterval: () => {} });
   t.after(() => processing.close());
-  const run = async () => { await processing.drainJobs(); await processing.wait(); };
+  // Twice: the pass's wake starts a publication while the first wait is already under way.
+  const run = async () => { await processing.drainJobs(); await processing.wait(); await processing.wait(); };
   const hook = (body, headers = { 'unipile-auth': 'hook-secret' }) =>
     unipileConnector.webhook.handle(env.ctx, { headers }, Buffer.from(JSON.stringify(body)), { path: 'messages' });
   const outreach = async () => (await env.store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => [r.player, r.ref]).sort();
@@ -120,11 +122,12 @@ test('a LinkedIn reply scores for the player from the webhook hint, within the l
   await w.run();
 
   assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`], ['ada', `${PAT.toLowerCase()}:reply`]]);
-  const { rows } = await w.db.query(`SELECT ref, occurred_at, seen_at, awarded_at FROM outreach_timings WHERE source = 'linkedin' ORDER BY ref`);
+  const { rows } = await w.db.query(`SELECT ref, occurred_at, seen_at, awarded_at, applied_at FROM outreach_timings WHERE source = 'linkedin' ORDER BY ref`);
   assert.deepEqual(rows.map((r) => r.ref), ['chat-pat', 'chat-pat:outreach']);
   const replied = rows.find((r) => r.ref === 'chat-pat');
   assert.equal(iso(replied.occurred_at), iso(plus(-5)), 'dated by Pat\'s message');
   assert.ok(replied.awarded_at - replied.occurred_at < 60_000, 'awarded within 60 seconds of the reply');
+  assert.ok(replied.applied_at && replied.applied_at - replied.occurred_at < 60_000, 'the award woke the LP update: applied with no poll');
 
   // The candidate carries a channel-neutral LinkedIn conversation with Ada as the player and Pat as the party.
   const { rows: [candidate] } = await w.db.query("SELECT payload FROM outreach_candidates WHERE source = 'linkedin' AND ref = 'chat-pat'");

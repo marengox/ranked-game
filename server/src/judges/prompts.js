@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { readSettings, ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
+import { DEFAULT_IMPACT_TIERS } from '../engine/rules.js';
 
 const DIR = new URL('../../prompts/', import.meta.url);
 
@@ -37,15 +38,7 @@ export const VARIABLES = {
 // Placeholder values for previews; real calls pass their own.
 export const SAMPLE_VARS = {
   players: ['Ada', 'Ben', 'Cleo', 'Dev'],
-  tiers: [
-    { id: 'none', label: 'None', points: 0, description: 'No demonstrated impact.' },
-    { id: 'minimal', label: 'Minimal', points: 1, description: 'A small shipped change, outbound outreach, or an outside reply.' },
-    { id: 'small', label: 'Small', points: 3, description: 'A medium shipped change or relevant personal social post.' },
-    { id: 'moderate', label: 'Moderate', points: 5, description: 'An attended outside meeting, or substantial launch post.' },
-    { id: 'significant', label: 'Significant', points: 8, description: 'A large shipped change or major evidenced launch or demo.' },
-    { id: 'major', label: 'Major', points: 15, description: 'A qualified opportunity or signed NDA.' },
-    { id: 'exceptional', label: 'Exceptional', points: 50, description: 'A signed deal.' },
-  ],
+  tiers: DEFAULT_IMPACT_TIERS,
   context: '',
   customers: [],
   metrics: '- revenue: customer payments received\n- deliverables: deliverables delivered to customers (a count)',

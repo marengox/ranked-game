@@ -31,16 +31,15 @@ Pull requests and social posts are open-ended, so the judge gives each one an im
 | Tier | Points | What it means |
 | --- | --- | --- |
 | None | 0 | No demonstrated impact. |
-| Minimal | 1 | A small shipped change (S), outbound outreach, or an outside reply. |
-| Small | 3 | A medium shipped change (M) or relevant personal social post. |
-| Moderate | 5 | An attended or completed outside meeting, or substantial launch post. |
-| Significant | 8 | A large shipped change (L) or major evidenced launch/demo. |
-| Major | 15 | A qualified opportunity or signed NDA. |
-| Exceptional | 50 | A signed deal. |
+| Minimal | 2 | A relevant personal social post. |
+| Small | 3 | A small shipped change (S). |
+| Moderate | 5 | A substantial social post: a launch, a backing or customer announcement, or an evidenced demo. |
+| Significant | 8 | A medium shipped change (M): a real feature. |
+| Major | 20 | A large shipped change (L): a big piece of work. |
 
 ### Pull requests
 
-Every five minutes the app lists the pull requests merged in the company's GitHub organisation. A relevance check filters out work that is not for the company, then a judge reads each change and picks its impact. The card keeps a size bucket for now. Line count is not evidence: the judge reads what the change does.
+The app picks up every pull request merged in the company's GitHub organisation as soon as GitHub reports the merge, and sweeps for any it missed every five minutes. A relevance check filters out work that is not for the company, then a judge reads each change and picks its impact. The card keeps a size bucket for now. Line count is not evidence: the judge reads what the change does.
 
 | Size | What it is |
 | --- | --- |
@@ -79,7 +78,7 @@ When the admins change these points, the change applies to work scored after it;
 
 ### Social posts
 
-Personal, original and relevant posts about the company or its field count automatically when there is evidence of publication. **Scoring defaults:** a qualifying post scores **+3**, a substantial post **+5**, and an exceptional substantial post **+8** points. The WORK page shows the LP each post moved, with its source, link and reason.
+Personal, original and relevant posts about the company or its field count automatically when there is evidence of publication. **Scoring defaults:** a qualifying post scores **+2** points, and a substantial post (a launch, a backing or customer announcement, or an evidenced demo) **+5**. The WORK page shows the LP each post moved, with its source, link and reason.
 
 - At most **two posts per game day** count.
 - Cross-posts of the same content count **once**, not once per platform.
@@ -263,11 +262,12 @@ Every player has a home. Choose **Home** on your card, or **Visit** on someone e
 
 ## What's automatic {#auto "Auto"}
 
-![icon:work](Nothing to claim) ![fig:clock](Every 5 minutes, and daily)
+![icon:work](Nothing to claim) ![fig:clock](As it happens, and daily)
 
 **Scoring is automated from end to end.** Nobody claims a pull request, sizes a piece of work or confirms a ship.
 
-- **Every five minutes** the app collects merged PRs, email and LinkedIn conversations, meetings and signed documents, checks the month's goals for the raid boss, and grants new rewards.
+- **As it happens** the app hears about merged PRs, email and LinkedIn messages, meetings and signed documents from GitHub, Google and LinkedIn (when your admins have turned those notifications on) and scores them straight away, usually within a minute. New rewards are granted the moment LP moves.
+- **Every five minutes** a full sweep collects anything a notification missed and checks the month's goals for the raid boss.
 - **The judge** checks relevance before work scores and sizes PRs and social posts. For outreach it only decides whether it counts and which stage it reached, and rules on signed-document notices.
 - **All day** your LP moves as your work is scored, and once more at the close line. The game day turns over at 5 pm, company time.
 - **Every Friday at 5 pm**, company time, the week closes.

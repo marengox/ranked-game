@@ -3,7 +3,8 @@
 Lets players link their LinkedIn account so their LinkedIn direct messages can go through the same outreach pipeline
 as email. LinkedIn has no open API for members' messages, so Ranked uses [Unipile](https://www.unipile.com): each
 player signs in to LinkedIn on Unipile's hosted login page, and Ranked talks to Unipile with one company API key.
-LinkedIn conversations then score with the same stages, points and dedup as email (see [Scoring](#scoring)).
+LinkedIn conversations then score with the same stages, points and dedup as email (see [Scoring](#scoring)). Players'
+LinkedIn posts are a separate connector: [LinkedIn](linkedin.md).
 
 > **Unipile holds your players' LinkedIn sessions.** Unipile is a paid third-party service. When a player links
 > LinkedIn, Unipile signs in as that player and keeps the session to read (and could send) their LinkedIn messages.

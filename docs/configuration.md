@@ -32,14 +32,15 @@ even a valid database backup cannot recover those credentials; see [Backups](bac
   To switch sign-in providers, save the replacement client ID and secret and enable it before disabling the old
   provider. Test the replacement in a separate browser session; a successful save doesn't verify upstream credentials.
 - **AI providers**: save and test an OpenAI or Anthropic key. Choose a provider and model ID per role:
-  relevance gate (should this count?), impact scorer (which tier?), and judge (e.g. PR sizing). Check that the key
+  relevance gate (should this count? For pipeline stages it is the only call: their points are fixed), impact scorer
+  (which tier, for PRs, commits and social posts?), and judge (e.g. PR sizing). Check that the key
   has access to each chosen model. Adjust reasoning effort, concurrency (enforced globally across replicas via Postgres leases) and the gate threshold here; review
   monthly usage here too. Use **Prompts** for prompt text and [Judge context](judge-context.md) for company briefs,
   customers, documents, public pages or allowlisted MCP tools that should inform a ruling.
-- **Rules / Seasons & goals**: set impact tiers and points, preview the rule book, schedule non-overlapping seasons
-  and define monthly raid goals. A season includes at least one weekly close in the company time zone.
+- **Rules / Seasons & goals**: set the pipeline points table, impact tiers and other points, preview the rule book,
+  schedule non-overlapping seasons and define monthly raid goals. A season includes at least one weekly close in the company time zone.
 - **Connectors**: configure sources and follow their account-linking instructions:
-  [GitHub](connectors/github.md) for code, [Google](connectors/google.md) for outreach and attendance,
+  [GitHub](connectors/github.md) for code, [Google](connectors/google.md) for outreach, attendance and PTO,
   [X](connectors/x.md) and [LinkedIn](connectors/linkedin.md) for social posts, and
   [LinkedIn messages](connectors/unipile.md), where players link LinkedIn through Unipile (a paid third-party service
   that holds their LinkedIn sessions). The [Slack feed](connectors/slack.md)

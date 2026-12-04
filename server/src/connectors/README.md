@@ -133,6 +133,7 @@ The framework builds one context per enabled connector (rebuilt when an admin ch
 | `connection(userId)` | the same row plus `{ accessToken, tokens }`, refreshed first when it expires within a minute; null when not connected. A failed refresh marks it `error` and throws |
 | `markConnection(userId, { error, syncedAt })` | record a per-user sync result (shown on the user's dashboard); no error clears the last one |
 | `request(key, payload, { receipt })` | ask the engine to run a source (durable, coalesced; `receipt` dedupes webhook deliveries) |
+| `wake()` | new awards landed: the engine publishes the LP update now instead of on its next poll (the outreach pipeline calls it) |
 | `state.get(name)`, `state.set(name, value)` | small text state in the engine's `sync_state`, key `connector:<id>:<name>` |
 
 Source handlers, jobs and webhooks are wrapped: each run updates the connector's last sync (success) or last error,

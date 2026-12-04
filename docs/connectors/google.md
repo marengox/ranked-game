@@ -4,14 +4,15 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 
 | What | Becomes | Needs |
 | --- | --- | --- |
-| Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), one per thread | Gmail read |
+| Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) | Gmail read |
 | A meeting that ended, which the player and an outside person attended (or did not decline) | an `outreach` event (stage `meeting`) | Calendar read |
-| A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a deal signal, classified by the judge (`qualified` or `deal`) | Gmail read |
-| A new item in the customers folder | a deal signal | Drive metadata read, a folder id |
+| A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a signal the judge classifies as `qualified` or `deal`, once per signed document | Gmail read |
+| A new item in the customers folder | a `qualified` signal, never a deal | Drive metadata read, a folder id |
 | A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
 | An out-of-office event on a player's calendar (optional) | PTO days: no match, no LP change | Calendar read |
 
-Every event goes through the judge (relevance gate, then impact scorer), and stage points are capped by the rules.
+The judge only classifies each event (does it count, and which stage); its points come from the fixed points table
+in **Admin > Rules**, and LinkedIn messages ([Unipile](unipile.md)) go through the same pipeline.
 The connector only reads: it never sends mail, edits events or writes to Drive.
 
 Turn it on in **Admin > Connectors > Google**.
@@ -121,21 +122,21 @@ time zone) it covers for at least four hours. When an event is cancelled or shor
 unmarked. Only today and later days change, and a day the player marked or unmarked themselves (on their profile page)
 stays as they set it.
 
-## Drive deals: the customers folder
+## Drive: the customers folder
 
 Many companies keep one Drive folder per customer. Set **Customers folder** to the parent folder's id (the last part of
 its URL) and pick a layout:
 
-| Layout | A deal is | Named after |
+| Layout | A new customer is | Named after |
 | --- | --- | --- |
 | One subfolder per customer (default) | a subfolder created since the last pass | the folder |
-| One file per deal | a file created in the folder (a signed order form, a contract) | the file, without its extension |
+| One file per customer | a file created in the folder (a signed order form, a contract) | the file, without its extension |
 
-Names matching **Names to ignore** (`_*`, `Template*`, `Demos` by default; `*` matches anything) are skipped. A deal is
-credited to every player whose mailbox saw the counterparty; when none did, to **Player credited for a folder deal**
-(default: the first player in the outreach lane). A new customer counts as qualified, not as a deal: only a signed
-notice counts a deal, once per signed document. The folder is read as one account: **Whose account reads the customers folder**, else the deal owner, else the
-first connected player.
+Names matching **Names to ignore** (`_*`, `Template*`, `Demos` by default; `*` matches anything) are skipped. A new
+customer counts as qualified, not as a deal: only a signed notice counts a deal, once per signed document. Either is
+credited to every player whose mailbox saw the counterparty; when none did, to **Player credited for a deal or new
+customer no mailbox explains** (default: the first player in the outreach lane). The folder is read as one account:
+**Whose account reads the customers folder**, else that player, else the first connected player.
 
 **Customer aliases** (one per line, `Contoso = contoso.example, Contoso Ltd`) merge names that the judge or the folder
 spell differently.

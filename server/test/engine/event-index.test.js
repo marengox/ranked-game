@@ -10,7 +10,7 @@ test('event projections share identities across the ledger, evidence and correct
     INSERT INTO prs (repo, number, player, author_login, title, url, merged_at)
       VALUES ('acme/ui', -2, 'cleo', 'c', 'Toolbar', 'https://test/ui', now());
     INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, ref)
-      VALUES ('a@b#123', 'b', 'reply', 'counted', now(), 'gmail', '456');
+      VALUES ('a@b#123', 'b', 'reply', 'counted', now(), 'email', '456');
     INSERT INTO ledger (player, week, points, kind, ref, event_at)
       SELECT player, '2026-11-20', points, kind, ref, now() FROM (VALUES
         ('cleo', 2, 'pr', 'acme/ui#-2'), ('cleo', 1, 'override', 'acme/ui#-2@admin@id'),
@@ -18,8 +18,8 @@ test('event projections share identities across the ledger, evidence and correct
         ('ben', 1, 'social', 'the-post')) x(player, points, kind, ref);
     INSERT INTO verdicts (kind, ref, tier, gate_version, gate_model, gate_answers, relevant, points, rationale, evidence)
       SELECT kind, ref, tier, 'v1','m','{}',true,1,'test','{}' FROM (VALUES
-        ('direct','acme/ui#-2','high'), ('outreach','gmail:456','low'), ('social','the-post','mid'),
-        ('social','acme/ui#-2','none'), ('outreach','gmail:missing','none')) x(kind,ref,tier);
+        ('direct','acme/ui#-2','high'), ('outreach','email:456','low'), ('social','the-post','mid'),
+        ('social','acme/ui#-2','none'), ('outreach','email:missing','none')) x(kind,ref,tier);
   `);
   const all = await store.weekItems(week);
   assert.equal(all.length, 5);
@@ -40,7 +40,7 @@ test('event projections share identities across the ledger, evidence and correct
   assert.equal(last.nextOffset, null);
   assert.deepEqual(last.events.map(r => [r.kind, r.judgeTier, r.points]), [['pr', 'high', 3]]);
   const misses = await listEvents(db, { view: 'unscored' });
-  assert.deepEqual(misses.events.map(r => r.ref).sort(), ['acme/ui#-2', 'gmail:missing']);
+  assert.deepEqual(misses.events.map(r => r.ref).sort(), ['acme/ui#-2', 'email:missing']);
 });
 
 test('bulk counts retain the player, week and stage, including take-backs in a later week', async (t) => {

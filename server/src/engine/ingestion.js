@@ -1,4 +1,4 @@
-// Shared ingestion for conversation providers (Gmail now, Unipile next). This module owns the checkpoint, the lease,
+// Shared ingestion for conversation providers (Gmail and Unipile). This module owns the checkpoint, the lease,
 // retries and backoff; a provider supplies only a "changes since cursor" adapter. Webhooks never carry data in: a hint
 // only requests a sync, which reads the provider like a poll would, so a lost or repeated hint costs nothing.
 //

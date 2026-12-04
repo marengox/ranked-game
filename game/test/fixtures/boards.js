@@ -31,7 +31,7 @@ export function rows(weeks, spec, { season = 1 } = {}) {
     const week = weeks[i];
     const lps = s.days ?? Array(7).fill(s.lp ?? 0);
     lps.forEach((lp, k) => {
-      days.push({ day: addDays(week, k - 6), season, gain: (s.gain ?? s.score ?? 0) / 7, slip: 0, delta: 0, raid: 0, lp, band: s.band ?? bandOf(lp), placing: false, open: false });
+      days.push({ day: addDays(week, k - 6), season, gain: (s.gain ?? s.score ?? 0) / 7, delta: 0, raid: 0, lp, band: s.band ?? bandOf(lp), placing: false, open: false });
     });
     const close = days.at(-1);
     out.push({ week, season, label: i + 1, score: s.score ?? 0, gain: s.gain ?? s.score ?? 0, zero: !s.score, streak: 0, delta: 0, raid: 0, lp: close.lp, band: close.band });

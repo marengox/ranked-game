@@ -6,19 +6,19 @@ import { testStore } from './helpers.js';
 
 const at = '2026-11-17T18:00:00Z';
 // One player's match, with a teammate on 0 so the median moves with them.
-const scoreEvents = (events, options) => scoreRoster([{ id: 'p', events }, { id: 'idle', events: [] }], options).p;
+const scoreMatch = (events, options) => scoreRoster([{ id: 'p', events }, { id: 'idle', events: [] }], options).p;
 test('attendance subtracts LP, not work points, and cannot go below zero', () => {
   const work = { at, points: 50, kind: 'social', ref: 'post' };
   const options = { now: '2026-11-17T20:00:00Z' };
-  const normal = scoreEvents([work], options);
-  const scored = scoreEvents([work, { at: '2026-11-17T19:00:00Z', points: -10, kind: 'attendance', ref: 'standup' }], options);
+  const normal = scoreMatch([work], options);
+  const scored = scoreMatch([work, { at: '2026-11-17T19:00:00Z', points: -10, kind: 'attendance', ref: 'standup' }], options);
   assert.equal(scored.days[0].points, normal.days[0].points);
   assert.equal(scored.days[0].gain, normal.days[0].gain);
   assert.equal(scored.days[0].penalty, -10);
   assert.equal(scored.days[0].lp, normal.days[0].lp - 10);
   assert.equal(scored.events[1].gain, -10);
   assert.equal(scored.days[0].delta, scored.days[0].gain + scored.days[0].close - 10);
-  const empty = scoreEvents([{ at, points: -10, kind: 'attendance' }], options);
+  const empty = scoreMatch([{ at, points: -10, kind: 'attendance' }], options);
   assert.equal(empty.days[0].lp, 0);
   assert.equal(empty.days[0].points, 0);
   assert.equal(empty.events[0].gain, 0);
@@ -27,11 +27,11 @@ test('attendance subtracts LP, not work points, and cannot go below zero', () =>
 test('attendance does not distort the next event\'s line or reward positive attendance rows', () => {
   const events = [{ at, points: 8, kind: 'pr' }, { at: '2026-11-17T19:00:00Z', points: 8, kind: 'pr' }];
   const opts = { now: '2026-11-17T20:00:00Z' };
-  const base = scoreEvents(events, opts);
-  const scored = scoreEvents([events[0], { at: '2026-11-17T18:30:00Z', kind: 'attendance', points: -3 }, events[1]], opts);
+  const base = scoreMatch(events, opts);
+  const scored = scoreMatch([events[0], { at: '2026-11-17T18:30:00Z', kind: 'attendance', points: -3 }, events[1]], opts);
   assert.equal(scored.events[2].gain, base.events[1].gain);
   assert.equal(scored.days[0].points, 16);
-  assert.equal(scoreEvents([{ at, kind: 'attendance', points: 100 }], opts).days[0].lp, 0);
+  assert.equal(scoreMatch([{ at, kind: 'attendance', points: 100 }], opts).days[0].lp, 0);
 });
 
 test('real ledger: attendance is visible with evidence but excluded from weekly work scores', async (t) => {

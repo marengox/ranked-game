@@ -1,5 +1,6 @@
 // Builds the ctx a connector receives (see README.md): its own settings and secrets, the company, the engine's store
-// and judge, players and identities, per-user connections with token refresh, work requests and small state.
+// and judge, players and identities, per-user connections with token refresh, work requests, the LP wake-up and small
+// state.
 import { readSettings } from '../core/settings.js';
 import { revealSecret } from '../core/secrets.js';
 import { PLAYERS } from '../engine/rules.js';
@@ -21,7 +22,7 @@ export async function connectorConfig(db, keys, connector, { settings = null } =
 }
 
 export async function buildContext({ connector, db, keys, fetch = globalThis.fetch, log = () => {}, now = () => new Date(), appUrl = '', store = null,
-  judge = () => null, request = null, settings = null }) {
+  judge = () => null, request = null, wake = () => {}, settings = null }) {
   const config = await connectorConfig(db, keys, connector, { settings });
   const id = connector.id;
   const s = config.all;
@@ -68,6 +69,8 @@ export async function buildContext({ connector, db, keys, fetch = globalThis.fet
       return { ...conn, tokens, accessToken: tokens?.access_token ?? null };
     },
     markConnection: (userId, result = {}) => markConnection(db, id, userId, result),
+    // New awards landed: the engine publishes the LP update now rather than on its next poll.
+    wake,
     async request(key, payload = {}, options = {}) {
       if (!request) throw new Error('The engine is not running');
       return request(key, payload, options);

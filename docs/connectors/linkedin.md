@@ -3,6 +3,9 @@
 Scores your players' own LinkedIn posts. Each player connects their LinkedIn account (OAuth); their posts are read
 with their own token, screened by the AI judge, and relevant posts score as `social` events.
 
+This connector reads posts only. LinkedIn direct messages are scored as outreach by a separate connector,
+[LinkedIn messages (Unipile)](unipile.md).
+
 > **LinkedIn restricts reading posts.** There is no open API to read a member's own posts. Pick the mode your app is
 > approved for. Without an approval, players can connect but every read fails with `permission_blocked`.
 

@@ -14,15 +14,18 @@ export async function eventLabels(db) {
   return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.prospect])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
 }
 
+// ref: the event's own '<source>:<ref>', whose rows (its reply and its ':outreach') are left out: the history is what
+// came before it elsewhere. Rows are keyed per party, so the event's own rows are found by source and ref.
 export async function prospectHistory(db, { parties = [], before = null, ref = '' }) {
   if (!parties.length) return {};
-  const thread = String(ref).split(':')[1] ?? '';
+  const at = String(ref).indexOf(':');
+  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), String(ref).slice(at + 1).replace(/:outreach$/, '')];
   const { rows } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title,
       l.player
     FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
     WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
-      AND ($3 = '' OR right(o.entry_key, length($3) + 1) <> '#' || $3)
-    ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, thread]);
+      AND ($3 = '' OR o.source IS DISTINCT FROM $4 OR regexp_replace(COALESCE(o.ref, ''), ':outreach$', '') <> $3)
+    ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, own, source]);
   const found = {};
   for (const row of rows) (found[row.prospect] ??= []).push({ stage: row.stage, at: row.at, title: row.title, player: row.player });
   return found;

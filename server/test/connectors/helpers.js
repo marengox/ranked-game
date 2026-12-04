@@ -8,10 +8,10 @@ import { Store } from '../../src/engine/store.js';
 
 export const SECRET = 'test-secret-0123456789abcdef0123456789abcdef';
 
-// ctx for one connector: { connector, settings (short names), secrets (short names), fetch, now, judge, request, db }.
+// ctx for one connector: { connector, settings (short names), secrets (short names), fetch, now, judge, request, wake, db }.
 // Registers the connector's settings, writes the given settings and secrets, and returns { ctx, db, store, keys }.
 export async function connectorContext({ connector, settings = {}, secrets = {}, fetch = async () => { throw new Error('no network in tests'); },
-  now = () => new Date(), judge = null, request = null, db: given = null, appUrl = 'http://127.0.0.1:3000', log = () => {} }) {
+  now = () => new Date(), judge = null, request = null, wake = undefined, db: given = null, appUrl = 'http://127.0.0.1:3000', log = () => {} }) {
   registerConnector(connector);
   const db = given ?? (await freshEngineDb()).db;
   const keys = createKeys(SECRET);
@@ -20,7 +20,7 @@ export async function connectorContext({ connector, settings = {}, secrets = {},
   }
   for (const [name, value] of Object.entries(secrets)) await putSecret(db, keys, settingKey(connector.id, name), value, null);
   const store = new Store(db, { now });
-  const ctx = await buildContext({ connector, db, keys, fetch, log, now, appUrl, store, judge: () => judge, request });
+  const ctx = await buildContext({ connector, db, keys, fetch, log, now, appUrl, store, judge: () => judge, request, wake });
   return { ctx, db, store, keys };
 }
 

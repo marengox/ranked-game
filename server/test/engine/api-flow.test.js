@@ -68,7 +68,7 @@ test('scorer usage limit saves the gate and resumes only the score on retry', as
   assert.equal((await judgePrs({ store, judge, github })).judged, 1);
   assert.deepEqual(paths, ['decisions', 'judge', 'judge']); // the gate once, the score retried on the Codex judge
   const verdict = await store.getVerdict('pr', 'example/project#4');
-  assert.equal(verdict.scorePending, false); assert.equal(verdict.points, 15);
+  assert.equal(verdict.scorePending, false); assert.equal(verdict.points, 20);
   assert.equal((await store.getPr('example/project', 4)).size, 'L');
   const { readPlayerWeek, readBoard } = await import('../../src/engine/view.js');
   const item = (await readPlayerWeek(store, 'cleo', '2026-11-20')).items[0];
@@ -77,7 +77,7 @@ test('scorer usage limit saves the gate and resumes only the score on retry', as
   const event = board.players.find((p) => p.id === 'cleo').events.find((e) => e.ref === 'example/project#4');
   assert.equal(event.tier, 'major'); assert.equal(event.tierLabel, 'Major');
   await store.applyRevert('example/project#4', { repo: 'example/project', number: 5, mergedAt: at });
-  assert.equal((await store.ledgerRows()).find((row) => row.kind === 'revert').points, -15);
+  assert.equal((await store.ledgerRows()).find((row) => row.kind === 'revert').points, -20);
 });
 test('a direct-feature scoring retry reuses the original split and gate evidence', async (t) => {
   const { store } = await testStore(t, at); await store.upsertPr(pr(-20, { commits: ['sha1'] }));

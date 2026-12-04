@@ -56,7 +56,9 @@ async function setup(t) {
   const { store } = await testStore(t, AT);
   const gmail = fakeGmail();
   const google = new GoogleClient({ fetch: gmail.fetch, tokenFor: async () => 'token', now: () => new Date(AT) });
-  const handlers = createGoogleHandlers({ store, judge: scriptedJudge(), now: () => new Date(AT),
+  // wake: the engine publishes LP the moment a pass counts an award.
+  const wakes = [];
+  const handlers = createGoogleHandlers({ store, judge: scriptedJudge(), now: () => new Date(AT), wake: () => wakes.push(new Date(AT)),
     createSource: () => new OutreachSource({ google, players }) });
   // ctx.request runs the requested pass; here at once, so the test sees the re-read the hint asked for.
   const results = [];
@@ -67,11 +69,11 @@ async function setup(t) {
     Buffer.from(JSON.stringify({ message: { data: Buffer.from(JSON.stringify({ emailAddress: owner, historyId })).toString('base64') } })), 'gmail');
   const consumed = async () => (await store.query('SELECT state FROM gmail_mailboxes WHERE owner=$1', [owner])).rows[0]?.state.consumed;
   const replies = async () => (await store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => r.ref);
-  return { store, gmail, handlers, hint, results, consumed, replies };
+  return { store, gmail, handlers, hint, results, consumed, replies, wakes };
 }
 
 test('a Gmail push hint triggers an immediate re-read of the history since the checkpoint', async (t) => {
-  const { gmail, handlers, hint, results, consumed, replies } = await setup(t);
+  const { gmail, handlers, hint, results, consumed, replies, wakes } = await setup(t);
   assert.deepEqual(await handlers.gmail({ player: 'ada' }), {}, 'the first pass bootstraps the mailbox');
   assert.equal(await consumed(), '100');
 
@@ -84,11 +86,13 @@ test('a Gmail push hint triggers an immediate re-read of the history since the c
   assert.equal(await consumed(), '101');
   assert.equal((await replies()).length, 1);
   assert.match((await replies())[0], /contoso\.io.*reply/);
+  assert.equal(wakes.length, 1, 'the counted reply wakes the LP update at once');
 
   gmail.requests.length = 0;
   await hint(gmail.historyId);
   assert.deepEqual(gmail.requests, ['/history?maxResults=50&startHistoryId=101&historyTypes=messageAdded'], 'a repeated hint re-reads, finds nothing new');
   assert.equal((await replies()).length, 1);
+  assert.equal(wakes.length, 1, 'nothing counted, nothing to wake');
 });
 
 test('a Gmail error during a hinted re-read never moves the checkpoint, and later hints wait out the backoff', async (t) => {

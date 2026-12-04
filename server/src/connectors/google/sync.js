@@ -88,11 +88,11 @@ export async function judgeClaims({ store, source, judge, now, log = () => {} })
 
 // Source handlers for the processing loop. createSource() returns a fresh OutreachSource for each pass (its players are
 // the ones with Google connected). drive: { get(url) } reading the customers folder, or null. 'outreach' retries what
-// the pipeline still has waiting, on the reconcile timer.
+// the pipeline still has waiting, on the reconcile timer. wake: called when a pass counts an award (ctx.wake).
 export function createGoogleHandlers({ store, judge = null, createSource = null, attendance = null, drive = null, customers = null,
-  configuredMailboxes = [], aliases = '', now = () => new Date(), log = () => {} }) {
+  configuredMailboxes = [], aliases = '', now = () => new Date(), log = () => {}, wake = () => {} }) {
   const wrapRetry = (results, ingestion = []) => retryResult(results, ingestion, now);
-  const pipeline = () => createOutreachPipeline({ store, judge, now, log, aliases, dealOwner: customers?.dealOwner ?? null, configuredMailboxes });
+  const pipeline = () => createOutreachPipeline({ store, judge, now, log, wake, aliases, dealOwner: customers?.dealOwner ?? null, configuredMailboxes });
   const handlers = {};
   const playerOf = (player) => PLAYERS.find((p) => p.id === player || p.email === player);
   if (createSource) {
