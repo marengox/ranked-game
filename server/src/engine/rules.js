@@ -26,7 +26,8 @@ export const DEFAULT_RULES = Object.freeze({
   // the roster below, 0 to 1), so under-ranked players climb and over-ranked players fall back. mmrWeight is c; 0 turns MMR off.
   mmrHalfLife: 14,
   mmrWeight: 1,
-  // A player's first days ever, counted from their first work event.
+  // Placement, in game days: the first days of every season, a new player's first days from their first work event, and the
+  // first days of 1.0. Play is normal (losses apply) with the MMR multiplier at 1, and MMR keeps updating.
   placement: 14,
   // A raid win adds this to every player's LP on the day it pays.
   raid: 110,

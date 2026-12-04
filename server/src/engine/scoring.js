@@ -74,7 +74,8 @@ function median(values) {
 //   now         the instant to score up to: later events are ignored, and the open day has no close line yet
 //   launch      the first day of 1.0 (a day). Before it the multiplier is 1 and the old level is kept instead of an MMR; on it
 //               every player's MMR starts from that level rescaled to gap units (their level minus the roster's median
-//               level, players without one at 0). Without it MMR runs from the first day, each player starting at 0.
+//               level, players without one at 0), LP carries on as it was, and a placement opens for everyone. Without it
+//               MMR runs from the first day, each player starting at 0.
 //   multiplier  (change, { player, day, season, lp, placing, line, mmr, standing }) => m, the multiplier on a line's change
 //               (line: 'event' | 'close'). Default: mmrMultiplier (exp(c · standing) on gains, its inverse on losses,
 //               1 while placing or before launch). standing is null before launch.
@@ -87,10 +88,12 @@ function median(values) {
 //     Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the event lines.
 //     close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a raid win
 //     paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
-//     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: before
-//     the player's first work event, or one of their first `placement` days counted from it (never again). mmr: the
-//     hidden MMR the day ran on, from before its close (null before launch or before the player's first match). MMR moves
-//     at each close the player played (not on an away day), carries across seasons, and keeps moving while placing.
+//     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: a
+//     placement day, normal play with the multiplier at 1: before the player's first work event, or one of their first
+//     `placement` days counted from it (never again), and from launch on one of the first `placement` days of the season
+//     (counted from its first day scored) or of 1.0 (from launch). mmr: the hidden MMR the day ran on, from before its
+//     close (null before launch or before the player's first match). MMR moves at each close the player played (not on an
+//     away day), carries across seasons, and keeps moving while placing.
 //   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is the LP the
 //     event line moved (0 for a 0-point row); lp: LP right after it.
 export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, launch, multiplier = (change, context) => mmrMultiplier(change, context, rules), away = () => false } = {}) {
@@ -106,7 +109,7 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       firstDay: days[0] ?? null, firstWorkDay: firstWork ? dayOf(firstWork.t) : null,
       // a former player with no events and no dates never played: an empty range
       joined: p.from ?? (active ? null : days[0] ?? '9999-12-31'), left: p.until ?? (active ? null : days.at(-1) ?? ''),
-      season: null, lp: 0, band: 0, placed: 0, mmr: null, legacy: { placed: [], level: null }, rows: [], scored: [],
+      season: null, lp: 0, band: 0, mmr: null, legacy: { placed: [], level: null }, rows: [], scored: [],
     };
   });
   const firstDays = state.map((s) => s.firstDay).filter(Boolean).sort();
@@ -115,12 +118,15 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
   if (!first) return out;
   const byDay = new Map();
   for (const s of state) for (const x of s.counted) { const day = dayOf(x.t); if (!byDay.has(day)) byDay.set(day, []); byDay.get(day).push({ s, ...x }); }
-  let launched = launch == null;
+  let launched = launch == null, openSeason = null, seasonStart = null;
+  // Placement: the player's first `placement` days from `start` (a day, or null for none).
+  const placingFrom = (start, day) => start != null && start <= day && day < addDays(start, rules.placement);
   const rostered = (s, day) => s.days.has(day) || ((s.joined == null || s.joined <= day) && (s.left == null || day <= s.left));
 
   for (const day of daysBetween(first, dayOf(nowMs))) {
     const season = seasonOf(day);
     if (season == null) continue;
+    if (season !== openSeason) { openSeason = season; seasonStart = day; }
     const end = closeInstant(day).getTime(), closed = nowMs >= end;
     const raid = closed ? raidDays.filter((d) => d === day).length * rules.raid : 0;
     const playing = new Set(state.filter((s) => rostered(s, day) && !away(s.id, day)));
@@ -136,7 +142,11 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       if (s.season !== season) { s.season = season; s.lp = 0; s.band = 0; }
       if (launched && s.mmr == null && playing.has(s)) s.mmr = 0;
       today.set(s, 0); last.set(s, 0);
-      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing: s.firstWorkDay == null || day < s.firstWorkDay || s.placed < rules.placement, mmr: s.mmr, standing: null });
+      // Placing: before the player's first work event, their first days from it, and (from launch on) the first days of
+      // the season and of 1.0.
+      const placing = s.firstWorkDay == null || day < s.firstWorkDay || placingFrom(s.firstWorkDay, day)
+        || (launched && (placingFrom(seasonStart, day) || placingFrom(launch, day)));
+      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing, mmr: s.mmr, standing: null });
     }
     // Where each player stands by MMR against by LP, among the day's roster as the day opens.
     if (launched) {
@@ -178,7 +188,6 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       if (closed && launched && playing.has(s)) s.mmr = nextMmr(s.mmr, today.get(s) - finalMedian, rules);
       if (closed && !launched && s.firstWorkDay != null && day >= s.firstWorkDay) nextLevel(s.legacy, today.get(s), rules);
       s.lp += raid;
-      if (row.placing && s.firstWorkDay != null && day >= s.firstWorkDay) s.placed += 1;
       const raw = bandIndex(s.lp, rules), before = s.band;
       s.band = raw >= s.band ? raw : Math.min(s.band, bandIndex(s.lp + rules.demotionBuffer, rules));
       s.rows.push({

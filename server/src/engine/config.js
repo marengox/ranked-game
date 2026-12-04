@@ -3,7 +3,7 @@
 // Call loadEngine(db) at boot and before serving engine reads; the automatic season origin is initialized only if needed.
 import { readSettings, registerSettings } from '../core/settings.js';
 import { PLAYERS, setPlayers, setRules } from './rules.js';
-import { useCalendar } from './weeks.js';
+import { addDays, dayOf, useCalendar } from './weeks.js';
 import { setOwnDomains } from './counterparty-intake.js';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -18,6 +18,9 @@ const place = (v) => {
 registerSettings({
   // Until this weekly close, late data keeps its real week (importing history when the company starts). Empty: never.
   'engine.backfillUntil': { default: '', validate: optionalDate, label: 'Backfill history until (a weekly close)' },
+  // The first game day of 1.0 (the median-gap model and MMR): it opens a placement for everyone, and MMR starts from the
+  // old model's level. Empty: the first game day after the engine first loaded 1.0, recorded once.
+  'engine.launchDay': { default: '', validate: optionalDate, label: '1.0 launch (its first game day; empty: the day after the first start)' },
   // The first weekly close that can grant game rewards. Empty: the first week of the first season.
   'game.launchWeek': { default: '', validate: optionalDate, label: 'First week that grants game rewards' },
   // The default place for the game's weather when a viewer shares no location.
@@ -59,13 +62,25 @@ async function automaticOrigin(db, today, timezone) {
   return read();
 }
 
+// The 1.0 launch day when no admin set one: the first game day after the first load, recorded once so that later starts
+// keep it.
+const LAUNCH_KEY = 'engine:launchDay';
+async function recordedLaunch(db, now) {
+  await db.query('INSERT INTO sync_state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO NOTHING', [LAUNCH_KEY, addDays(dayOf(now), 1)]);
+  return (await db.query('SELECT value FROM sync_state WHERE key = $1', [LAUNCH_KEY])).rows[0].value;
+}
+let launch = null;
+// The first game day of 1.0 (scoring.js scoreRoster's launch), or null before loadEngine.
+export const launchDay = () => launch;
+
 // Historical reads need names and positions even after deactivation. PLAYERS remains
 // strictly active for identity, selectors and new work attribution.
 let roster;
 export const scoringRoster = () => roster ?? PLAYERS;
 
 // Applies everything and returns what it applied: { settings, players, seasons }.
-export async function loadEngine(db, { today = null } = {}) {
+// now: the moment of this load, which a first load records the launch day from.
+export async function loadEngine(db, { today = null, now = new Date() } = {}) {
   const [settings, allPlayers, seasons] = await Promise.all([readSettings(db), readPlayers(db, { all: true }), readSeasons(db)]);
   const origin = seasons.length ? null : await automaticOrigin(db, today, settings['company.timezone']);
   roster = allPlayers;
@@ -77,6 +92,7 @@ export async function loadEngine(db, { today = null } = {}) {
     timezone: settings['company.timezone'], weekClose: settings['company.weekClose'], seasons,
     backfillUntil: settings['engine.backfillUntil'] || null, today: origin,
   });
+  launch = settings['engine.launchDay'] || await recordedLaunch(db, now);
   return { settings, players, seasons };
 }
 

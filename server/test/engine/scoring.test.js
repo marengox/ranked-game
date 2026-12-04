@@ -275,17 +275,90 @@ test('attendance penalties are flat and separate: not points, not in the median,
   assert.equal(ada.days[0].close, 0, 'the close squares the work, not the penalties');
 });
 
-test('LP starts each season at 0; placement is a player\'s first days from their first work event, never again', () => {
-  const rules = { ...RULES, placement: 3 };
+test('LP starts each season at 0', () => {
   const seasonOf = (day) => (day < '2026-11-08' ? 1 : 2);
-  const { ada } = play({ ada: N(10).map((d) => event(d, 1, 8)), ben: [] }, { rules, seasonOf, now: END(N(10).at(-1)) });
-  assert.deepEqual(ada.days.map((d) => d.placing), [true, true, true, false, false, false, false, false, false, false]);
+  const { ada } = play({ ada: N(10).map((d) => event(d, 1, 8)), ben: [] }, { rules: MMR_RULES, seasonOf, now: END(N(10).at(-1)) });
   const firstOfTwo = ada.days.find((d) => d.season === 2);
   // the median of 8 and 0 is 4; ada's MMR carried over (above ben's) while both LP restarted at 0, so she is under-ranked
   assert.equal(round(firstOfTwo.lp, 6), round(f(4) * Math.exp(RULES.mmrWeight * 0.5), 6));
-  // a player who has not worked yet is placing; quiet days before the first event do not count towards placement
-  const late = play({ ada: [event('2026-11-05', 1, 8)], ben: [event('2026-11-02', 1, 1)] }, { rules, now: END('2026-11-09') }).ada;
-  assert.deepEqual(late.days.map((d) => d.placing), [true, true, true, true, true, true, false, false]);
+});
+
+// ---- Placement ----
+// Placement (rules.placement game days) is the first days of every season, a new player's first days from their first work
+// event, and the first days from the launch of 1.0. It is normal play with the MMR multiplier at exactly 1.
+
+test('placement is the first days of every season, for everyone', () => {
+  const rules = { ...RULES, placement: 3 };
+  const seasonOf = (day) => (day < '2026-11-08' ? 1 : 2);
+  const { ada, ben } = play({ ada: N(10).map((d) => event(d, 1, 8)), ben: [event('2026-11-02', 1, 1)] }, { rules, seasonOf, now: END(N(10).at(-1)) });
+  const flags = [true, true, true, false, false, false, true, true, true, false];
+  assert.deepEqual(ada.days.map((d) => d.placing), flags);
+  assert.deepEqual(ben.days.map((d) => d.placing), flags, 'a veteran places again at the start of every season');
+});
+
+test('placement runs at m = 1 and losses still apply', () => {
+  // as in the losses test above: a raid lifts everyone to the same LP on day one of season 2; on day two ada and eve do
+  // nothing while the rest score 10. In placement their losses are the plain curve, not scaled by their multipliers.
+  const extra = { ben: [event('2026-11-08', 1, 10)], cleo: [event('2026-11-08', 1, 10)], dan: [event('2026-11-08', 1, 10)] };
+  const options = { rules: { ...RULES, placement: 3 }, seasonOf: seasonTwo, raidDays: ['2026-11-07'], now: END('2026-11-08') };
+  const { ada, eve } = scoreRoster(ladder(extra), options);
+  const [adaDay, eveDay] = [ada.days.at(-1), eve.days.at(-1)];
+  assert.equal(adaDay.placing, true);
+  assert.ok(adaDay.mmr > 0 && eveDay.mmr < 0, 'MMR keeps running through placement');
+  assert.equal(round(adaDay.close, 6), round(f(-10), 6));
+  assert.equal(round(eveDay.close, 6), round(f(-10), 6));
+  assert.equal(round(adaDay.lp, 6), round(RULES.raid + f(-10), 6));
+  // the multiplier hook is told the day is placing
+  const contexts = [];
+  scoreRoster(ladder(extra), { ...options, multiplier: (change, c) => { contexts.push(c); return 1; } });
+  assert.ok(contexts.some((c) => c.day === '2026-11-08') && contexts.filter((c) => c.day === '2026-11-08').every((c) => c.placing));
+});
+
+test('a new player\'s placement starts at their first work event, mid-season, and only once', () => {
+  const rules = { ...RULES, placement: 3 };
+  // the season starts on 2026-11-02 with ben; ada's first event is on 2026-11-07, after the season's placement
+  const { ada, ben } = play({ ada: [event('2026-11-07', 1, 8)], ben: [event('2026-11-02', 1, 1)] }, { rules, now: END('2026-11-12') });
+  // days 2026-11-02 .. 2026-11-12: placing before ada has played at all, then her first 3 days from 2026-11-07
+  assert.deepEqual(ada.days.map((d) => d.placing), [true, true, true, true, true, true, true, true, false, false, false]);
+  assert.deepEqual(ben.days.map((d) => d.placing), [true, true, true, false, false, false, false, false, false, false, false]);
+  // a later season opens a season placement, never a second new-player one
+  const seasonOf = (day) => (day < '2026-11-11' ? 1 : 2);
+  const later = play({ ada: [event('2026-11-07', 1, 8)], ben: [event('2026-11-02', 1, 1)] }, { rules, seasonOf, now: END('2026-11-16') }).ada;
+  assert.deepEqual(later.days.filter((d) => d.season === 2).map((d) => d.placing), [true, true, true, false, false, false]);
+});
+
+test('launch keeps every player\'s LP and opens a placement for everyone at the first game day after it', () => {
+  // a steady roster plays the old model until launch; from launch on ada scores 40 a day, well above her old level
+  const launch = '2026-11-25';
+  const before = N(23); // 2026-11-02 to 2026-11-24
+  const after = N(16, launch); // 2026-11-25 to 2026-12-10
+  const steady = { ada: 10, ben: 20, cleo: 0, dan: 50 };
+  const roster = Object.entries(steady).map(([id, pts]) => ({ id, events: [...before.map((d) => event(d, 1, pts)), ...after.map((d) => event(d, 1, id === 'ada' ? 40 : pts))] })); // cleo's rows are 0-point work
+  const out = scoreRoster(roster, { launch, now: END(after.at(-1)) });
+  const flat = scoreRoster(roster, { launch, now: END(after.at(-1)), multiplier: () => 1 });
+  const row = (id, day) => out[id].days.find((d) => d.day === day);
+  const end = addDays(launch, RULES.placement); // the first day after placement
+  assert.ok(row('dan', addDays(launch, -1)).lp > 0);
+  for (const id of Object.keys(steady)) {
+    // no reset: launch day starts from the LP the day before closed on
+    const first = row(id, launch), prev = row(id, addDays(launch, -1));
+    assert.equal(round(first.lp, 6), round(prev.lp + first.delta, 6), id);
+    // every veteran places for the two weeks from launch, at m = 1, and then not
+    assert.equal(prev.placing, false, id);
+    assert.ok(out[id].days.filter((d) => d.day >= launch && d.day < end).every((d) => d.placing), id);
+    assert.equal(row(id, end).placing, false, id);
+    for (const d of out[id].days.filter((x) => x.day < end)) assert.equal(d.lp, flat[id].days.find((x) => x.day === d.day).lp, `${id} ${d.day}`);
+  }
+  // without placement ada's launch day would run on her multiplier: at 0 LP with cleo but above her by MMR, she is under-ranked
+  const unplaced = scoreRoster(roster, { launch, rules: { ...RULES, placement: 0 }, now: END(launch) }).ada.days.at(-1);
+  assert.ok(unplaced.lp > row('ada', launch).lp);
+});
+
+test('before launch a new season does not open a placement: that is a 1.0 rule', () => {
+  const rules = { ...RULES, placement: 3 };
+  const seasonOf = (day) => (day < '2026-11-08' ? 1 : 2);
+  const { ben } = play({ ada: N(10).map((d) => event(d, 1, 8)), ben: [event('2026-11-02', 1, 1)] }, { rules, seasonOf, launch: '2026-11-20', now: END(N(10).at(-1)) });
+  assert.deepEqual(ben.days.map((d) => d.placing), [true, true, true, false, false, false, false, false, false, false]);
 });
 
 test('a raid win pays its flat bonus at the close of its day, apart from the net', () => {

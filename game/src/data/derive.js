@@ -77,7 +77,7 @@ export function derive(board, opts = {}) {
     return {
       ...p,
       events: p.events ?? [],
-      placing: Boolean(p.placing ?? today?.placing ?? p.calibrating ?? false), // a new player's very first 14 days ever (never again in a later season)
+      placing: Boolean(p.placing ?? today?.placing ?? p.calibrating ?? false), // placement: a season's first 14 days, a new player's first 14 from their first event, and 1.0's first 14
       weekGain: modelF ? week.reduce((s, d) => s + (d.gain ?? 0), 0) : null, // LP from events this week, what the MVP and the weekly set piece go by
       weekNet: week.reduce((s, d) => s + netOf(d), 0),
       xp: clamp((p.rating - floor) / Math.max(1, ceil - floor)), // 0..1 through the current rank band

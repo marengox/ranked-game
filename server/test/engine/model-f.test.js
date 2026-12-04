@@ -5,6 +5,7 @@ import { testStore } from './helpers.js';
 import { readBoard, readAgentSummary, publicRules, RECENT_EVENTS } from '../../src/engine/view.js';
 import { replay, parseArgs, rulesFrom } from '../../scripts/lp-replay.js';
 import { RULES } from '../../src/engine/rules.js';
+import { launchDay, loadEngine } from '../../src/engine/config.js';
 
 const merged = (number, at, extra = {}) => ({ repo: 'northwind/bundle', number, player: 'cleo', author: 'cleo-northwind', title: 'PR ' + number, url: 'https://x/' + number, mergedAt: at, isRevert: false, reverts: null, ...extra });
 const ruling = (size) => ({ size, summary: 'Does a thing.', reason: 'Because.', promptVersion: 'v1', model: 'm' });
@@ -34,6 +35,34 @@ test('the first days of a season are placement, and the board says so; the open 
   assert.equal(cleo.placing, true);
   assert.equal(cleo.today.placing, true);
   assert.equal(cleo.today.close, 0);
+});
+
+test('1.0 opens a placement for everyone, veterans too, from the launch day the admin set', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-10T12:00:00Z', { settings: { 'engine.launchDay': '2026-11-18' } });
+  await rule(store, 1, '2026-10-20T18:00:00Z', 'M'); // cleo's first event: her own placement and the season's are long over
+  assert.equal((await player(store, clock.at, 'cleo')).placing, false);
+  clock.at = new Date('2026-11-24T18:00:00Z');
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(cleo.placing, true);
+  assert.deepEqual(cleo.days.filter((d) => d.day >= '2026-11-16' && d.day <= '2026-11-19').map((d) => d.placing), [false, false, true, true]);
+  // two weeks: the last placing day is 2026-12-01
+  clock.at = new Date('2026-12-02T18:00:00Z');
+  const later = await player(store, clock.at, 'cleo');
+  assert.equal(later.days.find((d) => d.day === '2026-12-01').placing, true);
+  assert.equal(later.placing, false);
+});
+
+test('without a launch day set, 1.0 launches at the first game day after the engine first loads, recorded once', async (t) => {
+  const { db } = await testStore(t, '2026-11-17T18:00:00Z', { settings: { 'engine.launchDay': '' } });
+  await db.query("DELETE FROM sync_state WHERE key = 'engine:launchDay'"); // as on the first start of 1.0
+  await loadEngine(db, { now: new Date('2026-11-17T18:00:00Z') }); // Tue 10:00 Pacific: game day 2026-11-17 is open
+  assert.equal(launchDay(), '2026-11-18');
+  await loadEngine(db, { now: new Date('2026-12-01T18:00:00Z') });
+  assert.equal(launchDay(), '2026-11-18', 'later starts keep the recorded day');
+  // the admin's setting wins
+  await db.query("UPDATE settings SET value = '\"2026-11-20\"' WHERE key = 'engine.launchDay'");
+  await loadEngine(db, { now: new Date('2026-12-01T18:00:00Z') });
+  assert.equal(launchDay(), '2026-11-20');
 });
 
 test('a PR judged late lands on the game day it is judged, and the closed day it merged on stays as it was', async (t) => {

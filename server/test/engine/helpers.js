@@ -24,6 +24,8 @@ export const TEST_SETTINGS = {
   'company.weekClose': { day: 'friday', time: '16:00' },
   'engine.backfillUntil': '2026-11-13',
   'game.launchWeek': '2026-11-13',
+  // 1.0 from the first day of Season 1: the tests run the median-gap model and MMR throughout.
+  'engine.launchDay': '2026-10-10',
   'access.allowedDomains': ['northwind.example'],
 };
 export const TEST_SEASONS = [{ name: 'Season 1', start: '2026-10-16', end: '2026-12-31' }];

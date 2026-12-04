@@ -3,7 +3,7 @@
 // scoring.js), so the board shows LP as of the request and nothing is stored. Points and the median are internal to
 // scoring: nothing here passes them on.
 import { RULES, IMPACT_TIERS } from './rules.js';
-import { scoringRoster } from './config.js';
+import { launchDay, scoringRoster } from './config.js';
 import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, ledgerInstant, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
 import { scoreRoster, standings, weekRows } from './scoring.js';
 import { seasonRaids } from './raids.js';
@@ -28,8 +28,9 @@ export function ledgerEvents(ledger) {
 
 // Pure: every player's days, events and closed weeks, from the very first one, across seasons.
 // events: ledgerEvents(). scores: [{ player, week, score }] (the weekly points). raidWeeks: the weeks a raid paid in; it pays
-// on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of.
-export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES }) {
+// on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of. launch: the first
+// game day of 1.0 (default: the engine's, config.js launchDay).
+export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES, launch = launchDay() }) {
   const openWeek = weekOf(now);
   const firstClose = firstScoredClose();
   const firstDay = addDays(firstClose, -6);
@@ -45,7 +46,7 @@ export function careerRows({ events, scores, raidWeeks, throughWeek, now = new D
   const from = firsts[0] && firsts[0] < firstDay ? firsts[0] : firstDay;
   // The whole roster plays each day together: a player's LP depends on the team's median.
   const matches = scoreRoster(roster.map((p) => ({ id: p.id, events: events[p.id] ?? [], active: p.active !== false, from: p.activeFrom ?? null, until: p.activeUntil ?? null })),
-    { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules });
+    { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules, launch: launch ?? undefined });
   return roster.map((player) => {
     const scored = matches[player.id];
     const weekly = byPlayer.get(player.id) ?? new Map();
