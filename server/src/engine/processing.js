@@ -90,6 +90,8 @@ export function createProcessing({ store, game = null, feed = null, handlers = {
         await timed(log, 'materialize', version, () => feed?.materialize?.({ now: now() }));
         await store.query(`UPDATE processing_head SET published_version=GREATEST(published_version,$2),
           lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1`, [owner, version]);
+        // Latency: outreach awarded in this version or earlier has now reached LP.
+        await store.query(`UPDATE outreach_timings SET applied_at=$2 WHERE applied_at IS NULL AND board_version <= $1`, [version, at]);
         log('ranked_published', { version });
       } catch (error) {
         await store.query('UPDATE processing_head SET lease_owner=NULL,lease_until=NULL WHERE id=1 AND lease_owner=$1', [owner]);

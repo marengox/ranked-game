@@ -392,6 +392,12 @@ export class Store {
     }
     await flush();
   }
+  // Latency: the first sighting of each (source, ref); later offers keep it.
+  async seen(events, at = this.now()) {
+    await this.query(`INSERT INTO outreach_timings (source,ref,occurred_at,seen_at)
+      SELECT e->>'source',e->>'ref',(e->>'at')::timestamptz,$2 FROM jsonb_array_elements($1) AS e ON CONFLICT DO NOTHING`,
+    [JSON.stringify(events.map(({ source, ref, at: occurred }) => ({ source, ref, at: occurred }))), at]);
+  }
   async pendingCandidates() {
     return (await this.query(`SELECT payload FROM outreach_candidates
       WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
@@ -401,8 +407,9 @@ export class Store {
     return (await this.query(`SELECT DISTINCT prospect, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
   }
   async readyCandidate(event, evaluated) {
-    await this.query(`UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
-      WHERE source=$1 AND ref=$2 AND state='pending'`,
+    await this.query(`WITH ruled AS (UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
+      WHERE source=$1 AND ref=$2 AND state='pending' RETURNING source,ref)
+      UPDATE outreach_timings t SET classified_at=$5 FROM ruled WHERE t.source=ruled.source AND t.ref=ruled.ref`,
     [event.source,event.ref,evaluated ? 'ready' : 'irrelevant',JSON.stringify(evaluated ?? event),this.now()]);
   }
   async delayCandidate(event) {
@@ -420,7 +427,12 @@ export class Store {
           if (row.payload?.perThread) continue;
           break;
         }
-        if (row.state === 'ready' && await db.recordAutomatic(row.payload)) counted++;
+        if (row.state === 'ready' && await db.recordAutomatic(row.payload)) {
+          counted++;
+          // The award bumped board_version in this transaction: it reaches LP when that version is published.
+          await db.query(`UPDATE outreach_timings SET awarded_at=$3,board_version=(SELECT board_version FROM processing_head WHERE id=1)
+            WHERE source=$1 AND ref=$2`, [row.source,row.ref,db.now()]);
+        }
         await db.query('UPDATE outreach_candidates SET settled=true,updated_at=$3 WHERE source=$1 AND ref=$2',
           [row.source,row.ref,db.now()]);
         settled++;
@@ -442,6 +454,8 @@ export class Store {
         `INSERT INTO signals (ref, source, occurred_at, sender, subject, stage, counterparty, reason, judged_at, player, evidence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (ref) DO NOTHING`, [s.ref, s.source, s.at, s.sender ?? null, s.subject ?? null, s.stage ?? null, s.counterparty ?? null, s.reason ?? null, judged, s.player ?? outreachOwner(), JSON.stringify(s)]);
     }
+    // A notice's candidate shares its (source, ref), so it is seen when the notice is.
+    if (list.length) await this.seen(list);
   }
   async unjudgedSignals(limit, maxAttempts = 5) {
     return (await this.query(`SELECT ref, source, occurred_at, sender, subject, evidence, player FROM signals WHERE judged_at IS NULL AND attempts < $2 ORDER BY occurred_at LIMIT $1`, [limit, maxAttempts])).rows;
@@ -449,6 +463,7 @@ export class Store {
   async ruleSignal(ref, { stage, counterparty, reason, promptVersion, model }) {
     await this.query(`UPDATE signals SET stage = $2, counterparty = $3, reason = $4, prompt_version = $5, model = $6, judged_at = $7, judge_error = NULL WHERE ref = $1`,
       [ref, stage, counterparty || null, reason, promptVersion, model, this.now()]);
+    await this.query(`UPDATE outreach_timings t SET classified_at=$2 FROM signals s WHERE s.ref=$1 AND t.source=s.source AND t.ref=s.ref`, [ref, this.now()]);
   }
   async recordSignalFailure(ref, message) { await this.query('UPDATE signals SET attempts = attempts + 1, judge_error = $2 WHERE ref = $1', [ref, message]); }
   async winningSignals() {
