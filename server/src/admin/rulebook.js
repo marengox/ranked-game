@@ -35,7 +35,7 @@ function lossRule(weight) {
 // '16:00' -> '4 pm', '09:30' -> '9:30 am', '00:00' -> '12 am'.
 export function clockTime(hhmm) {
   const [h, m] = String(hhmm).split(':').map(Number);
-  if (h === 24 || (h === 0 && !m)) return 'midnight';
+  if (h === 24) return 'midnight'; // a 24:00 close: the end of the day
   const hour = h % 12 === 0 ? 12 : h % 12;
   return `${hour}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'am' : 'pm'}`;
 }
