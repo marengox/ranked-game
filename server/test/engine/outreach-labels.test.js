@@ -107,3 +107,33 @@ test('migration 100 backfills LinkedIn names from the candidates the rows were s
   await db.exec(await (await import('node:fs/promises')).readFile(new URL('../../migrations/100_outreach_label.sql', import.meta.url), 'utf8'));
   assert.deepEqual((await db.query('SELECT prospect, stage, label FROM outreach ORDER BY prospect, stage')).rows, after);
 });
+
+test('an unanswered LinkedIn outreach is shown by name, and the judge sees who it went to', async (t) => {
+  const { store, clock } = await fresh(t);
+  const seen = [];
+  const judge = { async classify(candidate) { seen.push(candidate); return { valid: true, stage: candidate.stage }; } };
+  // LinkedIn chat messages carry no recipient list: the opener is addressed to everyone in the chat.
+  const chat = {
+    channel: 'linkedin', ref: 'li9', player: 'ada', owner: 'ada-profile',
+    participants: [{ role: 'player', identity: 'ada-profile' }, { role: 'party', identity: PROFILE, name: 'Keaton Smith' }],
+    messages: [{ sender: 'ada-profile', at: '2026-11-18T10:00:00Z', text: 'Hi Keaton, free for 20 minutes?' }],
+  };
+  const pipeline = createOutreachPipeline({ store, judge, now: () => clock.at });
+  await pipeline.offer([chat]);
+  assert.deepEqual(await labels(store), [{ prospect: PROFILE, stage: 'outreach', label: 'Keaton Smith' }]);
+  const { rows } = await store.query(`SELECT payload FROM outreach_candidates WHERE source = 'linkedin'`);
+  assert.ok(rows[0].payload.conversation.participants.some((p) => p.role === 'party' && p.identity === PROFILE),
+    'the conversation kept for the judge names the person the outreach went to');
+});
+
+test('migration 100 also names LinkedIn rows from the LinkedIn chat cache', async (t) => {
+  const { db } = await fresh(t);
+  // An unanswered LinkedIn outreach recorded before labels: its candidate named nobody, only the chat cache does.
+  await db.query(`INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, ref) VALUES ($1, $1, 'outreach', 'counted', now(), 'linkedin', 'li7:outreach')`, [PROFILE]);
+  const cache = { conversations: { li7: { channel: 'linkedin', ref: 'li7', participants: [{ role: 'player', identity: 'ada-profile' }, { role: 'party', identity: PROFILE, name: 'Keaton  Smith' }] } } };
+  await db.query(`INSERT INTO sync_state (key, value) VALUES ('unipile_chats:acc1', $1)`, [JSON.stringify(cache)]);
+  const sql = (await import('node:fs')).readFileSync(new URL('../../migrations/100_outreach_label.sql', import.meta.url), 'utf8');
+  await db.exec(sql); await db.exec(sql);
+  const { rows } = await db.query(`SELECT label FROM outreach WHERE prospect = $1`, [PROFILE]);
+  assert.deepEqual(rows, [{ label: 'Keaton Smith' }]);
+});

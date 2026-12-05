@@ -20,3 +20,18 @@ FROM (
   WHERE o.label IS NULL AND o.source NOT IN ('email', 'calendar', 'signed', 'drive', 'claim', 'demo')
 ) n
 WHERE o.entry_key = n.entry_key AND o.stage = n.stage AND n.name IS NOT NULL;
+
+-- A candidate's conversation keeps only the people on its opening messages, and a LinkedIn chat message has no
+-- recipient list, so an unanswered LinkedIn outreach can carry no named party. The LinkedIn chat cache
+-- (sync_state 'unipile_chats:<account>', JSON text) names every party: fill what is still empty from it.
+UPDATE outreach o SET label = n.name
+FROM (
+  SELECT DISTINCT ON (lower(p->>'identity')) lower(p->>'identity') AS identity,
+         left(btrim(regexp_replace(p->>'name', '\s+', ' ', 'g')), 200) AS name
+  FROM sync_state s
+  CROSS JOIN LATERAL jsonb_each(COALESCE(s.value::jsonb->'conversations', '{}'::jsonb)) AS c
+  CROSS JOIN LATERAL jsonb_array_elements(COALESCE(c.value->'participants', '[]'::jsonb)) AS p
+  WHERE s.key LIKE 'unipile_chats:%' AND p->>'role' = 'party' AND btrim(COALESCE(p->>'name', '')) <> ''
+  ORDER BY lower(p->>'identity'), s.updated_at DESC
+) n
+WHERE o.label IS NULL AND o.source = 'linkedin' AND lower(split_part(o.prospect, '#', 1)) = n.identity;

@@ -39,10 +39,12 @@ const DOCUMENT_STAGES = new Set(['qualified', 'deal']);
 const keyOf = (event) => (DOCUMENT_STAGES.has(event.stage) ? `${event.prospect}#${event.document ?? event.ref}` : event.party);
 const keyed = (event) => ({ ...event, key: keyOf(event) });
 
-// The first messages of a conversation, with only the people on them.
+// The first messages of a conversation, with only the people on them. A message without a recipient list (a LinkedIn
+// chat message) is addressed to everyone in the conversation.
 function opening(conversation, count) {
   const messages = conversation.messages.slice(0, count);
-  const seen = new Set(messages.flatMap((m) => [m.sender, ...(m.to ?? [])]));
+  const everyone = conversation.participants.map((p) => p.identity);
+  const seen = new Set(messages.flatMap((m) => [m.sender, ...(m.to ?? everyone)]));
   return { ...conversation, participants: conversation.participants.filter((p) => seen.has(p.identity)), messages };
 }
 
@@ -80,7 +82,7 @@ export function stagesOf(item) {
   }
   // A party whose key is not readable (a LinkedIn profile id) is shown to players by name.
   return found.filter((event) => event.at).map((event) => {
-    const label = partyLabel({ source: sourceOf(item), party: event.party, conversation: event.conversation });
+    const label = partyLabel({ source: sourceOf(item), party: event.party, conversation });
     return { ...event, at: iso(event.at), player: item.player, source: sourceOf(item), ...(label ? { label } : {}) };
   });
 }
