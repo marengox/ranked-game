@@ -205,7 +205,7 @@ function outreachWork(st, p, week, data) {
   if (!items.length) return stageTiles(data.items, stage, p) + only + none(stage ? 'None this week.' : 'Nothing this week.');
   const rows = items.map((i) => {
     const taken = i.points < 0;
-    return `<tr><td><span class="tl-prospect"><i aria-hidden="true">${esc((i.prospect ?? '?')[0].toUpperCase())}</i><span><b>${esc(i.prospect ?? i.title)}</b>${why(i)}</span></span></td>
+    return `<tr><td><span class="tl-prospect"><i aria-hidden="true">${esc((i.title || i.prospect || '?')[0].toUpperCase())}</i><span><b>${esc(i.title || i.prospect)}</b>${why(i)}</span></span></td>
       <td>${chip(taken ? `${i.type} taken back` : i.type, taken ? 'dn' : `stage-${i.stage ?? ''}`)}</td><td class="dim">${esc(M.SOURCES[i.source] ?? i.source ?? '')}</td><td class="dim">${esc(M.whenPT(i.at))}</td>
       <td class="num ${taken ? 'dn' : ''}">${taken ? '–' : M.lpCell(M.lpOfItem(p, i))}</td></tr>`;
   }).join('');

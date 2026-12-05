@@ -40,7 +40,7 @@ const ledgerSelect = (source) => `
          v.kind AS v_kind, v.ref AS v_ref, v.tier AS v_tier, v.points AS v_points, v.rationale, v.relevant, v.category, v.score_pending,
          v.gate_model, v.score_model, v.decided_at, v.evidence IS NOT NULL AS has_evidence,
          p.title AS pr_title, p.url AS pr_url, p.size AS pr_size, p.reason AS pr_reason, p.summary AS pr_summary, p.reverted_at,
-         o.prospect, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage
+         o.prospect, o.label AS o_label, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage
     FROM ${source} l
     LEFT JOIN prs p ON l.kind = 'pr' AND ${prRef} = l.ref
     LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND ${outreachRef} = ${outreachLedgerRef} LIMIT 1) o ON true
@@ -70,7 +70,7 @@ const tierLabel = (id) => IMPACT_TIERS.find((t) => t.id === id)?.label ?? id;
 function ledgerEvent(r, corrections, latest, disputes) {
   const key = eventKey('l', r.kind, r.ref);
   const note = r.kind === 'social' || r.kind === 'attendance' ? evidenceNote(r.note) : {};
-  const title = r.pr_title ?? r.o_title ?? r.prospect ?? note.title ?? (r.kind === 'attendance' ? 'Standup' : null) ?? r.ref;
+  const title = r.pr_title ?? (r.o_label || r.o_title || r.prospect || null) ?? note.title ?? (r.kind === 'attendance' ? 'Standup' : null) ?? r.ref;
   const tier = latest.get(key)?.to_tier ?? r.v_tier ?? null;
   return {
     id: eventId('l', r.kind, r.ref), scored: true, kind: r.kind, ref: r.ref, player: r.player, playerName: playerName(r.player),

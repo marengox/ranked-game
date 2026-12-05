@@ -24,6 +24,7 @@ import { asJudge } from './judge.js';
 import { eventVerdict, modelCall, parallel, withClaim } from './judge-work.js';
 import { prospectOf, resolveCounterparty, findMatchingEmailPlayers } from './counterparty-intake.js';
 import { historyStart } from './weeks.js';
+import { partyLabel } from './parties.js';
 
 const iso = (at) => new Date(at).toISOString();
 const earliest = (a, b) => new Date(a.at) - new Date(b.at);
@@ -77,7 +78,11 @@ export function stagesOf(item) {
     }
     if (reply) found.push({ prospect: prospectKeyOf(channel, reply.party), party: reply.party, ...base, at: reply.at, ref, conversation, stage: 'reply' });
   }
-  return found.filter((event) => event.at).map((event) => ({ ...event, at: iso(event.at), player: item.player, source: sourceOf(item) }));
+  // A party whose key is not readable (a LinkedIn profile id) is shown to players by name.
+  return found.filter((event) => event.at).map((event) => {
+    const label = partyLabel({ source: sourceOf(item), party: event.party, conversation: event.conversation });
+    return { ...event, at: iso(event.at), player: item.player, source: sourceOf(item), ...(label ? { label } : {}) };
+  });
 }
 
 // A meeting goes to the outside organisation most of its outside attendees belong to, and counts for one party of

@@ -8,10 +8,10 @@ export const outreachLedgerRef = String.raw`regexp_replace(l.ref, ':(outreach|re
 export async function eventLabels(db) {
   const [prs, outreach, verdicts] = await Promise.all([
     db.query(`SELECT ${prRef} AS ref, title, size FROM prs p`),
-    db.query(`SELECT DISTINCT ${outreachRef} AS ref, prospect FROM outreach o`),
+    db.query(`SELECT DISTINCT ${outreachRef} AS ref, COALESCE(o.label, o.prospect) AS title FROM outreach o`),
     db.query(`SELECT v.tier, CASE WHEN v.kind IN ('pr', 'direct') THEN 'pr:' || v.ref WHEN v.kind = 'social' THEN 'social:' || v.ref ELSE 'outreach:' || ${outreachRef} END AS key FROM verdicts v LEFT JOIN outreach o ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}`),
   ]);
-  return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.prospect])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
+  return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.title])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
 }
 
 // ref: the event's own '<source>:<ref>', whose rows (its reply and its ':outreach') are left out: the history is what
@@ -38,7 +38,7 @@ export async function weekItems(db, week, options = {}) {
   const { rows } = await db.query(
     `SELECT l.player, l.kind, l.ref, l.points::float8 AS points, l.note, l.week::text AS week, l.event_at,
        p.repo, p.number, p.title, p.url, p.size, p.judge_size, p.summary, p.reason, p.override_by, p.override_reason, p.ship_claimed_at, p.ship_confirmed_at, p.ship_confirmed_by, p.reverted_at, p.merged_at, p.player AS pr_player,
-       o.prospect, o.stage, o.status, o.source, o.title AS outreach_title, o.reason AS outreach_reason, o.occurred_at, v.tier
+       o.prospect, o.label AS outreach_label, o.stage, o.status, o.source, o.title AS outreach_title, o.reason AS outreach_reason, o.occurred_at, v.tier
      FROM ledger l
      LEFT JOIN prs p ON ${prRef} = CASE WHEN l.kind IN ('pr', 'ship', 'revert') THEN l.ref
                                             WHEN l.kind = 'override' THEN split_part(l.ref, '@', 1) END

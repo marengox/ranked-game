@@ -165,6 +165,15 @@ test('the WORK tab of a week with only outreach starts with the week by stage, a
   assert.ok(!only.includes('a.example'), 'the filter hides the other stages');
 });
 
+test('the WORK outreach list names a LinkedIn party by its title, never its provider id; a domain stays a domain', () => {
+  const items = [{ ...prospect('reply', 'acoaaf27bsgbttjusxyscjqeisy2z_qtcc-8nb0', 1), title: 'Keaton Smith' }, { ...prospect('reply', 'a.example', 1), title: 'a.example' }, prospect('outreach', 'b.example', 1)];
+  const html = frame(state({ kind: { cleo: 'outreach' }, work: week(items) }));
+  assert.match(html, /<i aria-hidden="true">K<\/i><span><b>Keaton Smith<\/b>/);
+  assert.ok(!html.includes('acoaaf27'), 'the provider id is not shown');
+  assert.match(html, /<b>a\.example<\/b>/);
+  assert.match(html, /<b>b\.example<\/b>/, 'an item without a title shows its prospect');
+});
+
 test('the WORK tab of a week with both kinds has a switch (PRs first) that shows one kind at a time', () => {
   const items = [pr({ number: 1 }), pr({ number: 2, type: 'S', points: 1 }), prospect('reply', 'a.example', 1)];
   const html = frame(state({ work: week(items) }));

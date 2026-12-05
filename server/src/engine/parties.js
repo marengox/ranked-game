@@ -63,6 +63,18 @@ export function partiesOf(event) {
   }));
 }
 
+// What players call an outreach row's party when its prospect key is not readable: a LinkedIn profile's key is a
+// provider id, so the row is labelled with the person's name from the conversation. Email, calendar, signed and
+// folder rows keep their prospect (a domain or an address) and get no label; nor does a party without a name.
+const READABLE_SOURCES = new Set(['email', 'calendar', 'signed', 'drive', 'claim']);
+export function partyLabel({ source, party, conversation } = {}) {
+  if (!conversation || !party || READABLE_SOURCES.has(source) || conversation.channel === 'email') return null;
+  const identity = String(party).toLowerCase();
+  const person = (conversation.participants ?? []).find((p) => p.role === 'party' && String(p.identity ?? '').toLowerCase() === identity);
+  const name = String(person?.name ?? '').replace(/\s+/g, ' ').trim();
+  return name ? name.slice(0, 200) : null;
+}
+
 // What the funnel already counted for a party, for the models: how many of each stage and the weightiest few.
 const STAGE_ORDER = ['deal', 'qualified', 'meeting', 'reply', 'outreach'];
 export function scoredSummary(rows) {

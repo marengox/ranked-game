@@ -152,7 +152,7 @@ function workItem(row) {
   }
   if (row.prospect) {
     return {
-      ...tierFields(row.tier), kind: row.kind, ref: row.ref, prospect: row.prospect, stage: row.stage, player: row.player, title: row.prospect,
+      ...tierFields(row.tier), kind: row.kind, ref: row.ref, prospect: row.prospect, stage: row.stage, player: row.player, title: row.outreach_label ?? row.prospect,
       type: { outreach: 'Outreach', reply: 'Reply', meeting: 'Meeting', qualified: 'Qualified', deal: 'Deal' }[row.stage] ?? row.stage,
       source: row.source, points: row.points, reason: row.outreach_reason, note: row.note, status: row.status, at: row.occurred_at ?? row.event_at ?? null,
     };

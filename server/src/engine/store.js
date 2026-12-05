@@ -2,6 +2,7 @@
 // pool is the database interface from core/db.js ({ query, tx }); inside tx() the Store wraps the transaction.
 import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import * as events from './event-index.js';
+import { partyLabel } from './parties.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
 import { dayOf, ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
@@ -364,14 +365,16 @@ export class Store {
   // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
   // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
   // a reminder or a re-send, adds nothing.
-  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage] }) {
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null }) {
+    // A candidate offered before labels were written still carries its conversation, so its label is worked out here.
+    const shown = label ?? partyLabel({ source, party, conversation });
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
     const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, document });
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
       const { rows } = await db.query(
-        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title) VALUES ($1, $1, $2, $3, 'counted', $4, $5, $6, $7)
-         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title]);
+        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $1, $2, $3, 'counted', $4, $5, $6, $7, $8)
+         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title, shown]);
       if (!rows.length) {
         if (source !== 'signed') return false;
         const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [entryKey, stage])).rows[0];
