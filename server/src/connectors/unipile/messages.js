@@ -19,6 +19,16 @@ const MAX_MESSAGE_PAGES = 8;
 const OVERLAP_MS = 5 * 60_000;
 // Conversations offered on each pass: those active since the last pass, with an overlap.
 const OFFER_OVERLAP_MS = 2 * 86_400_000;
+// Catch-up full scans. Unipile imports an account's LinkedIn history in the background after the account is created,
+// and a chat imported late keeps its own (older) activity time, so the change scans, which list only the chats active
+// since the checkpoint, never see it. Each account is therefore read in full again when Unipile says its sync finished
+// (the account status webhook, requestFullRead), once a day whatever the webhooks do, and once more EARLY_CATCH_UP_MS
+// after the account was connected, when the first read most likely ran before the import finished. A full read costs
+// one call per 100 chats listed plus about three per chat (the chat, its attendees, its messages): ~650 calls for
+// ~200 chats in the history window, spread over passes of maxCalls.
+const CATCH_UP_MS = 86_400_000;
+const EARLY_CATCH_UP_MS = 6 * 3_600_000;
+const fullReadKey = (account) => `unipile_full_read:${account}`;
 const iso = (at) => new Date(at).toISOString();
 const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== undefined)).toString();
 const path = (id) => encodeURIComponent(id);
@@ -70,11 +80,12 @@ export function unipileAdapter({ account, owner, teammates = [], now = () => new
 }
 
 // One account's ingestion: the checkpoint and the conversations in the engine's key-value state.
-export function chatFeed(ctx, { account, owner, teammates, maxCalls = 500 }) {
+// rebootstrapAfter (ms): a feed whose last full scan started before then scans in full again (engine/ingestion.js).
+export function chatFeed(ctx, { account, owner, teammates, maxCalls = 500, rebootstrapAfter = null }) {
   const storage = keyValueStorage(ctx.store, `unipile_chats:${account}`, KINDS);
   const feed = createIngestion({
     store: ctx.store, owner: account, adapter: unipileAdapter({ account, owner, teammates, now: ctx.now }),
-    request: (url) => unipile(ctx, 'GET', url), storage, since: historyStart(), now: () => +ctx.now(), log: ctx.log, maxCalls,
+    request: (url) => unipile(ctx, 'GET', url), storage, since: historyStart(), now: () => +ctx.now(), log: ctx.log, maxCalls, rebootstrapAfter,
   });
   return { ...feed, evidence: (windows) => storage.evidence(windows) };
 }
@@ -90,9 +101,29 @@ async function accountsOf(ctx) {
       try { owner = (await unipile(ctx, 'GET', `/api/v1/accounts/${path(c.externalId)}`))?.connection_params?.im?.id ?? null; }
       catch (error) { ctx.log('account_unreadable', { player: c.playerId, error: error.message }); }
     }
-    out.push({ player: c.playerId, userId: c.userId, account: c.externalId, owner: identityOf(owner), status: c.status });
+    out.push({ player: c.playerId, userId: c.userId, account: c.externalId, owner: identityOf(owner), status: c.status, connectedAt: c.connectedAt });
   }
   return out;
+}
+
+// When the account's last full read must have started for its chats to be complete (see CATCH_UP_MS): the latest of
+// Unipile's last "sync finished" for it, a day ago, and EARLY_CATCH_UP_MS after it was connected once that has passed.
+async function fullReadAfter(ctx, { account, connectedAt }) {
+  const at = +ctx.now();
+  const requested = Date.parse(await ctx.store.getState(fullReadKey(account)) ?? '') || 0;
+  const connected = Date.parse(connectedAt ?? '');
+  const early = Number.isFinite(connected) && at >= connected + EARLY_CATCH_UP_MS ? connected + EARLY_CATCH_UP_MS : 0;
+  return Math.max(requested, at - CATCH_UP_MS, early);
+}
+
+// Unipile finished (or restarted) importing a connected player's LinkedIn history: their next pass reads every chat
+// in the history window again, and is requested now (else by the next reconcile pass). Repeating it only restarts
+// that read.
+export async function requestFullRead(ctx, connection) {
+  await ctx.store.setState(fullReadKey(connection.externalId), iso(ctx.now()));
+  if (!connection.playerId) return;
+  try { await ctx.request(`unipile:${connection.playerId}`, { player: connection.playerId }); }
+  catch (error) { ctx.log('unipile_full_read_not_requested', { player: connection.playerId, error: error.message }); }
 }
 
 // The 'unipile' source: 'unipile:scan' (the reconcile pass) fans out to one job per connected player; 'unipile:<player>'
@@ -113,7 +144,8 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     }
     const at = ctx.now();
     const teammates = accounts.filter((a) => a.player !== mine.player).map((a) => a.owner).filter(Boolean);
-    const feed = chatFeed(ctx, { account: mine.account, owner: mine.owner, teammates });
+    const feed = chatFeed(ctx, { account: mine.account, owner: mine.owner, teammates, rebootstrapAfter: await fullReadAfter(ctx, mine) });
+    const fullReadBefore = (await feed.state()).bootstrappedAt;
     let failed = null;
     try { await feed.sync(); }
     catch (error) {
@@ -125,7 +157,10 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     }
     const key = `unipile_offered_at:${mine.player}`;
     const last = await ctx.store.getState(key);
-    const since = last ? iso(Date.parse(last) - OFFER_OVERLAP_MS) : historyStart();
+    // After a full read, every conversation is offered again: a backfilled one is dated before the last pass. Offering
+    // is idempotent: a settled candidate never changes, and nothing counts twice.
+    const fullRead = (await feed.state()).bootstrappedAt !== fullReadBefore;
+    const since = last && !fullRead ? iso(Date.parse(last) - OFFER_OVERLAP_MS) : historyStart();
     const { conversations } = await feed.evidence({ conversations: since });
     const items = conversations.map((c) => ({ ...c, player: mine.player }));
     const offer = pipeline ?? createOutreachPipeline({ store: ctx.store, judge: ctx.judge, now: ctx.now, log: ctx.log, wake: ctx.wake });

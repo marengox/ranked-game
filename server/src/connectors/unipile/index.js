@@ -6,7 +6,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { field } from '../fields.js';
 import { unipile, apiUrlOf, configured, UnipileError } from './api.js';
-import { messageHint, unipileSource } from './messages.js';
+import { messageHint, requestFullRead, unipileSource } from './messages.js';
 
 const LINKEDIN = 'LINKEDIN';
 const ACCOUNT_WEBHOOK = 'accounts';
@@ -25,6 +25,9 @@ const STATUS = {
   PERMISSIONS: 'Unipile lacks permissions on your LinkedIn account: reconnect LinkedIn.',
   DELETED: 'Your LinkedIn account was removed from Unipile: connect LinkedIn again.',
 };
+// Statuses after which Unipile may have imported LinkedIn history dated before the account's checkpoint: the account is
+// read in full again (messages.js, requestFullRead).
+const HISTORY_ARRIVED = new Set(['SYNC_SUCCESS', 'CREATION_SUCCESS', 'RECONNECTED']);
 
 const sameSecret = (given, expected) => {
   const a = Buffer.from(String(given ?? ''));
@@ -50,6 +53,7 @@ async function accountStatus(ctx, req, body) {
   const connection = (await ctx.connections()).find((c) => c.externalId === String(accountId));
   if (!connection) return { status: 200, body: { ok: true, ignored: true } };
   await ctx.markConnection(connection.userId, error ? { error } : { syncedAt: ctx.now() });
+  if (HISTORY_ARRIVED.has(event.message)) await requestFullRead(ctx, connection);
   return { status: 200, body: { ok: true } };
 }
 

@@ -5,6 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import unipileConnector from '../../src/connectors/unipile/index.js';
 import { conversationOf, exchangeOf } from '../../src/connectors/unipile/chats.js';
+import { chatFeed } from '../../src/connectors/unipile/messages.js';
 import { saveConnection } from '../../src/connectors/connections.js';
 import { createProcessing } from '../../src/engine/processing.js';
 import { createOutreachPipeline } from '../../src/engine/outreach-pipeline.js';
@@ -167,6 +168,126 @@ test('a repeated webhook is deduplicated by its receipt; a change scan reads onl
   await w.run();
   assert.deepEqual(await w.outreach(), [['ada', `${KIM.toLowerCase()}:outreach`], ['ada', `${KIM.toLowerCase()}:reply`], ['ada', `${PAT.toLowerCase()}:outreach`]]);
   assert.deepEqual(read(w.api.calls.slice(before)), ['chat-kim'], 'only the chat that changed is re-read');
+});
+
+// Unipile imports a new account's LinkedIn history in the background: chats it imports after the first read keep their
+// own, older activity times, so the change scans (chats active since the checkpoint) never list them.
+const DAY = 86_400;
+async function lateHistory(w) {
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-60)), text: 'Hi Pat' });
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+  assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`]]);
+  // Imported later: Ada's chat with Kim three days ago, before the checkpoint and before the last offer's overlap.
+  w.api.chat('chat-kim', 'acc-ada', ADA, ['Ada', 'Kim'], KIM);
+  w.api.message('chat-kim', { sender: ADA, mine: true, at: iso(plus(-3 * DAY)), text: 'Hello Kim' });
+  w.api.message('chat-kim', { sender: KIM, at: iso(plus(-3 * DAY + 600)), text: 'Hello Ada' });
+  w.clock.at = plus(600);
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+  assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`]], 'a change scan does not see backfilled history');
+}
+const everything = [['ada', `${KIM.toLowerCase()}:outreach`], ['ada', `${KIM.toLowerCase()}:reply`], ['ada', `${PAT.toLowerCase()}:outreach`]];
+const accountHook = (w, message, account = 'acc-ada') => unipileConnector.webhook.handle(w.ctx, { headers: { 'unipile-auth': 'hook-secret' } },
+  Buffer.from(JSON.stringify({ AccountStatus: { account_id: account, account_type: 'LINKEDIN', message } })), { path: 'accounts' });
+const chatReads = (calls) => calls.filter((c) => /\/chats\/[^/]+$/.test(c.path)).map((c) => c.path.split('/').pop()).sort();
+
+test('history Unipile imports after the first read is read once Unipile says the sync finished, and counts once', async (t) => {
+  const w = await world(t);
+  await lateHistory(w);
+  assert.deepEqual((await accountHook(w, 'SYNC_SUCCESS')).body, { ok: true });
+  assert.ok((await w.jobs()).some((j) => j.key === 'unipile:ada' && j.requested > j.completed), 'the pass is requested at once');
+  await w.run();
+  assert.deepEqual(await w.outreach(), everything);
+
+  // Later statuses that may follow an import read in full again; nothing is offered or counted twice.
+  for (const message of ['CREATION_SUCCESS', 'RECONNECTED', 'SYNC_SUCCESS']) {
+    w.clock.at = new Date(+w.clock.at + 60_000);
+    const before = w.api.calls.length;
+    await accountHook(w, message);
+    await w.run();
+    assert.deepEqual(chatReads(w.api.calls.slice(before)), ['chat-kim', 'chat-pat'], message);
+    assert.deepEqual(await w.outreach(), everything, message);
+  }
+  const { rows } = await w.db.query("SELECT ref, count(*)::int AS n FROM outreach_candidates WHERE source = 'linkedin' GROUP BY ref ORDER BY ref");
+  assert.ok(rows.every((r) => r.n === 1), JSON.stringify(rows));
+});
+
+test('without any webhook, the daily catch-up reads backfilled history', async (t) => {
+  const w = await world(t);
+  await lateHistory(w);
+  // Within the day: change scans only (Pat's chat is in their overlap).
+  w.clock.at = plus(12 * 3600);
+  let before = w.api.calls.length;
+  await w.processing().request('unipile:scan', {});
+  await w.run(); await w.run();
+  assert.deepEqual(chatReads(w.api.calls.slice(before)), ['chat-pat']);
+  assert.deepEqual(await w.outreach(), [['ada', `${PAT.toLowerCase()}:outreach`]]);
+  // A day after the last full read, the reconcile pass reads Ada's account in full again.
+  w.clock.at = plus(DAY + 60);
+  before = w.api.calls.length;
+  await w.processing().request('unipile:scan', {});
+  await w.run(); await w.run();
+  assert.deepEqual(chatReads(w.api.calls.slice(before)), ['chat-kim', 'chat-pat']);
+  assert.deepEqual(await w.outreach(), everything);
+  // And not again the same day.
+  w.clock.at = plus(DAY + 3600);
+  before = w.api.calls.length;
+  await w.processing().request('unipile:scan', {});
+  await w.run(); await w.run();
+  assert.deepEqual(chatReads(w.api.calls.slice(before)), ['chat-pat']);
+  assert.deepEqual(await w.outreach(), everything);
+});
+
+test('a full read again resumes across passes under the call budget and never moves the checkpoint back', async (t) => {
+  const w = await world(t);
+  const feed = (maxCalls, rebootstrapAfter = null) => chatFeed(w.ctx, { account: 'acc-ada', owner: ADA, teammates: [], maxCalls, rebootstrapAfter });
+  const people = ['ACoAAOne', 'ACoAATwo', 'ACoAAThree', 'ACoAAFour', 'ACoAAFive', 'ACoAASix', 'ACoAASeven'];
+  people.slice(0, 3).forEach((p, i) => {
+    w.api.chat(`chat-${i}`, 'acc-ada', ADA, ['Ada', p], p);
+    w.api.message(`chat-${i}`, { sender: ADA, mine: true, at: iso(plus(-60 * (i + 1))), text: 'Hi' });
+  });
+  await feed(500).sync();
+  const { consumed } = await feed(500).state();
+  assert.equal(consumed, iso(plus(-60)));
+  // Four chats backfilled with older times: invisible to a change scan.
+  people.slice(3).forEach((p, i) => {
+    w.api.chat(`chat-${i + 3}`, 'acc-ada', ADA, ['Ada', p], p);
+    w.api.message(`chat-${i + 3}`, { sender: ADA, mine: true, at: iso(plus(-DAY - 60 * i)), text: 'Hi' });
+  });
+  w.clock.at = plus(60);
+  await feed(500).sync();
+  assert.equal(Object.keys((await feed(500).state()).conversations).length, 3);
+
+  // A full read on a budget of 6 calls per pass: each pass resumes where the last stopped.
+  const before = w.api.calls.length;
+  const after = +w.clock.at;
+  let passes = 0;
+  for (;;) {
+    passes++;
+    try { await feed(6, after).sync(); break; }
+    catch (error) { assert.equal(error.pending, true, error.message); }
+    const state = await feed(500).state();
+    assert.equal(state.consumed, consumed, 'the checkpoint stays while the full read is under way');
+    assert.equal(Object.keys(state.conversations).length, 3, 'published conversations are kept');
+    assert.ok(passes < 20);
+  }
+  const calls = w.api.calls.slice(before);
+  assert.ok(passes > 2, `${passes} passes`);
+  // The listing is never restarted: the baseline page, then the four pages of seven chats.
+  assert.equal(calls.filter((c) => c.path === '/api/v1/chats').length, 5);
+  // A chat is read again only when the budget ran out in the middle of its read.
+  assert.ok(chatReads(calls).length <= 7 + passes);
+  assert.deepEqual([...new Set(chatReads(calls))], people.map((_, i) => `chat-${i}`));
+  const state = await feed(500).state();
+  assert.deepEqual(Object.keys(state.conversations).sort(), people.map((_, i) => `chat-${i}`));
+  assert.equal(state.consumed, consumed, 'the full read publishes at the newest chat, not before');
+  assert.equal(state.bootstrappedAt, after);
+  // Done for that request: the next pass is a change scan again (the three recent chats are in its overlap).
+  const again = w.api.calls.length;
+  await feed(500, after).sync();
+  assert.deepEqual(chatReads(w.api.calls.slice(again)), ['chat-0', 'chat-1', 'chat-2']);
 });
 
 test('message webhook: refused without the secret, ignores other events and unknown accounts', async (t) => {

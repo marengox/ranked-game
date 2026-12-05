@@ -2,11 +2,17 @@
 // retries and backoff; a provider supplies only a "changes since cursor" adapter. Webhooks never carry data in: a hint
 // only requests a sync, which reads the provider like a poll would, so a lost or repeated hint costs nothing.
 //
-// The checkpoint is { v, consumed, retryAt, failures, lastError, work }. consumed is the provider cursor up to which
-// everything has been read and published. work is the scan in flight: mode 'bootstrap' lists everything since `since`
+// The checkpoint is { v, consumed, bootstrappedAt, retryAt, failures, lastError, work }. consumed is the provider cursor
+// up to which everything has been read and published; bootstrappedAt is when the last published full scan started. work is the scan in flight: mode 'bootstrap' lists everything since `since`
 // from a baseline cursor taken first, mode 'history' lists the changes since consumed. It holds the item ids still to
 // read, the listing page, and the evidence staged so far. consumed only moves when a scan publishes, so a provider
 // error, an exhausted budget or a restart never moves it; the next sync resumes the work where it stopped.
+//
+// A full scan again (rebootstrapAfter): a provider can backfill items dated before the checkpoint (an account whose
+// history is still being imported), which change scans never list. A feed whose last full scan started before
+// rebootstrapAfter scans in full again, from a fresh baseline: an in-flight scan is replaced, keeping what it staged,
+// and published rows are kept (a full scan publishes over them by ref), so nothing read is lost and only the calls are
+// spent again. An in-flight full scan that started after rebootstrapAfter just resumes.
 //
 // Ports:
 // - adapter: { name, label, version, kinds, start, changes, read, transient? } (see createIngestion).
@@ -59,7 +65,7 @@ export function keyValueStorage(store, key, kinds) {
 //   cursor lists everything since `since`. next is the following page; cursor, when given, is the newest cursor seen.
 // - read(request, id) -> { kind: rows } or null when the item is gone.
 // - transient(error): whether an error cools the feed down (default transientStatus).
-export function createIngestion({ store, owner, adapter, request, storage, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500 }) {
+export function createIngestion({ store, owner, adapter, request, storage, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500, rebootstrapAfter = null }) {
   const { label, kinds } = adapter;
   const lease = adapter.name + '_ingest';
   const transient = adapter.transient ?? transientStatus;
@@ -104,10 +110,13 @@ export function createIngestion({ store, owner, adapter, request, storage, since
     cooling(state);
     const bootstrap = async () => {
       const baseline = await adapter.start(budgeted);
-      state.work = { mode: 'bootstrap', baseline, pending: [], seen: {}, ...empty() };
+      const staged = Object.fromEntries(kinds.map((k) => [k, { ...state.work?.[k] }]));
+      state.work = { mode: 'bootstrap', baseline, startedAt: now(), pending: [], seen: {}, ...staged };
       await save();
     };
-    if (!state.work && (!state.consumed || state.v !== adapter.version)) await bootstrap();
+    const lastFull = state.work?.mode === 'bootstrap' ? state.work.startedAt : state.bootstrappedAt;
+    const stale = rebootstrapAfter !== null && rebootstrapAfter !== undefined && !(lastFull >= rebootstrapAfter);
+    if ((!state.work && (!state.consumed || state.v !== adapter.version)) || stale) await bootstrap();
     if (!state.work) {
       state.work = { mode: 'history', baseline: state.consumed, pending: [], seen: {}, ...empty() };
       await save();
@@ -139,6 +148,7 @@ export function createIngestion({ store, owner, adapter, request, storage, since
     if (state.work.done && !state.work.pending.length) {
       state.v = adapter.version;
       state.consumed = state.work.mode === 'bootstrap' ? state.work.baseline : state.work.latest || state.work.baseline;
+      if (state.work.mode === 'bootstrap') state.bootstrappedAt = state.work.startedAt ?? now();
       delete state.retryAt; delete state.lastError; state.failures = 0;
       await storage.checkpoint(state, true);
       return;

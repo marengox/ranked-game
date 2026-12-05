@@ -55,7 +55,8 @@ shows in the connector's recent errors on the admin page: delete the account in 
 
 | Unipile account status | Player's dashboard |
 | --- | --- |
-| `OK`, `SYNC_SUCCESS`, `CREATION_SUCCESS`, `RECONNECTED` | Connected (clears an earlier error) |
+| `OK` | Connected (clears an earlier error) |
+| `SYNC_SUCCESS`, `CREATION_SUCCESS`, `RECONNECTED` | Connected (clears an earlier error); the account is read in full again (see [First read](#scoring)) |
 | `CREDENTIALS`, `ERROR`, `STOPPED`, `PERMISSIONS` | Needs attention: reconnect |
 | `DELETED` | Needs attention: connect again |
 | `CONNECTING` and anything else | unchanged |
@@ -76,9 +77,23 @@ points table, judge and first-to-reach credit.
   (`GET /api/v1/chats?account_id=...`, newest first), and each of them with its attendees and messages
   (`/api/v1/chats/{id}`, `/attendees`, `/messages`). A lost webhook is caught by the reconcile pass
   (`unipile:scan`), which reads every connected player the same way.
-- **First read.** The first read of an account covers every chat active since the start of the history window.
+- **First read.** The first read of an account covers every chat active since the start of the history window. Unipile
+  keeps importing a new account's LinkedIn history for a while after the player connects, and a chat imported late
+  keeps its original (older) activity time, so the regular reads, which list only the chats active since the last
+  checkpoint, would never see it. So an account is read in full again (every chat in the history window, then offered
+  to the pipeline):
+  - when Unipile's account status webhook reports `SYNC_SUCCESS`, `CREATION_SUCCESS` or `RECONNECTED`: the player's
+    read (`unipile:<player>`) is requested at once;
+  - six hours after the account was connected, in case the first read ran before the import finished;
+  - once a day, on the reconcile pass, whatever the webhooks did.
+
+  A full read again keeps everything already read, and offering a conversation again changes nothing once it settled,
+  so nothing counts twice; the checkpoint moves only forward, when the full read completes. It costs one call per 100
+  chats listed plus about three per chat (the chat, its attendees, its messages): about 650 calls for 200 chats in the
+  history window, once a day per account. Each pass makes at most 500 calls and the next pass resumes where it stopped.
 - **Outages.** When Unipile answers 429 or 5xx, or cannot be reached, the account backs off (up to 15 minutes) and
-  retries; the checkpoint only moves once everything listed was read. Other errors show on the player's dashboard.
+  retries; the checkpoint only moves once everything listed was read. Other errors show on the player's dashboard. A
+  missed account status webhook only delays backfilled history until the daily full read.
 - **Who is the player.** Ranked tells the player's own messages from the other person's by Unipile's `is_sender` flag
   and the player's LinkedIn member id, saved when they linked. A connection without it is read back from Unipile once
   per pass; if Unipile does not say, the dashboard asks the player to reconnect.
