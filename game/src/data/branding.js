@@ -1,9 +1,9 @@
-// The company's branding, from the server's public GET /api/branding: { productName, companyName, accentColor, logoUrl,
+// The company's branding, from the server's public GET /api/branding: { productName, companyName, accentColor, homeUrl, logoUrl,
 // faviconUrl }. It is the dashboard's API at the site root (the game lives under /play/), so the URL is absolute. Missing,
 // slow or malformed answers fall back to DEFAULT_BRANDING field by field: the game never waits on it or fails because of it.
 
 export const BRANDING_URL = '/api/branding';
-export const DEFAULT_BRANDING = Object.freeze({ productName: 'Ranked', companyName: null, accentColor: null, logoUrl: null, faviconUrl: null });
+export const DEFAULT_BRANDING = Object.freeze({ productName: 'Ranked', companyName: null, accentColor: null, homeUrl: null, logoUrl: null, faviconUrl: null });
 
 const text = (v, max = 80) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
 // Only same-site paths or http(s) URLs, so a stored value can never become a javascript: link.
@@ -15,6 +15,7 @@ export function normalizeBranding(input) {
     productName: text(b.productName) ?? DEFAULT_BRANDING.productName,
     companyName: text(b.companyName),
     accentColor: typeof b.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(b.accentColor) ? b.accentColor.toLowerCase() : null,
+    homeUrl: url(b.homeUrl),
     logoUrl: url(b.logoUrl),
     faviconUrl: url(b.faviconUrl),
   };

@@ -28,7 +28,9 @@ test('zone: the board names the company zone; unknown names are ignored; the gam
 test('branding: GET /api/branding, field by field fallbacks, never a script URL', async () => {
   assert.deepEqual(normalizeBranding(null), { ...DEFAULT_BRANDING });
   const b = normalizeBranding({ productName: '  Leaderboard ', companyName: 'Northwind Labs', accentColor: '#4F46E5', logoUrl: '/branding/logo?v=1', faviconUrl: 'javascript:alert(1)' });
-  assert.deepEqual(b, { productName: 'Leaderboard', companyName: 'Northwind Labs', accentColor: '#4f46e5', logoUrl: '/branding/logo?v=1', faviconUrl: null });
+  assert.deepEqual(b, { productName: 'Leaderboard', companyName: 'Northwind Labs', accentColor: '#4f46e5', homeUrl: null, logoUrl: '/branding/logo?v=1', faviconUrl: null });
+  assert.equal(normalizeBranding({ homeUrl: 'https://intranet.northwind.example/' }).homeUrl, 'https://intranet.northwind.example/');
+  for (const bad of ['javascript:alert(1)', '//evil.example/', 'data:text/html,x']) assert.equal(normalizeBranding({ homeUrl: bad }).homeUrl, null, bad);
   assert.equal(normalizeBranding({ accentColor: 'red', logoUrl: '//evil.example/x.png' }).accentColor, null);
   assert.equal(normalizeBranding({ logoUrl: '//evil.example/x.png' }).logoUrl, null);
   const calls = [];

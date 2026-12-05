@@ -130,6 +130,16 @@ test('public branding, uploads, ETag and 304, admin-only writes, audit', async (
   assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.productName': 'Northwind Quest', 'branding.accentColor': '#0f766e' } })).status, 200);
   assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.accentColor': 'teal' } })).status, 400);
   assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.productName': ' ' } })).status, 400);
+  // The back link: empty (this app's home) or an http(s) address, never another scheme or embedded credentials.
+  assert.equal((await ben.patch('/api/admin/settings', { values: { 'branding.homeUrl': 'https://intranet.northwind.example/' } })).status, 403);
+  for (const bad of ['javascript:alert(1)', 'intranet', 'ftp://intranet.northwind.example/', 'https://user:pw@intranet.northwind.example/']) {
+    assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.homeUrl': bad } })).status, 400, bad);
+  }
+  assert.equal((await ada.get('/api/branding')).data.homeUrl, null, 'unset: the game links to its own home');
+  assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.homeUrl': 'https://intranet.northwind.example/' } })).status, 200);
+  assert.equal((await ada.get('/api/branding')).data.homeUrl, 'https://intranet.northwind.example/');
+  assert.equal((await ada.patch('/api/admin/settings', { values: { 'branding.homeUrl': '' } })).status, 200);
+  assert.equal((await ada.get('/api/branding')).data.homeUrl, null);
 
   r = await anon.get('/api/branding');
   assert.equal(r.data.productName, 'Northwind Quest');
