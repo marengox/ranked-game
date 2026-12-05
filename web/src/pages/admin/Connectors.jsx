@@ -6,6 +6,19 @@ import { Button, Card, Copy, ErrorNote, Field, Loading, useResource, useToast } 
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'never');
 const REPO = 'https://github.com/marengox/ranked-game/blob/main/';
 
+const listOf = (text) => text.split('\n').map((s) => s.trim()).filter(Boolean);
+
+// One item per line. The textarea keeps its own text: rebuilding it from the parsed list on every keystroke would drop
+// the empty line a new item starts on, so Enter could never add one. Outside changes (a save, a reset) still show.
+function ListInput({ value, placeholder, onChange }) {
+  const list = value ?? [];
+  const [text, setText] = useState(() => list.join('\n'));
+  useEffect(() => {
+    setText((current) => (JSON.stringify(listOf(current)) === JSON.stringify(list) ? current : list.join('\n')));
+  }, [JSON.stringify(list)]);
+  return <textarea rows={3} value={text} placeholder={placeholder} onChange={(e) => { setText(e.target.value); onChange(listOf(e.target.value)); }} />;
+}
+
 function SettingInput({ def, value, onChange }) {
   if (def.input === 'boolean') {
     return <label className="check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} /> {def.label}</label>;
@@ -25,9 +38,7 @@ function SettingInput({ def, value, onChange }) {
       </div>
     );
   }
-  if (def.input === 'list') {
-    return <textarea rows={3} value={(value ?? []).join('\n')} placeholder={def.placeholder} onChange={(e) => onChange(e.target.value.split('\n').map((s) => s.trim()).filter(Boolean))} />;
-  }
+  if (def.input === 'list') return <ListInput value={value} placeholder={def.placeholder} onChange={onChange} />;
   if (def.input === 'number') {
     return <input type="number" value={value ?? ''} min={def.min ?? undefined} max={def.max ?? undefined} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />;
   }
