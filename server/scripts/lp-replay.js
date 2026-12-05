@@ -1,11 +1,12 @@
 // Replays the ledger under chosen LP parameters and prints every player's LP, so tuning is evidence-based (PvP: the
-// median-gap curve).
+// daily MMR-weighted duels).
 // LP is a pure recompute from the append-only ledger, so nothing is written: this runs the same code the board runs
 // (engine/view.js readCareer) against the app's database.
 //
 //   DATABASE_URL=postgres://... node server/scripts/lp-replay.js
 //   --now 2026-11-08T23:00:00Z                         the moment to score up to (the open day has no close line yet)
-//   --scale 20 --par 15 --placement 14 --raid 110      any rule (scale and par are the curve's s and p)
+//   --scale 10.4 --par 60 --loss 0.5 --k 0.5           any rule (scale and par are the duels' s and p, loss the loss weight,
+//   --mmr-scale 60 --placement 14 --raid 110            k the MMR effect on stakes)
 //   --days                                             also print each player's per-day table
 //   --player ada                                       only that player
 // This is an operator tool: it prints the hidden points and median, which the board never serves.
@@ -15,7 +16,7 @@ import { seasonOf, weekOf } from '../src/engine/weeks.js';
 import { buildSeason, readCareer } from '../src/engine/view.js';
 import { standings } from '../src/engine/scoring.js';
 
-const FLAGS = { scale: 'scale', par: 'par', placement: 'placement', raid: 'raid' };
+const FLAGS = { scale: 'scale', par: 'par', loss: 'duelLossWeight', k: 'duelK', 'mmr-scale': 'mmrScale', placement: 'placement', raid: 'raid' };
 export function parseArgs(argv) {
   const out = { now: null, days: false, player: null, set: {} };
   for (let i = 0; i < argv.length; i++) {
@@ -39,7 +40,7 @@ export async function replay({ store, now, rules, days = false, player = null, l
   const info = seasonOf(weekOf(now));
   if (!info) { log('The moment is outside every season.'); return []; }
   const ranked = standings(buildSeason({ career: all, seasonInfo: info }));
-  log(`${info.name} as of ${now.toISOString()}; scale ${rules.scale}, par ${rules.par}, placement ${rules.placement}, raid ${rules.raid}`);
+  log(`${info.name} as of ${now.toISOString()}; scale ${rules.scale}, par ${rules.par}, loss ${rules.duelLossWeight}, k ${rules.duelK}, mmr scale ${rules.mmrScale}, placement ${rules.placement}, raid ${rules.raid}`);
   for (const p of ranked) {
     if (player && p.id !== player) continue;
     log(`${String(p.place)}. ${p.name.padEnd(5)} ${f1(p.rating).padStart(6)} LP  ${p.rankName}${p.placing ? ' (placing)' : ''}   ${p.events.length} events`);

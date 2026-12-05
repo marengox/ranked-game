@@ -216,11 +216,15 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.scoring')), 'a points table edit is audited');
 
-  // Rules saved before a parameter existed show its default, so they can be saved again.
-  await app.db.query(`UPDATE settings SET value = value - 'mmrWeight' WHERE key = 'rules.scoring'`);
+  // Rules saved before a parameter existed show its default, and a retired one (the old MMR weight) is dropped, so they
+  // can be saved again.
+  await app.db.query(`UPDATE settings SET value = (value - 'duelK' - 'duelLossWeight' - 'mmrScale') || '{"mmrWeight": 1}'::jsonb WHERE key = 'rules.scoring'`);
   r = await admin.get('/api/admin/rules');
-  assert.equal(r.data.scoring.mmrWeight, 1);
+  assert.deepEqual([r.data.scoring.duelK, r.data.scoring.duelLossWeight, r.data.scoring.mmrScale], [0.5, 0.5, 60]);
+  assert.ok(!('mmrWeight' in r.data.scoring));
   assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, mmrScale: 0 } })).data.error.fields['rules.scoring'], /mmrScale/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, duelLossWeight: -1 } })).data.error.fields['rules.scoring'], /duelLossWeight/);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {

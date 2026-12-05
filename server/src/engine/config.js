@@ -18,7 +18,7 @@ const place = (v) => {
 registerSettings({
   // Until this weekly close, late data keeps its real week (importing history when the company starts). Empty: never.
   'engine.backfillUntil': { default: '', validate: optionalDate, label: 'Backfill history until (a weekly close)' },
-  // The first game day of 1.0 (the median-gap model and MMR): it opens a placement for everyone, and MMR starts from the
+  // The first game day of 1.0 (the duels and MMR): it opens a placement for everyone, and MMR starts from the
   // old model's level. Empty: the first game day after the engine first loaded 1.0, recorded once.
   'engine.launchDay': { default: '', validate: optionalDate, label: '1.0 launch (its first game day; empty: the day after the first start)' },
   // The first weekly close that can grant game rewards. Empty: the first week of the first season.

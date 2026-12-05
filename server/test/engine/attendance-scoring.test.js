@@ -5,19 +5,19 @@ import { readBoard, readPlayerWeek } from '../../src/engine/view.js';
 import { testStore } from './helpers.js';
 
 const at = '2026-11-17T18:00:00Z';
-// One player's match, with a teammate on 0 so the median moves with them.
+// One player's match, with a teammate on 0 to duel.
 const scoreMatch = (events, options) => scoreRoster([{ id: 'p', events }, { id: 'idle', events: [] }], options).p;
 test('attendance subtracts LP, not work points, and cannot go below zero', () => {
   const work = { at, points: 50, kind: 'social', ref: 'post' };
   const options = { now: '2026-11-17T20:00:00Z' };
   const normal = scoreMatch([work], options);
-  const scored = scoreMatch([work, { at: '2026-11-17T19:00:00Z', points: -10, kind: 'attendance', ref: 'standup' }], options);
+  const scored = scoreMatch([work, { at: '2026-11-17T19:00:00Z', points: -3, kind: 'attendance', ref: 'standup' }], options);
   assert.equal(scored.days[0].points, normal.days[0].points);
   assert.equal(scored.days[0].gain, normal.days[0].gain);
-  assert.equal(scored.days[0].penalty, -10);
-  assert.equal(scored.days[0].lp, normal.days[0].lp - 10);
-  assert.equal(scored.events[1].gain, -10);
-  assert.equal(scored.days[0].delta, scored.days[0].gain + scored.days[0].close - 10);
+  assert.equal(scored.days[0].penalty, -3);
+  assert.equal(scored.days[0].lp, normal.days[0].lp - 3);
+  assert.equal(scored.events[1].gain, -3);
+  assert.equal(scored.days[0].delta, scored.days[0].gain + scored.days[0].close - 3);
   const empty = scoreMatch([{ at, points: -10, kind: 'attendance' }], options);
   assert.equal(empty.days[0].lp, 0);
   assert.equal(empty.days[0].points, 0);

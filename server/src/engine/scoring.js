@@ -11,28 +11,25 @@ export function bandIndex(lp, rules = RULES) {
 
 const sum = (list) => list.reduce((a, b) => a + b, 0);
 
-// The curve: what a gap (a player's points today minus the median) is worth in LP. Symmetric and logarithmic, so one
-// enormous day or one bad day cannot swing LP without limit. s (scale) and p (par) are the admin's.
-export const curve = (gap, rules = RULES) => rules.scale * Math.sign(gap) * Math.log(1 + Math.abs(gap) / rules.par);
-
-// MMR: a player's hidden form, a moving average of their daily gaps (half-life mmrHalfLife days), carried across seasons.
-// The multiplier compares where a player stands among the day's roster by MMR and by LP, each as a share of the others they
-// are above (ties count half, so 0 is the bottom, 1 the top): standing = rank by MMR − rank by LP. Under-ranked players
-// (standing > 0) gain more and lose less, over-ranked players the reverse; smooth, with no caps. c is the admin's mmrWeight.
-//   m = exp(c · standing) on gains, 1 ÷ m on losses
-// Hidden: never put the MMR, the standing or m in a player-facing payload.
-export const mmrMultiplier = (change, { standing, placing } = {}, rules = RULES) => {
-  if (placing || standing == null) return 1;
-  const m = Math.exp(rules.mmrWeight * standing);
-  return change < 0 ? 1 / m : m;
-};
-const nextMmr = (mmr, gap, rules) => mmr + (1 - 2 ** (-1 / rules.mmrHalfLife)) * (gap - mmr);
-// Where value sits among values (its own included once): the share of the others below it, ties counting half.
-function rankAmong(values, value) {
-  if (values.length < 2) return 0.5;
-  const below = values.filter((v) => v < value).length, level = values.filter((v) => v === value).length - 1;
-  return (below + level / 2) / (values.length - 1);
+// Duels. Every game day each player duels every teammate playing that day; d is their points minus the teammate's. The
+// stake of a duel grows with d but flattens (s and p are the admin's scale and par), so one enormous day cannot swing LP
+// without limit:
+//   stake(d) = s · ln(1 + |d| ÷ p)
+// Won (d > 0): +stake · exp(k · Δ). Lost (d < 0): −λ · stake · exp(−k · Δ). Level: 0. Δ = (MMR of the teammate − own MMR)
+// ÷ mmrScale, so beating a stronger player pays more and losing to one costs less (the reverse against a weaker one).
+// k is duelK (0 while placing or before launch: the stakes are not weighted by MMR), λ is duelLossWeight.
+// The day's value is the mean of the player's duels; a player with no teammate that day has nothing to duel (0).
+// Hidden: never put the MMR, Δ or the points in a player-facing payload.
+export const stake = (d, rules = RULES) => rules.scale * Math.log(1 + Math.abs(d) / rules.par);
+// One duel's LP: d the points difference, delta the normalised MMR edge Δ of the teammate, k the MMR weight (duelK).
+export function duel(d, { delta = 0, k } = {}, rules = RULES) {
+  if (!d) return 0;
+  const w = (k ?? rules.duelK) * delta, g = stake(d, rules);
+  return d > 0 ? g * Math.exp(w) : -rules.duelLossWeight * g * Math.exp(-w);
 }
+// MMR: a player's hidden form, a moving average (half-life mmrHalfLife days) of their daily gap to the roster's median,
+// carried across seasons. It only weights the duels' stakes.
+const nextMmr = (mmr, gap, rules) => mmr + (1 - 2 ** (-1 / rules.mmrHalfLife)) * (gap - mmr);
 // The level of the model before 1.0, which MMR starts from at launch: the mean of a player's first `placement` days of
 // points from their first work event, then a moving average of the day's points (same half-life), a day counting at most
 // LEGACY_DAILY_CAP. In points per day; null before the player's first work day.
@@ -52,19 +49,21 @@ function median(values) {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
-// Each game day is a match against the team. players: [{ id, events, active = true, from, until }] the whole roster, each with
-// their scored events across seasons ({ at, points, kind?, ...anything }; `at` is the instant the event counts at, a Date,
-// a timestamp or an ISO string; any order). points are hidden: an input only, the same for every kind of work.
+// Each game day is a set of duels: every player against every teammate on that day's roster. players: [{ id, events,
+// active = true, from, until }] the whole roster, each with their scored events across seasons ({ at, points, kind?,
+// ...anything }; `at` is the instant the event counts at, a Date, a timestamp or an ISO string; any order). points are
+// hidden: an input only, the same for every kind of work.
 // A game day runs from one company-time cutoff to the next, named by the date it closes on, weekends included. An event
 // counts toward the game day of its `at`: the ledger hands in the moment a verdict was decided when it came after its
 // own day had closed (view.js), so a closed day never changes.
-// The roster on a day, whose points make the median (players on zero included): everyone who scored that day, every
-// active player between `from` and `until` (the admin's "plays from / until" dates; open-ended when missing), and a former
-// player (active: false) from `from` (else their first event) to `until` (else their last event). Dates keep a player who
-// joins or leaves from rewriting the medians of days already played.
-// On each of a player's work events, LP moves by m · (f(gap now) − f(gap at their previous event today)), both gaps
-// against the median at that moment, so other players' events never move it. At the cutoff one close line moves the
-// day to m · f(gap final). LP starts each season at 0 and never goes below 0, so near 0 a line can move less than that.
+// The roster on a day (players on zero included): everyone who scored that day, every active player between `from` and
+// `until` (the admin's "plays from / until" dates; open-ended when missing), and a former player (active: false) from
+// `from` (else their first event) to `until` (else their last event). Dates keep a player who joins or leaves from
+// rewriting days already played. An away player (PTO) is off the roster's duels that day.
+// A player's value v is the mean of their duels (see duel) against the points of the moment, with the MMR the day runs on
+// (each player's, from the closes before it). On each of a player's work events LP moves by v now − v at their previous
+// event today, so other players' events never move it. At the cutoff one close line moves the day to v final. LP starts
+// each season at 0 and never goes below 0, so near 0 a line can move less than that.
 // Attendance rows are flat LP deductions, never points. A raid win pays at the close of its day.
 // Promotion is immediate; you drop a rank only once more than demotionBuffer LP below its floor.
 // Options:
@@ -72,31 +71,28 @@ function median(values) {
 //   raidDays    the days a raid win pays on (one entry per win), at the day's close
 //   from        the first day to score (default: the day of the first event)
 //   now         the instant to score up to: later events are ignored, and the open day has no close line yet
-//   launch      the first day of 1.0 (a day). Before it the multiplier is 1 and the old level is kept instead of an MMR; on it
-//               every player's MMR starts from that level rescaled to gap units (their level minus the roster's median
-//               level, players without one at 0), LP carries on as it was, and a placement opens for everyone. Without it
-//               MMR runs from the first day, each player starting at 0.
-//   multiplier  (change, { player, day, season, lp, placing, line, mmr, standing }) => m, the multiplier on a line's change
-//               (line: 'event' | 'close'). Default: mmrMultiplier (exp(c · standing) on gains, its inverse on losses,
-//               1 while placing or before launch). standing is null before launch.
-//   away        (player, day) => true when the player is not playing that day (a PTO day): no match, no LP change, and
+//   launch      the first day of 1.0 (a day). Before it the duels are not weighted by MMR (k = 0) and the old level is kept
+//               instead of an MMR; on it every player's MMR starts from that level rescaled to gap units (their level minus
+//               the roster's median level, players without one at 0), LP carries on as it was, and a placement opens for
+//               everyone. Without it MMR runs from the first day, each player starting at 0.
+//   away        (player, day) => true when the player is not playing that day (a PTO day): no duels, no LP change, and
 //               not in the median
 // Returns { [id]: { days, events } }.
 //   days: one row per game day from `from` to the day `now` falls in, oldest first:
 //     { day, season, points, median, n, gain, close, penalty, raid, delta, lp, band, atRisk, change, placing, open, away, mmr }
-//     points: the day's points (a take-back lowers it, never below 0). median: the roster's median at the close, or now.
-//     Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the event lines.
-//     close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a raid win
-//     paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
+//     points: the day's points (a take-back lowers it, never below 0). median: the roster's median at the close, or now
+//     (what MMR moves on). Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the
+//     event lines. close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a
+//     raid win paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
 //     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: a
-//     placement day, normal play with the multiplier at 1: before the player's first work event, or one of their first
-//     `placement` days counted from it (never again), and from launch on one of the first `placement` days of the season
-//     (counted from its first day scored) or of 1.0 (from launch). mmr: the hidden MMR the day ran on, from before its
-//     close (null before launch or before the player's first match). MMR moves at each close the player played (not on an
-//     away day), carries across seasons, and keeps moving while placing.
+//     placement day, normal play with the duels unweighted (k = 0): before the player's first work event, or one of their
+//     first `placement` days counted from it (never again), and from launch on one of the first `placement` days of the
+//     season (counted from its first day scored) or of 1.0 (from launch). mmr: the hidden MMR the day ran on, from before
+//     its close (null before launch or before the player's first match). MMR moves at each close the player played (not
+//     on an away day), carries across seasons, and keeps moving while placing.
 //   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is the LP the
 //     event line moved (0 for a 0-point row); lp: LP right after it.
-export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, launch, multiplier = (change, context) => mmrMultiplier(change, context, rules), away = () => false } = {}) {
+export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, launch, away = () => false } = {}) {
   const nowMs = new Date(now).getTime();
   const state = players.map((p, index) => {
     const counted = (p.events ?? []).map((e, i) => ({ e, i, t: new Date(e.at).getTime() })).filter(({ t }) => Number.isFinite(t) && t <= nowMs)
@@ -146,20 +142,26 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       // the season and of 1.0.
       const placing = s.firstWorkDay == null || day < s.firstWorkDay || placingFrom(s.firstWorkDay, day)
         || (launched && (placingFrom(seasonStart, day) || placingFrom(launch, day)));
-      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing, mmr: s.mmr, standing: null });
-    }
-    // Where each player stands by MMR against by LP, among the day's roster as the day opens.
-    if (launched) {
-      const mmrs = [...playing].map((s) => s.mmr), lps = [...playing].map((s) => s.lp);
-      for (const s of playing) day_.get(s).standing = rankAmong(mmrs, s.mmr) - rankAmong(lps, s.lp);
+      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing, mmr: s.mmr });
     }
     const medianNow = () => median([...playing].map((s) => today.get(s)));
-    // A line moves LP by m times its change, never below 0, and returns what it actually moved.
-    const move = (s, change, line) => {
+    // The player's value now: the mean of their duels with every teammate playing today, at the points of the moment and
+    // the MMR the day opened on (unweighted while placing or before launch).
+    const value = (s) => {
+      const { placing, mmr } = day_.get(s);
+      const k = launched && !placing ? rules.duelK : 0, mine = today.get(s);
+      let total = 0, n = 0;
+      for (const o of playing) {
+        if (o === s) continue;
+        n += 1;
+        total += duel(mine - today.get(o), { delta: ((day_.get(o).mmr ?? 0) - (mmr ?? 0)) / rules.mmrScale, k }, rules);
+      }
+      return n ? total / n : 0;
+    };
+    // A line moves LP by its change, never below 0, and returns what it actually moved.
+    const move = (s, change) => {
       if (!change) return 0;
-      const { placing, mmr, standing } = day_.get(s);
-      const m = multiplier(change, { player: s.id, day, season, lp: s.lp, placing, line, mmr, standing });
-      const moved = Math.max(-s.lp, m * change) || 0; // no -0 at the floor
+      const moved = Math.max(-s.lp, change) || 0; // no -0 at the floor
       s.lp += moved;
       return moved;
     };
@@ -174,9 +176,9 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
         s.lp += gain; row.penalty += gain;
       } else if (points !== 0) {
         today.set(s, Math.max(0, today.get(s) + points));
-        const value = curve(today.get(s) - medianNow(), rules);
-        gain = move(s, value - last.get(s), 'event');
-        last.set(s, value);
+        const v = value(s);
+        gain = move(s, v - last.get(s));
+        last.set(s, v);
         row.gain += gain; row.n += 1;
       }
       s.scored.push({ ...e, at: new Date(t).toISOString(), day, season, gain, lp: s.lp });
@@ -184,7 +186,7 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
     const finalMedian = medianNow();
     for (const s of state) {
       const row = day_.get(s);
-      if (closed && playing.has(s)) row.close = move(s, curve(today.get(s) - finalMedian, rules) - last.get(s), 'close');
+      if (closed && playing.has(s)) row.close = move(s, value(s) - last.get(s));
       if (closed && launched && playing.has(s)) s.mmr = nextMmr(s.mmr, today.get(s) - finalMedian, rules);
       if (closed && !launched && s.firstWorkDay != null && day >= s.firstWorkDay) nextLevel(s.legacy, today.get(s), rules);
       s.lp += raid;

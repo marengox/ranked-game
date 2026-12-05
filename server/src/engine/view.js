@@ -1,7 +1,7 @@
 // Turns the ledger into what the pages and the agent read. LP is a pure recompute from the append-only ledger (PvP: each
-// game day is a match against the team's median, with a line on each of a player's events and one at the close;
-// scoring.js), so the board shows LP as of the request and nothing is stored. Points and the median are internal to
-// scoring: nothing here passes them on.
+// game day every player duels each teammate, with a line on each of a player's events and one at the close; scoring.js),
+// so the board shows LP as of the request and nothing is stored. Points, the median and the MMR are internal to scoring:
+// nothing here passes them on.
 import { RULES, IMPACT_TIERS } from './rules.js';
 import { launchDay, scoringRoster } from './config.js';
 import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, ledgerInstant, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
@@ -46,7 +46,7 @@ export function careerRows({ events, scores, raidWeeks, throughWeek, now = new D
   const firsts = roster.map((p) => events[p.id]?.[0]).filter(Boolean).map((e) => dayOf(e.at)).sort();
   const from = firsts[0] && firsts[0] < firstDay ? firsts[0] : firstDay;
   const away = new Set(pto.map((p) => p.player + ' ' + p.day));
-  // The whole roster plays each day together: a player's LP depends on the team's median.
+  // The whole roster plays each day together: a player's LP depends on their duels with every teammate.
   const matches = scoreRoster(roster.map((p) => ({ id: p.id, events: events[p.id] ?? [], active: p.active !== false, from: p.activeFrom ?? null, until: p.activeUntil ?? null })),
     { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules, launch: launch ?? undefined, away: (player, day) => away.has(player + ' ' + day) });
   return roster.map((player) => {
@@ -167,7 +167,7 @@ export function stagesByWeek(rows) {
   return out;
 }
 
-// Pure: the rules the pages print. The curve's p and the MMR are not among them.
+// Pure: the rules the pages print. The duels' p, loss weight and MMR weighting, and the MMR, are not among them.
 export const publicRules = () => ({
   ranks: RULES.ranks, bands: RULES.bands, raid: RULES.raid, sizes: RULES.sizes, outreach: RULES.outreach, target: RULES.target,
   scale: RULES.scale, placement: RULES.placement, demotionBuffer: RULES.demotionBuffer,

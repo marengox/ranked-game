@@ -16,21 +16,25 @@ export const DEFAULT_RULES = Object.freeze({
   // points, read when its award is settled, so an edit never reprices past awards.
   outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
   dealBankMinUsd: 1000,
-  // PvP. Every scored piece of work adds its points to the player's game day (from the week-close time to the same time
-  // the next day, weekends included), linearly and with no cap. The gap is those points minus the median of the whole
-  // roster's points so far that day, counting players on zero. LP follows the curve of the gap:
-  //   f(gap) = scale × sign(gap) × ln(1 + |gap| ÷ par)
-  // On each of the player's events LP moves by f(gap now) − f(gap at their previous event today); at the close one line
-  // moves the day to f(gap final). scale is s, par is p. LP starts each season at 0 and never goes below 0.
-  scale: 20,
-  par: 15,
-  // MMR: a hidden moving average of each player's daily gaps with this half-life (in days), carried across seasons. It
-  // scales LP lines by m = exp(mmrWeight × (rank by MMR − rank by LP)) on gains and 1 ÷ m on losses (ranks as a share of
-  // the roster below, 0 to 1), so under-ranked players climb and over-ranked players fall back. mmrWeight is c; 0 turns MMR off.
-  mmrHalfLife: 14,
-  mmrWeight: 1,
+  // PvP: head-to-head duels. Every scored piece of work adds its points to the player's game day (from the week-close time
+  // to the same time the next day, weekends included), linearly and with no cap. Each day every player duels every
+  // teammate playing that day (players on zero included); d is their points minus the teammate's, and the duel's stake is
+  //   stake(d) = scale × ln(1 + |d| ÷ par)
+  // A won duel pays stake × exp(duelK × Δ), a lost one costs duelLossWeight × stake × exp(−duelK × Δ), a level one is 0,
+  // where Δ = (the teammate's MMR − your MMR) ÷ mmrScale: beating a stronger player pays more, losing to one costs less.
+  // The day's value is the mean of the duels. On each of the player's events LP moves by the change in that value since
+  // their previous event today; at the close one line moves the day to its final value. scale is s, par is p, duelK is k,
+  // duelLossWeight is λ. LP starts each season at 0 and never goes below 0.
+  scale: 10.4,
+  par: 60,
+  duelK: 0.5,
+  duelLossWeight: 0.5,
+  // MMR: a hidden moving average of each player's daily gap to the roster's median (points), with this half-life in days,
+  // carried across seasons. It only weights the duels: Δ is the MMR difference in units of mmrScale points.
+  mmrHalfLife: 28,
+  mmrScale: 60,
   // Placement, in game days: the first days of every season, a new player's first days from their first work event, and the
-  // first days of 1.0. Play is normal (losses apply) with the MMR multiplier at 1, and MMR keeps updating.
+  // first days of 1.0. Play is normal (losses apply) with the duels unweighted by MMR (k = 0), and MMR keeps updating.
   placement: 14,
   // A raid win adds this to every player's LP on the day it pays.
   raid: 110,
@@ -65,11 +69,11 @@ export let RULES = DEFAULT_RULES;
 export let IMPACT_TIERS = DEFAULT_IMPACT_TIERS;
 export let PLAYERS = Object.freeze([]);
 
-// The previous model's parameters (the slip, the pull toward a hidden level and its form) and the deal cooldown, which
-// per-document dedup replaced. A stored setting may still carry them; they mean nothing now, so they are dropped rather
-// than shown or validated.
-export const RETIRED_RULES = Object.freeze(['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'dealCooldownDays']);
-const withoutRetired = (rules) => Object.fromEntries(Object.entries(rules ?? {}).filter(([k]) => !RETIRED_RULES.includes(k)));
+// The previous models' parameters (the slip, the pull toward a hidden level and its form; the rank-based MMR multiplier's
+// weight, which the duels replaced) and the deal cooldown, which per-document dedup replaced. A stored setting may still
+// carry them; they mean nothing now, so they are dropped rather than shown or validated.
+export const RETIRED_RULES = Object.freeze(['margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax', 'dealCooldownDays', 'mmrWeight']);
+export const withoutRetired = (rules) => Object.fromEntries(Object.entries(rules ?? {}).filter(([k]) => !RETIRED_RULES.includes(k)));
 
 export function setRules(rules = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS) {
   RULES = deepFreeze(structuredClone({ ...DEFAULT_RULES, ...withoutRetired(rules) }));
@@ -92,10 +96,10 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 const numbersIn = (obj, keys) => keys.every((k) => isNum(obj?.[k]) && obj[k] >= 0);
 export function checkRules(v) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be an object';
-  const scalars = ['dealBankMinUsd', 'scale', 'par', 'mmrHalfLife', 'mmrWeight', 'placement', 'raid', 'target', 'demotionBuffer'];
+  const scalars = ['dealBankMinUsd', 'scale', 'par', 'duelK', 'duelLossWeight', 'mmrHalfLife', 'mmrScale', 'placement', 'raid', 'target', 'demotionBuffer'];
   const bad = scalars.find((k) => !isNum(v[k]) || v[k] < 0);
   if (bad) return `${bad} must be a number of at least 0`;
-  if (v.par <= 0 || v.mmrHalfLife <= 0) return 'par and mmrHalfLife must be above 0';
+  if (v.par <= 0 || v.mmrHalfLife <= 0 || v.mmrScale <= 0) return 'par, mmrHalfLife and mmrScale must be above 0';
   if (!numbersIn(v.sizes, ['none', 'S', 'M', 'L'])) return 'sizes must give points for none, S, M and L';
   if (!numbersIn(v.outreach, ['outreach', 'reply', 'meeting', 'qualified', 'deal'])) return 'outreach must give points for every stage';
   if (!numbersIn(v.attendance, ['graceMinutes', 'late', 'absent'])) return 'attendance must give graceMinutes, late and absent';

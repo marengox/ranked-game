@@ -1,10 +1,11 @@
 // The rule book, generated from the active rules: the game's bundled book (rulebook.md is its template) with the numbers
-// an admin can change filled in from rules.scoring (the stage points rules.outreach, the curve's scale and par, placement,
-// social, attendance, raid, ranks), rules.tiers, the week close, the seasons and the product name.
+// an admin can change filled in from rules.scoring (the stage points rules.outreach, the duels' scale, par, loss weight
+// and MMR weighting, placement, social, attendance, raid, ranks), rules.tiers, the week close, the seasons and the product name.
 // Served to the game at GET /play/api/rules (api/rules.js) and previewed in the admin. The game's bundled copy
 // (game/src/hud/rules/rules.md) is renderRuleBook({ bundled: true }): regenerate it with `npm run rulebook -w server`.
 import { readFileSync } from 'node:fs';
 import { DEFAULT_RULES, DEFAULT_IMPACT_TIERS } from '../engine/rules.js';
+import { duel } from '../engine/scoring.js';
 
 const TEMPLATE = readFileSync(new URL('./rulebook.md', import.meta.url), 'utf8').replace(/^<!--[\s\S]*?-->\n/, '');
 // The game draws the default ranks' emblems; a renamed rank keeps the emblem of its position.
@@ -17,10 +18,19 @@ const num = (n) => (Number.isInteger(n) ? String(n) : String(Math.round(n * 100)
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const lpText = (lp) => `${lp < 0 ? '−' : '+'}${Math.abs(lp).toFixed(1)} LP`;
 
-// The LP a whole day earns at a gap, before recent form: f(gap) = scale · sign(gap) · ln(1 + |gap| ÷ par) (engine/scoring.js).
-export const curveLp = (gap, { scale, par }) => Math.sign(gap) * scale * Math.log(1 + Math.abs(gap) / par);
-// The worked example of the curve: a few gaps, ahead and behind.
-const CURVE_GAPS = [3, 8, 15, 40, 100];
+// The LP of one duel decided by d points (d < 0: lost), against a teammate `stronger` MMR steps (mmrScale each) above you
+// (engine/scoring.js duel). The book's "stronger teammate" is one step.
+export const duelLp = (d, rules, stronger = 0) => duel(d, { delta: stronger, k: rules.duelK }, rules);
+// The worked example of a duel: a few margins, won and lost, against an equal and a stronger teammate.
+const DUEL_MARGINS = [5, 15, 30, 60, 120];
+const percent = (x) => `${num(Math.round(x * 1000) / 10)}%`;
+// The loss weight in words.
+function lossRule(weight) {
+  if (weight === 0) return '**Losses cost nothing**: a lost duel takes no LP.';
+  if (weight === 1) return '**Losses count in full**: a duel lost by some points costs what winning by as much would pay.';
+  if (weight === 0.5) return '**Losses count half**: a duel lost by some points costs half of what winning by as much would pay.';
+  return `**Losses count ${weight < 1 ? 'less' : 'more'}**: a duel lost by some points costs ${percent(weight)} of what winning by as much would pay.`;
+}
 
 // '16:00' -> '4 pm', '09:30' -> '9:30 am', '00:00' -> '12 am'.
 export function clockTime(hhmm) {
@@ -35,8 +45,16 @@ const dateText = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', {
 export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT_TIERS, product = 'Ranked', weekClose = { day: 'friday', time: '17:00' }, seasons = [], bundled = false } = {}) {
   const rules = { ...DEFAULT_RULES, ...scoring };
   const stages = { ...DEFAULT_RULES.outreach, ...rules.outreach };
-  const curveTable = ['| Gap at the close | Ahead of the median | Behind it |', '| --- | --- | --- |',
-    ...CURVE_GAPS.map((gap) => `| ${gap} points | ${lpText(curveLp(gap, rules))} | ${lpText(curveLp(-gap, rules))} |`)].join('\n');
+  const weighted = rules.duelK > 0;
+  const duelTable = [
+    weighted ? '| Decided by | Won against an equal | Lost against an equal | Won against a stronger teammate | Lost against a stronger teammate |' : '| Decided by | Won | Lost |',
+    weighted ? '| --- | --- | --- | --- | --- |' : '| --- | --- | --- |',
+    ...DUEL_MARGINS.map((d) => `| ${d} points | ${[duelLp(d, rules), duelLp(-d, rules), ...(weighted ? [duelLp(d, rules, 1), duelLp(-d, rules, 1)] : [])].map(lpText).join(' | ')} |`)].join('\n');
+  const strengthRule = weighted
+    ? '**Who you beat matters.** The game keeps track of how strong each player\'s recent form is. Beating a stronger teammate pays more, and losing to one costs less. Against a weaker teammate it is the other way round: a win pays less, and a loss costs more.'
+    : '**Who you beat does not matter**: a duel is worth the same against anyone.';
+  // A card for an L-sized PR with every teammate still on zero (no one stronger or weaker yet).
+  const cardExample = `L PR ${lpText(duelLp({ ...DEFAULT_RULES.sizes, ...rules.sizes }.L, rules))}`;
   const ranks = rules.ranks;
   const tiersTable = ['| Tier | Points | What it means |', '| --- | --- | --- |', ...tiers.map((t) => `| ${cell(t.label)} | ${num(t.points)} | ${cell(t.description) || '-'} |`)].join('\n');
   const ranksTable = ['| Rank | From LP |', '| --- | --- |', ...ranks.map((name, i) => {
@@ -57,7 +75,7 @@ export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT
       ? 'This book holds the rules as they are set by default; your admins can change the numbers.'
       : 'This book is written from the rules your admins have set, so every number in it is the one in force.',
     ...Object.fromEntries(['outreach', 'reply', 'meeting', 'qualified', 'deal'].map((k) => [`outreach.${k}`, num(stages[k])])),
-    curveTable,
+    duelTable, lossRule: lossRule(rules.duelLossWeight), strengthRule, cardExample,
     raid: num(rules.raid),
     placement: num(rules.placement),
     demotionBuffer: num(rules.demotionBuffer),

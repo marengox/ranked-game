@@ -11,7 +11,7 @@
 ### The game in a minute
 
 1. **Work** earns you points the moment it is scored: a merged PR, a reply, a meeting, a deal or a relevant social post. Every kind of work has a known value.
-2. Every **game day** is a match against the team. Your points minus the team's **median** is your **gap**: ahead of the median your LP goes up, behind it your LP goes down. Attendance penalties can take LP back. A card shows each change.
+2. Every **game day** you play a **duel** against each teammate: whoever has more points that day wins it. Win your duels and your LP goes up, lose them and it goes down. Attendance penalties can take LP back. A card shows each change.
 3. LP sets your **rank**. Higher ranks unlock gear.
 4. Every goal the team beats hurts that month's **raid boss**, pays **+{{raid}} LP**, and a fallen boss drops loot.
 5. At the end of the season the highest LP wins the **season**. Then LP starts over at 0, after a fresh placement.
@@ -87,54 +87,56 @@ Attendance is separate from outreach: a standup is not a customer meeting or a t
 - Declining before the meeting's start is exempt.
 - Join using your linked company Google account. Anonymous, telephone and unlinked-account joins do not count as attendance. Other participants, including notetakers, do not block the meeting; display names are never used to identify players.
 - Unknown attendance evidence stays **pending**, with **no penalty** until it is established. An RSVP change between observations also stays pending when its timing cannot be verified; it is not an exemption and does not remove a finalized penalty.
-- Penalties are automatic, flat and separate from your points: they never change your gap or the median. They cannot take LP below zero. The list shows the actual LP lost, which may be less than the nominal penalty near zero.
+- Penalties are automatic, flat and separate from your points: they never change who wins a duel. They cannot take LP below zero. The list shows the actual LP lost, which may be less than the nominal penalty near zero.
 - There is no manual submission, correction control or shadow mode in the game.
 
 ## How LP moves {#lp "Daily LP"}
 
 ![fig:clock](Game day: {{closeTime}} to {{closeTime}})
 
-Every game day is a match against the whole team. Your work earns **points**, the middle of the team's points is the **median**, and how far you are above or below it, your **gap**, moves your LP. Attendance penalties come off separately.
+Every game day you play a **duel** against each teammate. Your work earns **points**, and whoever has more points that day wins the duel. How much you win or lose by, and against whom, moves your LP. Attendance penalties come off separately.
 
 ### Points add up
 
 - Every scored piece of work adds its points to your day (see [Work](#points)). Your tenth task is worth as much as your first, and there is no daily cap.
 - A **game day** runs from {{closeTime}} to {{closeTime}} in the company's time zone, the same for everyone wherever they are. Weekends are game days like any other.
 
-### The median and your gap
+### Daily duels
 
-- The **median** is the middle of the whole team's points so far today, counting everyone still on zero. On a quiet day, such as a weekend, the median is often zero, so any work puts you ahead and resting costs nothing.
-- Your **gap** is your points minus the median. Ahead of the median you gain LP, behind it you lose LP, and right on it you neither gain nor lose.
+- Every game day you duel **each teammate** playing that day, counting everyone still on zero. More points than them wins the duel, fewer loses it, and the same is a draw worth nothing.
+- Your day is the **average of your duels**, so each one counts the same whether the team is small or large. On a quiet day, such as a weekend, most teammates sit on zero, so any work wins duels and resting loses nothing to them.
 
-### The curve
+### Winning by more
 
-A bigger gap is worth more LP, but each extra point of gap is worth a little less than the one before, so one huge day or one bad day can't swing your LP without limit. Gains and losses mirror each other: being 15 points behind costs what being 15 points ahead earns. LP for a whole day, by your gap at the close:
+A duel won by more points pays more LP, but each extra point is worth a little less than the one before, so one huge day can't swing your LP without limit. {{lossRule}}
 
-{{curveTable}}
+{{strengthRule}}
 
-Gains and losses also depend on your recent form: if your rank is below your recent form you gain more and lose less, and if it is above, the other way round.
+One duel, by the points it was decided by:
+
+{{duelTable}}
 
 ### When LP moves
 
-- **Only when you score.** Each time a piece of your work is scored, your LP moves to match your gap at that moment, and a card says by how much, like **L PR +6.7 LP**. Your teammates' work never moves your LP during the day.
-- **One close line.** At {{closeTime}} one line squares your day with the final median. If the team caught up after your last task, it takes some back; if the team slowed down, it adds.
+- **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **{{cardExample}}**. Your teammates' work never moves your LP during the day.
+- **One close line.** At {{closeTime}} one line settles your duels with the day's final points. If teammates caught up after your last task, it takes some back; if they slowed down, it adds.
 - **Late work counts today.** Work the judge rules on after its day has closed counts toward the day then open, so a closed day never changes.
 - LP never goes below zero.
 
 ### PTO
 
-- Mark a day as **PTO** on your dashboard, today or any day after. On a PTO day you have no match: your LP does not move and the team's median leaves you out.
+- Mark a day as **PTO** on your dashboard, today or any day after. On a PTO day you have no duels: your LP does not move, and your teammates do not duel you that day.
 - When the admins turn it on, an out-of-office event in your company calendar marks the days it covers as PTO for you.
 
 ### Placement and new seasons
 
-- **Every season starts with placement.** Its first {{placement}} days are played as normal, losses included, but your recent form does not change your gains or losses yet, so everyone starts on equal terms. The game marks you as PLACING until it ends.
+- **Every season starts with placement.** Its first {{placement}} days are played as normal, losses included, but who you beat does not matter yet: every duel is worth the same against anyone, so everyone starts on equal terms. The game marks you as PLACING until it ends.
 - **New players get their own placement:** their first {{placement}} days, counted from their first scored work.
-- **A new season resets your LP to zero**, but your recent form carries over, so a strong player climbs back fast after placement.
+- **A new season resets your LP to zero**, but the game remembers everyone's recent form, so after placement beating a strong player still pays more.
 - When these rules arrived mid-season, everyone kept their LP and a placement began for everyone.
 - Won raids add LP on top (see [Raid bosses](#raids)).
 
-Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks, the close line, attendance penalties, raid wins, the net, and each event with its signed LP. The daily and weekly totals include penalties in the net only once.
+Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks (your duels as each task landed), the close line, attendance penalties, raid wins, the net, and each event with its signed LP. The daily and weekly totals include penalties in the net only once.
 
 ## Ranks {#ranks "Ranks"}
 

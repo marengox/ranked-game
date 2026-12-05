@@ -1,6 +1,6 @@
 // The LP model's player-facing pieces, from the board's per-player `events` (newest first: { at, kind, ref, title?, lp }) and day rows
 // ({ day, lp, band, change, gain, close, penalty, placing }). Pure: no DOM, runs in node. Points never appear here, only LP.
-// LP moves only in lines: one on each of the player's events (up or down, against the team's median at that moment) and one close line
+// LP moves only in lines: one on each of the player's events (up or down, by the day's duels with every teammate at that moment) and one close line
 // at the day's cutoff.
 //   gameDayOf(at)         the game day (16:00 PT to 16:00 PT, named by the day it closes) an instant belongs to
 //   dayFraction(at)       how far through its game day an instant is, 0..1
