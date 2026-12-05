@@ -249,7 +249,7 @@ export const connectorRoutes = [
         const cctx = await engineOf(ctx).connectors.contextFor(connector);
         try { value = await u.resolve(cctx, rows[0]); } catch (error) { throw new HttpError(502, 'provider_error', `Could not read your account: ${error.message}`); }
       } else if (ctx.user.role !== 'admin') {
-        throw new HttpError(403, 'unverified_identity', 'Use your sign-in account or ask an admin to link your handle.');
+        throw new HttpError(403, 'unverified_identity', 'Use your sign-in account, or ask an admin to add your handle under Admin > Players.');
       }
       validateHandle(u, value);
       await linkIdentity(ctx.db, { connector: connector.id, field: u.field, userId: ctx.user.id, value }, ctx.user);

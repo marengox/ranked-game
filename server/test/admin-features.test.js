@@ -9,6 +9,7 @@ import { rescoreEvent, eventId } from '../src/admin/events.js';
 import { slug } from '../src/api/players.js';
 import { renderRuleBook, clockTime } from '../src/admin/rulebook.js';
 import { startApp } from './helpers.js';
+import { defaultAppearance } from '../src/game/shared/appearance.js';
 
 const DAY = 86_400_000;
 const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -437,4 +438,52 @@ test('system: version, health, migrations and background work', async (t) => {
   assert.equal(r.data.processing.publishedVersion, -1);
   assert.equal(r.data.queues.openDisputes, 0);
   assert.ok(Array.isArray(r.data.jobs));
+});
+
+test('players: an admin sets a player\'s handles; members still cannot type their own; game data keeps a player', async (t) => {
+  const { app, admin, join } = await setup(t);
+  const ben = await join('ben@northwind.example', 'Ben');
+  await admin.post('/api/admin/players', { name: 'Ben', userId: await userId(app, 'ben@northwind.example') });
+  await admin.post('/api/admin/players', { name: 'Cleo' });
+  let r = await admin.get('/api/admin/players');
+  const fields = r.data.identityFields.map((f) => f.field);
+  assert.ok(fields.includes('github') && fields.includes('x'), `identity fields: ${fields}`);
+  assert.ok(!('validate' in r.data.identityFields[0]), 'validators stay on the server');
+
+  assert.equal((await admin.patch('/api/admin/connectors/x', { enabled: true })).status, 200);
+  // A member cannot type an unproven handle; the message points at the admin page.
+  const self = await ben.post('/api/me/connections/x', { value: 'ben_b' });
+  assert.equal(self.status, 403);
+  assert.match(self.data.error.message, /Admin > Players/);
+
+  // The admin sets it: the player's identities and, for a linked member, their connection.
+  assert.equal((await ben.put('/api/admin/players/ben/identities/x', { value: 'ben_b' })).status, 403, 'admins only');
+  r = await admin.put('/api/admin/players/ben/identities/x', { value: '@ben_b' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.players.find((p) => p.id === 'ben').identities.x, 'ben_b', 'a leading @ is dropped');
+  const conn = (await app.db.query("SELECT external_id, status FROM connections WHERE connector = 'x' AND user_id = $1", [await userId(app, 'ben@northwind.example')])).rows[0];
+  assert.deepEqual(conn, { external_id: 'ben_b', status: 'connected' });
+  // A player without a member gets the identity only.
+  r = await admin.put('/api/admin/players/cleo/identities/github', { value: 'cleo-dev' });
+  assert.equal(r.data.players.find((p) => p.id === 'cleo').identities.github, 'cleo-dev');
+
+  // Checked like a member's own link.
+  assert.equal((await admin.put('/api/admin/players/cleo/identities/x', { value: 'not a handle!' })).status, 400);
+  assert.equal((await admin.put('/api/admin/players/cleo/identities/x', { value: 'BEN_B' })).status, 409, 'another player holds it');
+  assert.equal((await admin.put('/api/admin/players/cleo/identities/nope', { value: 'x' })).status, 404);
+  assert.equal((await admin.put('/api/admin/players/nobody/identities/x', { value: 'zz' })).status, 404);
+
+  // Clearing removes both.
+  r = await admin.put('/api/admin/players/ben/identities/x', { value: '' });
+  assert.equal(r.data.players.find((p) => p.id === 'ben').identities.x, undefined);
+  assert.equal((await app.db.query("SELECT count(*)::int AS n FROM connections WHERE connector = 'x'")).rows[0].n, 0);
+  assert.ok((await audits(app, 'player.identity')).some((a) => a.target === 'ben' && a.details.to === 'ben_b'));
+
+  // A player with game data (an appearance) but no score is made inactive, not deleted.
+  const look = await ben.post('/play/api/game/actions', { type: 'appearance', payload: { appearance: { ...defaultAppearance('ben'), hair: 'curly' } } });
+  assert.equal(look.status, 200, JSON.stringify(look.data));
+  r = await admin.del('/api/admin/players/ben');
+  assert.equal(r.data.result, 'deactivated');
+  r = await admin.del('/api/admin/players/cleo');
+  assert.equal(r.data.result, 'deleted', 'no history at all: deleted');
 });

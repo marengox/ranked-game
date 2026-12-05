@@ -11,14 +11,16 @@ function Identities({ identities }) {
   return <div className="small">{entries.map(([k, v]) => <div key={k}><span className="muted">{k}</span> {Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? JSON.stringify(v) : String(v)}</div>)}</div>;
 }
 
-function EditRow({ player, members, lanes, onSave, onCancel }) {
+function EditRow({ player, members, lanes, fields = [], onSave, onCancel }) {
   const [form, setForm] = useState({ name: player.name, lane: player.lane, userId: player.userId ?? '', activeFrom: player.activeFrom ?? '', activeUntil: player.activeUntil ?? '' });
+  const [handles, setHandles] = useState(Object.fromEntries(fields.map((d) => [d.field, player.identities?.[d.field] ?? ''])));
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true); setError(null);
     try {
-      await onSave({ name: form.name, lane: form.lane, userId: form.userId === '' ? null : Number(form.userId), activeFrom: form.activeFrom || null, activeUntil: form.activeUntil || null });
+      const changed = fields.filter((d) => (handles[d.field] ?? '').trim() !== (player.identities?.[d.field] ?? '')).map((d) => [d.field, (handles[d.field] ?? '').trim()]);
+      await onSave({ name: form.name, lane: form.lane, userId: form.userId === '' ? null : Number(form.userId), activeFrom: form.activeFrom || null, activeUntil: form.activeUntil || null }, changed);
     } catch (err) { setError(err); } finally { setBusy(false); }
   };
   const f = error?.fields ?? {};
@@ -40,7 +42,14 @@ function EditRow({ player, members, lanes, onSave, onCancel }) {
             <Field label="Active from" error={f.activeFrom}><input type="date" value={form.activeFrom} onChange={(e) => setForm({ ...form, activeFrom: e.target.value })} /></Field>
             <Field label="Active until" hint="Empty: no end" error={f.activeUntil}><input type="date" value={form.activeUntil} onChange={(e) => setForm({ ...form, activeUntil: e.target.value })} /></Field>
           </div>
-          {error && !Object.keys(f).length && <ErrorNote error={error} />}
+          {fields.length > 0 && <div className="grid-3">
+            {fields.map((d) => (
+              <Field key={d.field} label={d.label} hint="How the connector finds their work. Empty: none" error={error?.handle === d.field ? (f.value || error.message) : null}>
+                <input value={handles[d.field] ?? ''} placeholder={d.placeholder} onChange={(e) => setHandles({ ...handles, [d.field]: e.target.value })} />
+              </Field>
+            ))}
+          </div>}
+          {error && !Object.keys(f).length && !error.handle && <ErrorNote error={error} />}
           <div className="row-end">
             <Button kind="ghost" type="button" onClick={onCancel}>Cancel</Button>
             <Button type="button" busy={busy} onClick={save}>Save</Button>
@@ -121,8 +130,15 @@ export default function Players() {
             <thead><tr><th /><th>Player</th><th>Member</th><th>Lane</th><th>Dates</th><th>Identities</th><th /></tr></thead>
             <tbody>
               {data.players.map((p, i) => (editing === p.id ? (
-                <EditRow key={p.id} player={p} members={data.members} lanes={data.lanes} onCancel={() => setEditing(null)}
-                  onSave={async (body) => { set(await api(`/api/admin/players/${p.id}`, { method: 'PATCH', body })); setEditing(null); toast('Saved'); }} />
+                <EditRow key={p.id} player={p} members={data.members} lanes={data.lanes} fields={data.identityFields ?? []} onCancel={() => setEditing(null)}
+                  onSave={async (body, handles = []) => {
+                    let next = await api(`/api/admin/players/${p.id}`, { method: 'PATCH', body });
+                    for (const [field, value] of handles) {
+                      try { next = await api(`/api/admin/players/${p.id}/identities/${encodeURIComponent(field)}`, { method: 'PUT', body: { value } }); }
+                      catch (err) { set(next); err.handle = field; throw err; }
+                    }
+                    set(next); setEditing(null); toast('Saved');
+                  }} />
               ) : (
                 <tr key={p.id} className={p.active ? '' : 'dim'}>
                   <td className="nowrap">
