@@ -98,7 +98,7 @@ export default function Branding() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState(null);
   useEffect(() => {
-    if (data && !form) setForm({ productName: data.branding.productName, accentColor: data.branding.accentColor });
+    if (data && !form) setForm({ productName: data.branding.productName, accentColor: data.branding.accentColor, homeUrl: data.branding.homeUrl ?? '' });
   }, [data, form]);
   if (loading || !form) return error ? <ErrorNote error={error} /> : <Loading />;
 
@@ -111,7 +111,7 @@ export default function Branding() {
     setBusy(true);
     setSaveError(null);
     try {
-      const r = await api('/api/admin/settings', { method: 'PATCH', body: { values: { 'branding.productName': form.productName, 'branding.accentColor': form.accentColor.toLowerCase() } } });
+      const r = await api('/api/admin/settings', { method: 'PATCH', body: { values: { 'branding.productName': form.productName, 'branding.accentColor': form.accentColor.toLowerCase(), 'branding.homeUrl': form.homeUrl.trim() } } });
       await changed(await api('/api/admin/branding'));
       toast(r.changed.length ? 'Saved' : 'No changes');
     } catch (err) {
@@ -148,6 +148,9 @@ export default function Branding() {
                 </div>
               </Field>
             </div>
+            <Field label="Back link" hint="Where the product name in the game's top bar leads, such as your intranet. Empty: this app's home." error={f['branding.homeUrl']}>
+              <input type="url" value={form.homeUrl} maxLength={300} placeholder="https://intranet.example.com/" onChange={(e) => setForm({ ...form, homeUrl: e.target.value })} />
+            </Field>
             {seasonal && <div className="note">Using each season's own colours, like the game. Pick another colour to brand buttons and links with it instead.</div>}
             {valid && !seasonal && onWhite < 4.5 && <div className="note note-warn">White text on this colour is hard to read (contrast {onWhite.toFixed(1)}:1, aim for 4.5:1). Pick a darker shade.</div>}
             {valid && !seasonal && onDark < 3 && <div className="note note-warn">This colour is hard to see on dark backgrounds (contrast {onDark.toFixed(1)}:1, aim for 3:1). People using dark mode may struggle.</div>}

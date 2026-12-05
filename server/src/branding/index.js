@@ -9,10 +9,19 @@ export const DEFAULT_ACCENT = '#4f46e5';
 export const DEFAULT_PRODUCT_NAME = 'Ranked';
 
 const hexColor = (v) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? null : 'must be a colour like #4f46e5');
+// Where the product name in the game's top bar leads: empty = this app's own home (/), else an http(s) address such as
+// the company's intranet. Never any other scheme, so it cannot become a javascript: link.
+const homeUrl = (v) => {
+  if (v === '') return null;
+  if (typeof v !== 'string' || v.length > 300) return 'must be an http(s) address, or empty';
+  try { const u = new URL(v); return ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password ? null : 'must be an http(s) address, or empty'; }
+  catch { return 'must be an http(s) address, or empty'; }
+};
 
 registerSettings({
   'branding.productName': { default: DEFAULT_PRODUCT_NAME, validate: validators.text(40, { required: true }), label: 'Product name' },
   'branding.accentColor': { default: DEFAULT_ACCENT, validate: hexColor, label: 'Accent colour' },
+  'branding.homeUrl': { default: '', validate: homeUrl, label: 'Back link' },
 });
 
 export const TYPES = {
@@ -137,6 +146,7 @@ export async function readBranding(q) {
     productName: settings['branding.productName'],
     companyName: settings['company.name'],
     accentColor: settings['branding.accentColor'],
+    homeUrl: settings['branding.homeUrl'] || null,
     logoUrl: assets.logo ? `/branding/logo?v=${version(assets.logo.sha256)}` : null,
     faviconUrl: `/branding/favicon?v=${version(fav.sha256)}`,
   };
