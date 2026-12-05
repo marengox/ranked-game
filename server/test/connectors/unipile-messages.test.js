@@ -11,6 +11,7 @@ import { createProcessing } from '../../src/engine/processing.js';
 import { createOutreachPipeline } from '../../src/engine/outreach-pipeline.js';
 import { connectorContext } from './helpers.js';
 import { outbound } from '../engine/helpers.js';
+import { readBoard } from '../../src/engine/view.js';
 
 const HOST = 'api8.unipile.example:13851';
 const SETTINGS = { apiUrl: `https://${HOST}` };
@@ -212,6 +213,32 @@ test('history Unipile imports after the first read is read once Unipile says the
   }
   const { rows } = await w.db.query("SELECT ref, count(*)::int AS n FROM outreach_candidates WHERE source = 'linkedin' GROUP BY ref ORDER BY ref");
   assert.ok(rows.every((r) => r.n === 1), JSON.stringify(rows));
+});
+
+test('backfilled history counts on the day it happened, not on the day the full read scored it', async (t) => {
+  const w = await world(t);
+  await lateHistory(w);
+  // The full read runs the next day: Kim's chat (2026-11-15) is history; Pat's, scored live, stays where it was.
+  w.clock.at = plus(DAY + 60);
+  await accountHook(w, 'SYNC_SUCCESS');
+  await w.run();
+  assert.deepEqual(await w.outreach(), everything);
+  const ada = (await readBoard(w.store, w.clock.at)).players.find((p) => p.id === 'ada');
+  const at = (ref) => ada.events.find((e) => e.ref === ref)?.at;
+  assert.equal(at(`${KIM.toLowerCase()}:outreach`), iso(plus(-3 * DAY)));
+  assert.equal(at(`${KIM.toLowerCase()}:reply`), iso(plus(-3 * DAY + 600)));
+  assert.equal(at(`${PAT.toLowerCase()}:outreach`), iso(plus(-60)));
+  const weeks = Object.fromEntries((await w.store.ledgerRows()).map((r) => [r.ref, [r.week, r.history]]));
+  assert.deepEqual(weeks[`${KIM.toLowerCase()}:reply`], ['2026-11-20', true]);
+  const read = async () => (await chatFeed(w.ctx, { account: 'acc-ada', owner: ADA, teammates: [] }).evidence({ conversations: null })).conversations;
+  assert.equal((await read()).find((c) => c.ref === 'chat-kim').fullReadAt, iso(plus(DAY + 60)), 'the full read stamps what it read with its start');
+
+  // Ada's next message in the chat is read by a change read, which is live: it stamps nothing.
+  w.clock.at = plus(DAY + 3600);
+  const late = w.api.message('chat-kim', { sender: ADA, mine: true, at: iso(plus(DAY + 3000)), text: 'Following up' });
+  await w.hook(notice('acc-ada', ADA, 'chat-kim', late));
+  await w.run();
+  assert.equal((await read()).find((c) => c.ref === 'chat-kim').fullReadAt, undefined, 'a change read is not a full read');
 });
 
 test('without any webhook, the daily catch-up reads backfilled history', async (t) => {

@@ -77,6 +77,12 @@ By default every mailbox and calendar is read on the engine's sync interval (eve
 requests `gmail:<player>` and `calendar:<player>` for each connected player, plus `claims`, `drive` and `attendance`.
 Gmail is read incrementally (the history API from a stored cursor), so a quiet mailbox costs one request.
 
+A mailbox's first read (and a full read again when Gmail no longer keeps the history since the cursor) lists every
+thread since the start of the history window, and a calendar's first read every meeting since then. What a first read
+finds from before it started is history: it counts on the day it happened, not on the day it was read, so connecting
+Google does not put weeks of mail on one day. Mail and meetings read after that keep the usual rule: one scored after
+its day closed counts on the day it was scored.
+
 Push makes changes show up within seconds. It is used only when `APP_URL` is a public `https` address and **Push
 notifications** is on:
 

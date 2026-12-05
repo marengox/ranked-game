@@ -87,6 +87,11 @@ points table, judge and first-to-reach credit.
   - six hours after the account was connected, in case the first read ran before the import finished;
   - once a day, on the reconcile pass, whatever the webhooks did.
 
+  What a full read finds from before it started is history: it counts on the day it happened (its week too), not on
+  the day the read scored it, so weeks of imported chats are spread over their own days instead of landing on one.
+  Messages read by the regular reads keep the usual rule: one scored after its day closed counts on the day it was
+  scored. A candidate first seen by a regular read stays live when a full read sees it again, and the other way round.
+
   A full read again keeps everything already read, and offering a conversation again changes nothing once it settled,
   so nothing counts twice; the checkpoint moves only forward, when the full read completes. It costs one call per 100
   chats listed plus about three per chat (the chat, its attendees, its messages): about 650 calls for 200 chats in the

@@ -88,6 +88,24 @@ test('a first sync takes the cursor before listing everything, then later syncs 
   assert.equal(JSON.parse(await store.getState('fake_feed:ada')).conversations.a.text, 'a again');
 });
 
+test('a full scan stamps the rows it reads with when it started; a change scan does not', async () => {
+  const store = memory(), fake = provider();
+  let clock = Date.parse('2026-11-18T12:00:00Z');
+  const rows = async () => JSON.parse(await store.getState('fake_feed:ada')).conversations;
+  fake.add('a');
+  await ingest(store, fake, { now: () => clock }).sync();
+  assert.equal((await rows()).a.fullReadAt, '2026-11-18T12:00:00.000Z');
+  clock += 3_600_000;
+  fake.add('b'); fake.add('a', 'a again');
+  await ingest(store, fake, { now: () => clock }).sync();
+  assert.equal((await rows()).b.fullReadAt, undefined);
+  assert.equal((await rows()).a.fullReadAt, undefined, 'read again by a change scan: the new row is live');
+  // A full scan again (rebootstrapAfter) stamps everything it reads with its own start.
+  clock += 3_600_000;
+  await ingest(store, fake, { now: () => clock, rebootstrapAfter: clock }).sync();
+  assert.deepEqual(Object.values(await rows()).map((r) => r.fullReadAt), ['2026-11-18T14:00:00.000Z', '2026-11-18T14:00:00.000Z']);
+});
+
 test('a provider error never moves the checkpoint, keeps staged work, and backs off before the next request', async () => {
   const store = memory(), fake = provider(), logs = [];
   fake.add('a'); await ingest(store, fake).sync();

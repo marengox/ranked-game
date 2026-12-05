@@ -9,6 +9,7 @@ import { buildContext } from '../../../src/connectors/context.js';
 import { saveConnection } from '../../../src/connectors/connections.js';
 import { loadConnectors } from '../../../src/connectors/registry.js';
 import google, { scopesFor, publicUrl, isEventId, mailboxesOf, aliasesOf } from '../../../src/connectors/google/index.js';
+import { readBoard } from '../../../src/engine/view.js';
 import { GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE, DRIVE_SCOPE } from '../../../src/connectors/google/client.js';
 
 const AT = '2026-11-18T12:00:00Z';
@@ -77,6 +78,20 @@ test('a connected player\'s customer thread and an attended meeting become score
   assert.ok(g.calls.every((c) => c.endsWith('Bearer tok-ada')), 'every Google call uses Ada\'s own token');
   const [conn] = await ctx.connections();
   assert.equal(conn.status, 'connected'); assert.ok(conn.lastSyncAt, 'a pass records the last sync on her connection');
+});
+
+test('a first read of Gmail and of the calendar counts what it finds on the days it happened, not today', async (t) => {
+  const { ctx, store } = await setup(t);
+  const sources = google.sources(ctx);
+  await sources.gmail({ player: 'ada' });
+  await sources.calendar({ player: 'ada' });
+  const ada = (await readBoard(store, new Date(AT))).players.find((p) => p.id === 'ada');
+  assert.deepEqual(ada.events.map((e) => [e.ref, e.at]).sort(), [
+    ['jo@contoso.example:meeting', '2026-11-17T16:00:00.000Z'],
+    ['jo@contoso.example:outreach', '2026-11-16T09:00:00.000Z'],
+    ['jo@contoso.example:reply', '2026-11-17T10:00:00.000Z'],
+  ]);
+  assert.ok((await store.ledgerRows()).every((r) => r.history), 'each is a history row');
 });
 
 test('the reconcile pass fans out to one durable job per connected mailbox; nothing reads an unconnected player', async (t) => {

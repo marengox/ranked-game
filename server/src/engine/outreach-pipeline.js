@@ -3,6 +3,10 @@
 //
 //   { ...conversation, player: player id, owner: that player's own identity on the channel }
 //
+// An item a full read found (a first read, or a full read again) also carries fullReadAt, the instant that read
+// started (engine/ingestion.js); the stages it reached before then are history and count on their own day
+// (engine/weeks.js readAsHistory). Whether a candidate came from a full read is decided by its first sighting.
+//
 // The pipeline works out outreach and reply from the messages. An adapter states a stage only when the channel itself
 // says so, and then the item carries what the channel gave as evidence:
 //
@@ -83,7 +87,7 @@ export function stagesOf(item) {
   // A party whose key is not readable (a LinkedIn profile id) is shown to players by name.
   return found.filter((event) => event.at).map((event) => {
     const label = partyLabel({ source: sourceOf(item), party: event.party, conversation });
-    return { ...event, at: iso(event.at), player: item.player, source: sourceOf(item), ...(label ? { label } : {}) };
+    return { ...event, at: iso(event.at), player: item.player, source: sourceOf(item), ...(label ? { label } : {}), ...(item.fullReadAt ? { fullReadAt: item.fullReadAt } : {}) };
   });
 }
 

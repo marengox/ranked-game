@@ -63,12 +63,13 @@ export function weekOf(instant) {
 }
 
 // Late data never rewrites a closed week: it lands in the week that is open now. The sync and the judge run after the
-// work happens, so a week's books stay open for a grace period past the close. During the backfill, everything keeps
-// its real week.
+// work happens, so a week's books stay open for a grace period past the close. During the backfill, and for history
+// (readAsHistory), everything keeps its real week.
 export const GRACE_MS = 2 * 3_600_000;
-export function ledgerWeek(eventAt, now) {
+export function ledgerWeek(eventAt, now, history = false) {
   const eventWeek = weekOf(eventAt);
   const at = new Date(now).getTime();
+  if (history) return eventWeek;
   if (cal.backfillUntil && at <= closeInstant(cal.backfillUntil).getTime()) return eventWeek;
   if (at <= closeInstant(eventWeek).getTime() + GRACE_MS) return eventWeek;
   return weekOf(now);
@@ -76,12 +77,20 @@ export function ledgerWeek(eventAt, now) {
 
 // The instant a ledger row counts at for LP. A verdict decided while its event's game day is still open counts at the
 // event's own time; one decided after that day closed counts at the moment it was recorded, on the day then open, so a
-// closed day never changes. During the backfill, everything keeps its own time.
-export function ledgerInstant(eventAt, recordedAt) {
+// closed day never changes. During the backfill, and for a history row (readAsHistory), everything keeps its own time.
+export function ledgerInstant(eventAt, recordedAt, history = false) {
   const event = new Date(eventAt ?? recordedAt), recorded = new Date(recordedAt ?? eventAt);
-  if (!Number.isFinite(recorded.getTime())) return event;
+  if (history || !Number.isFinite(recorded.getTime())) return event;
   if (cal.backfillUntil && recorded.getTime() <= closeInstant(cal.backfillUntil).getTime()) return event;
   return recorded.getTime() > closeInstant(dayOf(event)).getTime() ? recorded : event;
+}
+
+// History read after the fact: an event a full read (a mailbox's or LinkedIn account's first read, or a full read again)
+// found from before that read started (fullReadAt, engine/ingestion.js). Nobody could have scored it live, so it counts
+// on the day it happened. Anything else, including what a full read finds from after it started, is live.
+export function readAsHistory(eventAt, fullReadAt) {
+  const event = Date.parse(eventAt ?? ''), read = Date.parse(fullReadAt ?? '');
+  return Number.isFinite(event) && Number.isFinite(read) && event < read;
 }
 
 // Game days. An instant belongs to the game day that closes next (a close itself ends its day).

@@ -5,7 +5,7 @@ import * as events from './event-index.js';
 import { partyLabel } from './parties.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
-import { dayOf, ledgerWeek, seasonOf, seasonWeeks, weekOf } from './weeks.js';
+import { dayOf, ledgerWeek, readAsHistory, seasonOf, seasonWeeks, weekOf } from './weeks.js';
 
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 const PR_COLUMNS = `commits, branch, work_kind, repo, number, player, author_login, title, url, merged_at, is_revert, reverts, size, judge_size, summary, reason, prompt_version, model, judged_at, judge_attempts, judge_error, override_by, override_reason, override_at, ship_claimed_by, ship_claimed_at, ship_confirmed_by, ship_confirmed_at, reverted_by, reverted_at`;
@@ -73,17 +73,19 @@ export class Store {
   }
 
   // Idempotent per (kind, ref). eventAt picks the week: its real week while open, else the open week.
-  // created_at is the store's clock, so a late row can be placed on the day it was recorded.
-  async award({ player, eventAt, points, kind, ref, note = null }) {
-    const week = ledgerWeek(eventAt, this.now());
+  // created_at is the store's clock, so a late row can be placed on the day it was recorded. history: the event was
+  // read after the fact (weeks.js readAsHistory), so it keeps its real week and its own time whenever it is recorded.
+  async award({ player, eventAt, points, kind, ref, note = null, history = false }) {
+    const week = ledgerWeek(eventAt, this.now(), history);
     const { rows } = await this.query(
-      `INSERT INTO ledger (player, week, points, kind, ref, note, event_at, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       ON CONFLICT (kind, ref) DO NOTHING RETURNING id`, [player, week, points, kind, ref, note, eventAt, this.now()]);
+      `INSERT INTO ledger (player, week, points, kind, ref, note, event_at, created_at, history) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (kind, ref) DO NOTHING RETURNING id`, [player, week, points, kind, ref, note, eventAt, this.now(), Boolean(history)]);
     return rows.length === 1;
   }
-  // Every ledger row, for the event scoring: what it was, when it happened (event_at), when it was recorded, its week.
+  // Every ledger row, for the event scoring: what it was, when it happened (event_at), when it was recorded, its week,
+  // and whether it is history read after the fact.
   async ledgerRows() {
-    return (await this.query('SELECT id, player, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger ORDER BY event_at, id')).rows;
+    return (await this.query('SELECT id, player, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at, history FROM ledger ORDER BY event_at, id')).rows;
   }
   // The names a ledger row's ref points at, for the event lists: every PR's title and size, every outreach step's prospect.
   eventLabels() { return events.eventLabels(this); }
@@ -364,8 +366,10 @@ export class Store {
   // engine/outreach-pipeline.js). A key already counted for the stage adds nothing: the first to reach it keeps it.
   // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
   // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
-  // a reminder or a re-send, adds nothing.
-  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null }) {
+  // a reminder or a re-send, adds nothing. fullReadAt: the start of the full read that first saw the candidate, if one
+  // did; a stage from before it is history and counts on its own day (weeks.js readAsHistory).
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null, fullReadAt = null }) {
+    const history = readAsHistory(at, fullReadAt);
     // A candidate offered before labels were written still carries its conversation, so its label is worked out here.
     const shown = label ?? partyLabel({ source, party, conversation });
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
@@ -382,15 +386,15 @@ export class Store {
         const awarded = new Set((await db.outreachAwards(counted.entry_key, stage)).map((a) => a.player));
         let added = false;
         for (const recipient of recipients.filter((p) => !awarded.has(p))) {
-          if (await db.award({ player: recipient, eventAt: counted.occurred_at, points, kind: 'outreach', ref: `${counted.entry_key}:${stage}@${recipient}` })) added = true;
+          if (await db.award({ player: recipient, eventAt: counted.occurred_at, points, kind: 'outreach', ref: `${counted.entry_key}:${stage}@${recipient}`, history: readAsHistory(counted.occurred_at, fullReadAt) })) added = true;
         }
         return added;
       }
       if (recipients.length === 1) {
-        await db.award({ player: recipients[0], eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}` });
+        await db.award({ player: recipients[0], eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}`, history });
       } else {
         for (const recipient of recipients) {
-          await db.award({ player: recipient, eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}@${recipient}` });
+          await db.award({ player: recipient, eventAt: at, points, kind: 'outreach', ref: `${entryKey}:${stage}@${recipient}`, history });
         }
       }
       return true;
@@ -398,6 +402,8 @@ export class Store {
   }
   // A candidate is one stage seen in one item (source, ref). Offering it again replaces it while it is pending and
   // its player's (so a teammate's copy of a shared thread cannot take it over); a settled candidate never changes.
+  // Whether a full read saw it (fullReadAt) is decided by its first sighting: a candidate first seen live stays live
+  // when a daily full read offers it again, and history stays history when a live read does.
   async addCandidates(events) {
     const batch = new Map();
     const flush = async () => {
@@ -405,7 +411,9 @@ export class Store {
       await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,entry_key,stage,occurred_at,payload)
         SELECT e->>'source',e->>'ref',e->>'prospect',COALESCE(e->>'key',e->>'prospect'),e->>'stage',(e->>'at')::timestamptz,e
         FROM jsonb_array_elements($1) AS e
-        ON CONFLICT (source,ref) DO UPDATE SET payload=EXCLUDED.payload,prospect=EXCLUDED.prospect,entry_key=EXCLUDED.entry_key,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
+        ON CONFLICT (source,ref) DO UPDATE SET payload=CASE WHEN outreach_candidates.payload ? 'fullReadAt'
+            THEN jsonb_set(EXCLUDED.payload,'{fullReadAt}',outreach_candidates.payload->'fullReadAt')
+            ELSE EXCLUDED.payload - 'fullReadAt' END,prospect=EXCLUDED.prospect,entry_key=EXCLUDED.entry_key,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
         WHERE outreach_candidates.state='pending' AND NOT outreach_candidates.settled
           AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
           AND (outreach_candidates.payload->>'pending'='true'

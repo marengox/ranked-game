@@ -115,13 +115,16 @@ export function createGoogleHandlers({ store, judge = null, createSource = null,
       const p = playerOf(player);
       if (!p) throw new Error('Unknown calendar');
       const at = now(), key = `meetings_synced_at:${p.id}`;
+      const synced = await store.getState(key);
       let items;
-      try { items = await createSource().meetings(p.id, sinceDate(await store.getState(key)), at); }
+      try { items = await createSource().meetings(p.id, sinceDate(synced), at); }
       catch (error) {
         log('ranked_outreach_mailbox_failed', { player: p.id, error: error.message });
         return wrapRetry([{ unread: [p.id] }]);
       }
-      const receipt = await pipeline().offer(items.map((item) => ({ ...item, player: p.id })));
+      // The first read of a calendar is a full read of its history: the meetings it finds count on their own days.
+      const fullRead = synced ? {} : { fullReadAt: iso(at) };
+      const receipt = await pipeline().offer(items.map((item) => ({ ...item, player: p.id, ...fullRead })));
       await store.setState(key, iso(at));
       return wrapRetry([receiptResult(receipt)]);
     };

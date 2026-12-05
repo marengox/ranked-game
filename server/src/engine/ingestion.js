@@ -3,7 +3,9 @@
 // only requests a sync, which reads the provider like a poll would, so a lost or repeated hint costs nothing.
 //
 // The checkpoint is { v, consumed, bootstrappedAt, retryAt, failures, lastError, work }. consumed is the provider cursor
-// up to which everything has been read and published; bootstrappedAt is when the last published full scan started. work is the scan in flight: mode 'bootstrap' lists everything since `since`
+// up to which everything has been read and published; bootstrappedAt is when the last published full scan started. A
+// row a full scan reads carries fullReadAt, the instant that scan started, so what it finds from before then counts as
+// history on its own day (engine/weeks.js readAsHistory); a change scan's rows carry none. work is the scan in flight: mode 'bootstrap' lists everything since `since`
 // from a baseline cursor taken first, mode 'history' lists the changes since consumed. It holds the item ids still to
 // read, the listing page, and the evidence staged so far. consumed only moves when a scan publishes, so a provider
 // error, an exhausted budget or a restart never moves it; the next sync resumes the work where it stopped.
@@ -131,7 +133,10 @@ export function createIngestion({ store, owner, adapter, request, storage, since
         let found;
         try { found = await adapter.read(budgeted, id); }
         catch (error) { await save(); throw error; }
-        for (const k of kinds) for (const row of found?.[k] ?? []) work[k][row.ref] = row;
+        // A full scan stamps what it reads with when it started: what it finds from before then is history, read
+        // after the fact (engine/weeks.js readAsHistory). A change scan's rows carry no stamp.
+        const fullReadAt = work.mode === 'bootstrap' ? new Date(work.startedAt ?? now()).toISOString() : null;
+        for (const k of kinds) for (const row of found?.[k] ?? []) work[k][row.ref] = fullReadAt ? { ...row, fullReadAt } : row;
         work.pending.shift(); work.seen[id] = true;
         if (++read % SAVE_EVERY === 0 || (!work.pending.length && !work.done)) await save();
         continue;

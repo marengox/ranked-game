@@ -15,11 +15,12 @@ export const RECENT_EVENTS = 50;
 
 // Pure: ledger rows → { player: [{ id, at, eventAt, points, kind, ref }] }, oldest first. at is when the row counts for LP:
 // its event time while that game day was open, else the moment its verdict was recorded (weeks.js ledgerInstant), so a
-// late verdict lands on the day it is decided. eventAt is the event's own time.
+// late verdict lands on the day it is decided; history read after the fact (row.history) keeps its event time. eventAt is
+// the event's own time.
 export function ledgerEvents(ledger) {
   const out = {};
   for (const row of ledger) {
-    const at = ledgerInstant(row.event_at ?? row.created_at, row.created_at);
+    const at = ledgerInstant(row.event_at ?? row.created_at, row.created_at, row.history === true);
     (out[row.player] ??= []).push({ id: row.id, at, eventAt: row.event_at ?? null, points: Number(row.points), kind: row.kind, ref: row.ref, note: row.note });
   }
   for (const list of Object.values(out)) list.sort((a, b) => new Date(a.at) - new Date(b.at) || (a.id ?? 0) - (b.id ?? 0));

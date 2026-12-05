@@ -158,7 +158,8 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     const key = `unipile_offered_at:${mine.player}`;
     const last = await ctx.store.getState(key);
     // After a full read, every conversation is offered again: a backfilled one is dated before the last pass. Offering
-    // is idempotent: a settled candidate never changes, and nothing counts twice.
+    // is idempotent: a settled candidate never changes, and nothing counts twice. What a full read found from before it
+    // started counts on its own day (fullReadAt, engine/weeks.js readAsHistory), not on the day it is scored.
     const fullRead = (await feed.state()).bootstrappedAt !== fullReadBefore;
     const since = last && !fullRead ? iso(Date.parse(last) - OFFER_OVERLAP_MS) : historyStart();
     const { conversations } = await feed.evidence({ conversations: since });
