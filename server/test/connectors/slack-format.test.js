@@ -155,3 +155,11 @@ test('social posts and attendance penalties are not announced as positive PR awa
   assert.match(attendance.text, /attendance penalty.*−3\.0 LP/);
   assert.doesNotMatch(attendance.text, /\+3\.0|PR/);
 });
+
+test('the daily recap shows teammates\' progress lines apart from the tasks, only when there are some', () => {
+  const ctx = sampleContext('glacier'), item = sampleItems('glacier').daily;
+  const players = item.players.map((p, i) => (i === 0 ? { ...p, gain: p.gain + 0.4, drift: -0.4 } : p));
+  const all = formatItem({ ...item, players }, ctx).blocks.map((b) => b.text?.text ?? b.elements?.map((e) => e.text).join(' ')).join('\n');
+  assert.match(all, /tasks · −0\.4 teammates · [+−][\d.]+ close = /);
+  assert.equal((all.match(/teammates/g) ?? []).length, 1, 'a day without the lines has no part for them');
+});

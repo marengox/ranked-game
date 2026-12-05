@@ -62,8 +62,11 @@ function median(values) {
 // rewriting days already played. An away player (PTO) is off the roster's duels that day.
 // A player's value v is the mean of their duels (see duel) against the points of the moment, with the MMR the day runs on
 // (each player's, from the closes before it). On each of a player's work events LP moves by v now − v at their previous
-// event today, so other players' events never move it. At the cutoff one close line moves the day to v final. LP starts
-// each season at 0 and never goes below 0, so near 0 a line can move less than that.
+// event today, so other players' events never move it. That move is split in two lines: a teammates' progress line (kind
+// TEAMMATES) for v just before the event − v at the previous one (what teammates' events since did to the duels; only when
+// it moved more than a trace), then the event's own line, v after − v before (never negative for an event with positive
+// points). At the cutoff one close line moves the day to v final. LP starts each season at 0 and never goes below 0, so
+// near 0 a line can move less than that: the two lines together move exactly what one combined line would.
 // Attendance rows are flat LP deductions, never points. A raid win pays at the close of its day.
 // Promotion is immediate; you drop a rank only once more than demotionBuffer LP below its floor.
 // Options:
@@ -79,11 +82,12 @@ function median(values) {
 //               not in the median
 // Returns { [id]: { days, events } }.
 //   days: one row per game day from `from` to the day `now` falls in, oldest first:
-//     { day, season, points, median, n, gain, close, penalty, raid, delta, lp, band, atRisk, change, placing, open, away, mmr }
+//     { day, season, points, median, n, gain, drift, close, penalty, raid, delta, lp, band, atRisk, change, placing, open, away, mmr }
 //     points: the day's points (a take-back lowers it, never below 0). median: the roster's median at the close, or now
 //     (what MMR moves on). Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the
-//     event lines. close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a
-//     raid win paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
+//     player's own event lines. drift: LP from the teammates' progress lines. close: LP from the close line (0 until the
+//     cutoff). penalty: LP deducted for attendance (<= 0). raid: a raid win paid at the close. delta: gain + drift + close +
+//     penalty, the day's net LP change (raid not included). lp: LP at the
 //     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: a
 //     placement day, normal play with the duels unweighted (k = 0): before the player's first work event, or one of their
 //     first `placement` days counted from it (never again), and from launch on one of the first `placement` days of the
@@ -91,7 +95,14 @@ function median(values) {
 //     its close (null before launch or before the player's first match). MMR moves at each close the player played (not
 //     on an away day), carries across seasons, and keeps moving while placing.
 //   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is the LP the
-//     event line moved (0 for a 0-point row); lp: LP right after it.
+//     event line moved (0 for a 0-point row); lp: LP right after it. A teammates' progress line comes right before the
+//     event it precedes, at the same instant: { kind: TEAMMATES, title: TEAMMATES_TITLE, ref (the event's), at, day,
+//     season, gain, lp } (no points).
+// The kind and title of a teammates' progress line, and the smallest move that gets one (smaller ones stay in the event line).
+export const TEAMMATES = 'teammates';
+export const TEAMMATES_TITLE = "Teammates' progress";
+const DRIFT_EPSILON = 1e-9;
+
 export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, launch, away = () => false } = {}) {
   const nowMs = new Date(now).getTime();
   const state = players.map((p, index) => {
@@ -142,7 +153,7 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       // the season and of 1.0.
       const placing = s.firstWorkDay == null || day < s.firstWorkDay || placingFrom(s.firstWorkDay, day)
         || (launched && (placingFrom(seasonStart, day) || placingFrom(launch, day)));
-      day_.set(s, { gain: 0, close: 0, penalty: 0, n: 0, placing, mmr: s.mmr });
+      day_.set(s, { gain: 0, drift: 0, close: 0, penalty: 0, n: 0, placing, mmr: s.mmr });
     }
     const medianNow = () => median([...playing].map((s) => today.get(s)));
     // The player's value now: the mean of their duels with every teammate playing today, at the points of the moment and
@@ -175,9 +186,16 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
         gain = -Math.min(s.lp, Math.max(0, -points)) || 0;
         s.lp += gain; row.penalty += gain;
       } else if (points !== 0) {
+        // One combined move, as before, split into teammates' progress (before) and the event's own change (after − before).
+        const before = value(s);
         today.set(s, Math.max(0, today.get(s) + points));
-        const v = value(s);
-        gain = move(s, v - last.get(s));
+        const v = value(s), from = s.lp, total = move(s, v - last.get(s));
+        const drift = Math.max(-from, before - last.get(s)) || 0;
+        if (Math.abs(drift) > DRIFT_EPSILON) {
+          s.scored.push({ kind: TEAMMATES, title: TEAMMATES_TITLE, ref: e.ref ?? null, at: new Date(t).toISOString(), day, season, gain: drift, lp: from + drift });
+          row.drift += drift;
+          gain = total - drift;
+        } else gain = total;
         last.set(s, v);
         row.gain += gain; row.n += 1;
       }
@@ -193,8 +211,8 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       const raw = bandIndex(s.lp, rules), before = s.band;
       s.band = raw >= s.band ? raw : Math.min(s.band, bandIndex(s.lp + rules.demotionBuffer, rules));
       s.rows.push({
-        day, season, points: today.get(s), median: finalMedian, n: row.n, gain: row.gain, close: row.close, penalty: row.penalty, raid,
-        delta: row.gain + row.close + row.penalty, lp: s.lp, band: s.band, atRisk: s.band > raw,
+        day, season, points: today.get(s), median: finalMedian, n: row.n, gain: row.gain, drift: row.drift, close: row.close, penalty: row.penalty, raid,
+        delta: row.gain + row.drift + row.close + row.penalty, lp: s.lp, band: s.band, atRisk: s.band > raw,
         change: s.band > before ? 'up' : s.band < before ? 'down' : null, placing: row.placing, open: !closed, away: rostered(s, day) && !playing.has(s), mmr: row.mmr,
       });
     }
@@ -203,7 +221,8 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
 }
 
 // weeks: [{ week, score }] closed weeks, oldest first. days: that player's scoreRoster day rows.
-// Each week gets its points, the LP it closed on, and what LP did over it: gain (the event lines), close (the close lines),
+// Each week gets its points, the LP it closed on, and what LP did over it: gain (the event lines), drift (the teammates'
+// progress lines), close (the close lines),
 // delta (net: the sum of its days' net change) and raid. streak counts weeks in a row at the target or more, for the raid bosses.
 export function weekRows(weeks, days, { seasonOf = () => 1, weekOfDay, rules = RULES } = {}) {
   const rows = [];
@@ -217,7 +236,7 @@ export function weekRows(weeks, days, { seasonOf = () => 1, weekOfDay, rules = R
     streak = w.score >= rules.target ? streak + 1 : 0;
     rows.push({
       week: w.week, season: s, score: w.score, zero: w.score <= 0, streak,
-      gain: sum(own.map((d) => d.gain)), close: sum(own.map((d) => d.close ?? 0)), penalty: sum(own.map((d) => d.penalty ?? 0)), delta: sum(own.map((d) => d.delta)), raid: sum(own.map((d) => d.raid)),
+      gain: sum(own.map((d) => d.gain)), drift: sum(own.map((d) => d.drift ?? 0)), close: sum(own.map((d) => d.close ?? 0)), penalty: sum(own.map((d) => d.penalty ?? 0)), delta: sum(own.map((d) => d.delta)), raid: sum(own.map((d) => d.raid)),
       lp: closing?.season === s ? closing.lp : 0, band: closing?.season === s ? closing.band : 0,
     });
   }

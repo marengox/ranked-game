@@ -130,6 +130,7 @@ One duel, by the points it was decided by:
 ### When LP moves
 
 - **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **L PR +3.0 LP**. Your teammates' work never moves your LP during the day.
+- **Teammates' progress.** If teammates scored since your last task, what that did to your duels shows as its own line, **Teammates' progress**, right before your task's line. Your task's own line is only what your work added, so it never shows a loss.
 - **One close line.** At 5 pm one line settles your duels with the day's final points. If teammates caught up after your last task, it takes some back; if they slowed down, it adds.
 - **Late work counts today.** Work the judge rules on after its day has closed counts toward the day then open, so a closed day never changes.
 - LP never goes below zero.
@@ -147,7 +148,7 @@ One duel, by the points it was decided by:
 - When these rules arrived mid-season, everyone kept their LP and a placement began for everyone.
 - Won raids add LP on top (see [Raid bosses](#raids)).
 
-Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks (your duels as each task landed), the close line, attendance penalties, raid wins, the net, and each event with its signed LP. The daily and weekly totals include penalties in the net only once.
+Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks (what each task added to your duels), the close line, attendance penalties, raid wins, the net, and each event with its signed LP, teammates' progress lines included. The daily and weekly totals include penalties in the net only once.
 
 ## Ranks {#ranks "Ranks"}
 

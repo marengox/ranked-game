@@ -13,7 +13,7 @@ const nowOf = (board) => board.now ?? board.asOf ?? board.generatedAt ?? null;
 // A day's parts: LP from the task lines, the close line, the raid win and the net (delta + raid); null where the board has no lines.
 export function dayParts(d) {
   const raid = num(d.raid) ?? 0;
-  return { gain: num(d.gain), close: num(d.close), raid: raid > 0 ? raid : 0, net: num(d.change) ?? ((num(d.delta) ?? 0) + (raid > 0 ? raid : 0)) };
+  return { gain: num(d.gain), drift: num(d.drift) ?? 0, close: num(d.close), raid: raid > 0 ? raid : 0, net: num(d.change) ?? ((num(d.delta) ?? 0) + (raid > 0 ? raid : 0)) };
 }
 
 export function dailyChartSvg(player, board, { width = 640, height = 190, selected = null } = {}) {
@@ -73,7 +73,7 @@ export function dayReadout(player, board, day) {
   const rank = esc(board.rules.ranks[Math.min(d.band ?? 0, board.rules.ranks.length - 1)]);
   const p = dayParts(d);
   const parts = p.gain === null ? [`${signed(p.net)} LP`]
-    : [`${signed(p.gain)} from tasks`, ...(d.open ? [] : [`${signed(p.close ?? 0)} at the close`]), ...(d.penalty < 0 ? [`${signed(d.penalty)} penalties`] : []), ...(p.raid ? [`raid +${f1(p.raid)}`] : []), `net ${signed(p.net)}`];
+    : [`${signed(p.gain)} from tasks`, ...(Math.abs(p.drift) >= 0.05 ? [`${signed(p.drift)} from teammates' progress`] : []), ...(d.open ? [] : [`${signed(p.close ?? 0)} at the close`]), ...(d.penalty < 0 ? [`${signed(d.penalty)} penalties`] : []), ...(p.raid ? [`raid +${f1(p.raid)}`] : []), `net ${signed(p.net)}`];
   // Each figure stays with its label (non-breaking spaces): a line breaks only between the parts, never inside "net +10.8".
   const keep = (s) => s.replace(/ /g, '\u00a0');
   return `${head} ${[...parts, `LP ${f1(d.lp)} (${rank})`].map(keep).join(' · ')}`;

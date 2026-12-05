@@ -48,7 +48,8 @@ export function contextOf(board, { now = new Date() } = {}) {
 const rankOfBand = (board, band) => board.rules.ranks[Math.min(band, board.rules.ranks.length - 2)];
 
 function eventItems(board) {
-  return board.players.flatMap((p) => (p.events ?? []).map((e) => ({
+  // a teammates' progress line is not an event of its own: it shows in the daily recap's totals
+  return board.players.flatMap((p) => (p.events ?? []).filter((e) => e.kind !== 'teammates').map((e) => ({
     type: 'event', key: `event:${p.id}:${e.ref}`, at: e.at, player: nameOf(p),
     event: { kind: e.kind, ref: e.ref, title: e.title ?? null, size: e.size ?? null, stage: e.stage ?? null, lp: e.lp },
   })));
@@ -126,12 +127,12 @@ function dailyItem(board, now) {
     const was = rankOfBand(board, before ? before.band : 0);
     const changed = rankOfBand(board, d.band) !== was;
     return {
-      id: p.id, name: p.name, place: p.place, lp: d.lp, gain: round2(d.gain), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), delta: round2(d.delta), raid: d.raid ?? 0,
+      id: p.id, name: p.name, place: p.place, lp: d.lp, gain: round2(d.gain), drift: round2(d.drift ?? 0), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), delta: round2(d.delta), raid: d.raid ?? 0,
       rankName, from: changed ? was : null, rankUp: d.band > (before ? before.band : 0),
     };
   }).sort((a, b) => a.place - b.place);
   // A close line alone is not news: it only squares a day in which someone else did something.
-  const moved = players.some((p) => p.gain !== 0 || p.penalty < 0 || p.raid > 0 || p.from);
+  const moved = players.some((p) => p.gain !== 0 || p.drift !== 0 || p.penalty < 0 || p.raid > 0 || p.from);
   if (!moved) return null;
   const best = Math.max(...players.map((p) => p.gain));
   return {

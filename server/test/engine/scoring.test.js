@@ -1,7 +1,7 @@
 import './helpers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scoreRoster, duel, stake, weekRows, rankIndex, standings, bandIndex, nextRank } from '../../src/engine/scoring.js';
+import { scoreRoster, duel, stake, weekRows, rankIndex, standings, bandIndex, nextRank, TEAMMATES, TEAMMATES_TITLE } from '../../src/engine/scoring.js';
 import { DEFAULT_RULES, RULES, setRules, checkRules } from '../../src/engine/rules.js';
 import { addDays, closeInstant, weekOfDay } from '../../src/engine/weeks.js';
 
@@ -22,6 +22,9 @@ const V = (mine, others) => mean(others.map((o) => D(mine - o)));
 // A match: { id: events } scored together as one roster. Returns { id: { days, events } }.
 const play = (roster, options = {}) => scoreRoster(Object.entries(roster).map(([id, events]) => ({ id, events })), options);
 const DAY = '2026-11-10'; // a Tuesday
+// A player's own event lines, and their teammates' progress lines.
+const own = (events) => events.filter((e) => e.kind !== TEAMMATES);
+const drifts = (events) => events.filter((e) => e.kind === TEAMMATES);
 
 test('the rules: duels with s, p, a loss weight and an MMR weighting; the multiplier and older models are gone', () => {
   assert.deepEqual([RULES.scale, RULES.par, RULES.duelK, RULES.duelLossWeight, RULES.mmrScale, RULES.mmrHalfLife, RULES.placement], [10.4, 60, 0.5, 0.5, 60, 28, 14]);
@@ -104,21 +107,66 @@ test('event lines and the close line add up to the day\'s final value', () => {
   const { ada, ben, cleo } = play(roster, { now: END(DAY) });
   for (const [p, mine, others] of [[ada, 11, [26, 4]], [ben, 26, [11, 4]]]) {
     const day = p.days[1], events = p.events.filter((e) => e.day === DAY);
-    close(events.reduce((a, e) => a + e.gain, 0), day.gain);
-    close(day.gain + day.close, V(mine, others));
+    close(own(events).reduce((a, e) => a + e.gain, 0), day.gain);
+    close(drifts(events).reduce((a, e) => a + e.gain, 0), day.drift);
+    close(day.gain + day.drift + day.close, V(mine, others));
     close(day.lp - p.days[0].lp, V(mine, others));
   }
   close(cleo.days[1].delta, Math.max(-cleo.days[0].lp, V(4, [11, 26])));
 });
 
-test('on each event LP moves to the duels of that moment: a scoring event can lose LP when teammates have caught up', () => {
+test('on each event LP moves to the duels of that moment; what teammates did since is its own line, never the event\'s', () => {
   // ada scores 8; then ben and cleo score 12 each; then ada scores 2 more
   const roster = { ada: [event('2026-11-09', 1, 90), event(DAY, 1, 8), event(DAY, 9, 2)], ben: [event(DAY, 2, 12)], cleo: [event(DAY, 3, 12)] };
   const { ada } = play(roster, { now: at(DAY, 10) });
-  const [first, second] = ada.events.filter((e) => e.day === DAY);
+  const [first, drift, second] = ada.events.filter((e) => e.day === DAY);
   close(first.gain, V(8, [0, 0]));
-  close(second.gain, V(10, [12, 12]) - V(8, [0, 0]));
-  assert.ok(second.gain < 0);
+  assert.deepEqual([drift.kind, drift.title, drift.at, drift.ref], [TEAMMATES, TEAMMATES_TITLE, second.at, second.ref ?? null]);
+  close(drift.gain, V(8, [12, 12]) - V(8, [0, 0]), 'teammates caught up: the drop is theirs');
+  assert.ok(drift.gain < 0);
+  close(second.gain, V(10, [12, 12]) - V(8, [12, 12]), 'the event line is only what the event did');
+  assert.ok(second.gain > 0);
+  close(drift.lp, first.lp + drift.gain);
+  close(second.lp, drift.lp + second.gain);
+  close(second.lp - first.lp, V(10, [12, 12]) - V(8, [0, 0]), 'together they move what one line did');
+  close(ada.days[1].drift, drift.gain);
+  close(ada.days[1].gain, first.gain + second.gain);
+});
+
+test('a teammate scoring before a player\'s first event of the day is a teammates\' progress line, not a loss on the event', () => {
+  const roster = { ada: [event('2026-11-09', 1, 90), event(DAY, 5, 3)], ben: [event('2026-11-09', 1, 30), event(DAY, 1, 20)], cleo: [event('2026-11-09', 1, 30)] }; // ada banks LP the day before
+  const { ada } = play(roster, { now: END(DAY) });
+  const [drift, line] = ada.events.filter((e) => e.day === DAY);
+  assert.equal(drift.kind, TEAMMATES);
+  close(drift.gain, V(0, [20, 0]));
+  assert.ok(drift.gain < 0);
+  close(line.gain, V(3, [20, 0]) - V(0, [20, 0]));
+  assert.ok(line.gain > 0, 'an event with points never shows a loss');
+  const day = ada.days[1];
+  close(day.drift + day.gain + day.close, V(3, [20, 0]));
+  close(day.delta, V(3, [20, 0]));
+});
+
+test('no teammates\' progress line when teammates did nothing since the player\'s last event', () => {
+  // ben works only after ada's last event: his work reaches ada at the close, as before
+  const { ada } = play({ ada: [event(DAY, 1, 8), event(DAY, 3, 4)], ben: [event(DAY, 6, 5)], cleo: [] }, { now: END(DAY) });
+  assert.equal(drifts(ada.events).length, 0);
+  assert.equal(ada.days[0].drift, 0);
+  // and nobody else working at all
+  const solo = play({ ada: [event(DAY, 1, 8), event(DAY, 3, 4)], ben: [], cleo: [] }, { now: END(DAY) }).ada;
+  assert.equal(drifts(solo.events).length, 0);
+  assert.equal(solo.days[0].drift, 0);
+});
+
+test('near the floor the two lines move exactly what one line did, and never below 0', () => {
+  // ada starts the day on little LP; teammates' work would take more than she has, then her event lifts her
+  const roster = { ada: [event(DAY, 1, 1), event(DAY, 9, 6)], ben: [event(DAY, 2, 30)], cleo: [event(DAY, 3, 30)] };
+  const { ada } = play(roster, { now: END(DAY) });
+  const [first, drift, second] = ada.events;
+  close(drift.gain, -first.lp, 'teammates\' progress takes what there is, down to 0');
+  assert.equal(drift.lp, 0);
+  close(second.lp, Math.max(0, first.lp + V(7, [30, 30]) - V(1, [0, 0])), 'LP is where one combined line put it');
+  assert.ok(second.gain >= 0);
 });
 
 test('other players\' events never change a player\'s LP during the day', () => {
@@ -456,7 +504,8 @@ test('the input order does not matter, and the same input scores the same', () =
   const sorted = play({ a, b }, { now: END('2026-11-11') });
   const shuffled = play({ b, a: [a[2], a[1], a[0]] }, { now: END('2026-11-11') });
   assert.deepEqual(shuffled.a.days, sorted.a.days);
-  assert.deepEqual(shuffled.a.events.map((e) => e.points), [8, 3, 1]);
+  assert.deepEqual(own(shuffled.a.events).map((e) => e.points), [8, 3, 1]);
+  assert.deepEqual(shuffled.a.events, sorted.a.events);
   const ledger = syntheticLedger(), now = new Date(Date.parse('2026-11-14T20:00:00Z'));
   assert.deepEqual(play(ledger, { now, from: '2026-10-10' }), play(ledger, { now, from: '2026-10-10' }));
 });
@@ -532,7 +581,7 @@ test('golden: a fixed synthetic ledger ends on these LP values under the default
   const now = new Date(Date.parse('2026-11-14T20:00:00Z'));
   const scored = play(syntheticLedger(), { now, from: '2026-10-10' });
   const all = ['steady', 'rising', 'outreach'].map((who) => scored[who]);
-  assert.deepEqual(all.map((s) => [s.days.length, s.events.length]), GOLDEN.shape);
+  assert.deepEqual(all.map((s) => [s.days.length, own(s.events).length]), GOLDEN.shape);
   assert.deepEqual(all.map((s) => round(s.days.at(-1).lp, 2)), GOLDEN.lp);
 });
 
@@ -546,6 +595,7 @@ function reference(ledger, now) {
   const firstDay = (p) => (firstWork[p] == null ? null : N(60, '2026-10-01').find((d) => END(d).getTime() > firstWork[p]));
   const alpha = 1 - 2 ** (-1 / RULES.mmrHalfLife);
   const placingUntil = addDays('2026-10-10', RULES.placement);
+  const series = Object.fromEntries(players.map((p) => [p, []])), days = Object.fromEntries(players.map((p) => [p, []]));
   for (let day = '2026-10-10'; dayStart(day) < now.getTime(); day = addDays(day, 1)) {
     const end = END(day).getTime(), today = Object.fromEntries(players.map((p) => [p, 0])), last = { ...today }, open = { ...mmr };
     const placing = (p) => day < placingUntil || firstDay(p) == null || day < addDays(firstDay(p), RULES.placement);
@@ -557,17 +607,63 @@ function reference(ledger, now) {
       today[e.p] = Math.max(0, today[e.p] + e.v);
       const v = value(e.p);
       lp[e.p] = Math.max(0, lp[e.p] + v - last[e.p]); last[e.p] = v;
+      if (e.v) series[e.p].push(lp[e.p]);
     }
     if (end <= now.getTime()) {
       for (const p of players) lp[p] = Math.max(0, lp[p] + value(p) - last[p]);
       const v = Object.values(today).sort((a, b) => a - b), m = v.length >> 1, median = v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
       for (const p of players) mmr[p] += alpha * (today[p] - median - mmr[p]);
     }
+    for (const p of players) days[p].push(lp[p]);
   }
-  return lp;
+  return Object.assign(lp, { series, days });
+}
+// A random roster with take-backs, quiet stretches and big days, so lines hit the floor too.
+function randomLedger(seed) {
+  const rand = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+  const out = { a: [], b: [], c: [], d: [] };
+  for (const day of N(30, '2026-10-10')) {
+    for (const who of Object.keys(out)) {
+      const count = rand() < 0.3 ? 0 : Math.floor(rand() * 5);
+      for (let k = 0; k < count; k++) out[who].push({ at: at(day, 0.5 + rand() * 23), points: rand() < 0.1 ? -Math.ceil(rand() * 8) : [1, 3, 8, 15, 40][Math.floor(rand() * 5)] });
+    }
+  }
+  return out;
 }
 test('the scorer agrees with a from-scratch replay of the rules', () => {
   const ledger = syntheticLedger(), now = new Date(Date.parse('2026-11-14T20:00:00Z'));
   const scored = play(ledger, { now, from: '2026-10-10' }), plain = reference(ledger, now);
   for (const who of Object.keys(ledger)) assert.ok(Math.abs(scored[who].days.at(-1).lp - plain[who]) < 1e-9, `${who}: ${scored[who].days.at(-1).lp} vs ${plain[who]}`);
+});
+
+test('teammates\' progress lines change no LP: the series after every event and every day match the one-line replay', () => {
+  const now = new Date(Date.parse('2026-11-08T20:00:00Z'));
+  let lines = 0, negative = 0;
+  for (const seed of [1, 7, 2026, 31337, 99991]) {
+    const ledger = randomLedger(seed), scored = play(ledger, { now, from: '2026-10-10' }), plain = reference(ledger, now);
+    for (const who of Object.keys(ledger)) {
+      const { events, days } = scored[who];
+      const series = own(events).filter((e) => e.points).map((e) => e.lp);
+      assert.equal(series.length, plain.series[who].length, `${seed} ${who}`);
+      series.forEach((lp, i) => close(lp, plain.series[who][i], `${seed} ${who} event ${i}`));
+      assert.equal(days.length, plain.days[who].length);
+      days.forEach((d, i) => {
+        close(d.lp, plain.days[who][i], `${seed} ${who} ${d.day}`);
+        close(d.delta, d.lp - (i ? days[i - 1].lp : 0), `${seed} ${who} ${d.day} delta`);
+        close(d.gain + d.drift + d.close + d.penalty, d.delta);
+      });
+      // each line starts where the previous one ended; an event with points never shows a loss
+      let lp = 0, open = null;
+      for (const e of events) {
+        if (e.day !== open) { open = e.day; const i = days.findIndex((d) => d.day === e.day); lp = i ? days[i - 1].lp : 0; }
+        close(e.lp, Math.max(0, lp + e.gain), `${seed} ${who} ${e.at}`);
+        assert.ok(e.lp >= 0);
+        lp = e.lp;
+        if (e.kind === TEAMMATES) { lines += 1; assert.ok(Math.abs(e.gain) > 1e-9); }
+        else if (e.points > 0 && e.gain < -1e-12) negative += 1;
+      }
+    }
+  }
+  assert.ok(lines > 100, `teammates' progress lines were exercised (${lines})`);
+  assert.equal(negative, 0, 'no event with points shows a loss');
 });

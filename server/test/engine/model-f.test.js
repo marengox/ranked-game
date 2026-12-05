@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { testStore } from './helpers.js';
-import { readBoard, readAgentSummary, publicRules, RECENT_EVENTS } from '../../src/engine/view.js';
+import { readBoard, readAgentSummary, publicRules, RECENT_EVENTS, recentEvents } from '../../src/engine/view.js';
 import { replay, parseArgs, rulesFrom } from '../../scripts/lp-replay.js';
 import { RULES } from '../../src/engine/rules.js';
 import { launchDay, loadEngine } from '../../src/engine/config.js';
@@ -147,7 +147,7 @@ test('the board never carries the MMR, the median or the points, on a player or 
   for (let n = 1; n <= 20; n++) await rule(store, n, new Date(Date.parse('2026-10-12T18:00:00Z') + n * 86_400_000).toISOString(), 'M');
   const board = await readBoard(store, clock.at);
   assert.doesNotMatch(JSON.stringify({ rules: board.rules, players: board.players }), /mmr|"form"|"par"|"points"|"median"|"usual"|"slip"/i);
-  assert.deepEqual(Object.keys(board.players[0].days.at(-1)).sort(), ['band', 'close', 'day', 'delta', 'gain', 'lp', 'open', 'penalty', 'placing', 'raid', 'season']);
+  assert.deepEqual(Object.keys(board.players[0].days.at(-1)).sort(), ['band', 'close', 'day', 'delta', 'drift', 'gain', 'lp', 'open', 'penalty', 'placing', 'raid', 'season']);
 });
 
 test('the board serves outreach stages for any player who has some, not by lane', async (t) => {
@@ -180,4 +180,15 @@ test('the replay prints each player\'s LP and a per-day table under chosen param
   assert.throws(() => parseArgs(['--bogus']), /Unknown argument/);
   assert.equal(rulesFrom({ par: 30 }).par, 30);
   assert.equal(RULES.par, 60, 'the rules themselves are not changed');
+});
+
+test('the board lists a teammates\' progress line right before the event it precedes, titled for players', () => {
+  const events = [
+    { at: '2026-11-17T17:00:00.000Z', kind: 'pr', ref: 'a/b#1', points: 8, gain: 2.1 },
+    { at: '2026-11-17T19:00:00.000Z', kind: 'teammates', title: "Teammates' progress", ref: 'a/b#2', gain: -0.444 },
+    { at: '2026-11-17T19:00:00.000Z', kind: 'pr', ref: 'a/b#2', points: 3, gain: 0.5 },
+  ];
+  const listed = recentEvents(events);
+  assert.deepEqual(listed.map((e) => [e.kind, e.title ?? null, e.lp]), [['pr', null, 0.5], ['teammates', "Teammates' progress", -0.44], ['pr', null, 2.1]]);
+  assert.ok(!JSON.stringify(listed).includes('points'));
 });

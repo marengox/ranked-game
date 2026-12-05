@@ -160,3 +160,9 @@ test('the real demo board goes through detect without surprises', () => {
   assert.ok(byType(items, 'event').length > 0);
   assert.ok(items.every((i) => i.at && i.key));
 });
+
+test('a teammates\' progress line is not an event message', () => {
+  const b = board({ players: [player('cleo', { events: [event('a/b#1', 3), event('a/b#2', -0.4, { kind: 'teammates', title: "Teammates' progress", size: undefined }), event('a/b#2', 0.9)] })] });
+  const events = detect(b, { now: NOW }).filter((c) => c.type === 'event');
+  assert.deepEqual(events.map((c) => [c.event.kind, c.event.lp]), [['pr', 3], ['pr', 0.9]]);
+});

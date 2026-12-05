@@ -5,7 +5,7 @@
 import { RULES, IMPACT_TIERS } from './rules.js';
 import { launchDay, scoringRoster } from './config.js';
 import { addDays, addWeeks, calendar, closeInstant, dayOf, daysBetween, firstScoredClose, ledgerInstant, monthOf, season, seasonOf, seasonWeeks, weekOf, weekOfDay } from './weeks.js';
-import { scoreRoster, standings, weekRows } from './scoring.js';
+import { scoreRoster, standings, weekRows, TEAMMATES, TEAMMATES_TITLE } from './scoring.js';
 import { seasonRaids } from './raids.js';
 
 const seasonNumber = (week) => seasonOf(week)?.number ?? null;
@@ -80,16 +80,17 @@ export function buildSeason({ career, seasonInfo }) {
 
 const round1 = (x) => (x === null || x === undefined ? x : Math.round(x * 10) / 10);
 const round2 = (x) => (x === null || x === undefined ? x : Math.round(x * 100) / 100);
-// A day as players see it: LP and what moved it. The day's points are never shown. away: a PTO day (only when it is one).
+// A day as players see it: LP and what moved it (gain: own event lines, drift: teammates' progress lines, close, penalty). The day's points are never shown. away: a PTO day (only when it is one).
 export const publicDay = (d) => (d ? {
-  day: d.day, season: d.season, lp: round1(d.lp), band: d.band, gain: round2(d.gain), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), raid: d.raid, delta: round2(d.delta),
+  day: d.day, season: d.season, lp: round1(d.lp), band: d.band, gain: round2(d.gain), drift: round2(d.drift ?? 0), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), raid: d.raid, delta: round2(d.delta),
   placing: d.placing, open: d.open, ...(d.away ? { away: true } : {}),
 } : null);
 // A week as players see it: its points (the week's score), what LP did over it, and the LP it closed on.
-const publicWeek = (w) => ({ ...w, gain: round2(w.gain), close: round2(w.close ?? 0), delta: round2(w.delta), lp: round1(w.lp) });
+const publicWeek = (w) => ({ ...w, gain: round2(w.gain), drift: round2(w.drift ?? 0), close: round2(w.close ?? 0), delta: round2(w.delta), lp: round1(w.lp) });
 
 // Pure: scored events → the board's recent list, newest first: { at, kind, ref, title?, size?, stage?, lp }. at is when it counted
-// for LP; lp is what its line moved, up or down. A 0-point row has no line and is not listed. labels: store.eventLabels().
+// for LP; lp is what its line moved, up or down. A 0-point row has no line and is not listed. A teammates' progress line
+// (kind 'teammates', title "Teammates' progress") is listed right before the event it precedes. labels: store.eventLabels().
 export function recentEvents(events, labels = { prs: new Map(), outreach: new Map() }, limit = RECENT_EVENTS) {
   const out = [];
   for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
@@ -97,6 +98,7 @@ export function recentEvents(events, labels = { prs: new Map(), outreach: new Ma
     if (e.kind !== 'attendance' && !Number(e.points) && !e.gain) continue;
     const key = e.kind === 'outreach' ? String(e.ref).replace(/:(outreach|reply|meeting|qualified|deal)(?:@.*)?$/, ':$1') : String(e.ref).split('@')[0];
     const tier = labels.tiers?.get(`${e.kind}:${key}`);
+    if (e.kind === TEAMMATES) { out.push({ at: e.at, kind: e.kind, ref: e.ref, title: TEAMMATES_TITLE, lp: round2(e.gain) }); continue; }
     const item = { at: e.at, kind: e.kind, ref: e.ref, ...(tier ? tierFields(tier) : {}) };
     if (e.kind === 'social' || e.kind === 'attendance') {
       const evidence = eventEvidence(e.note);

@@ -1,7 +1,7 @@
 // Model F's player-facing pure parts (src/data/lp-events.js): game days, event labels, event cards, the stepped LP line, the match history.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gameDayOf, dayFraction, kindLabel, eventTitle, eventCards, lpPath, matchDays, signed } from '../src/data/lp-events.js';
+import { gameDayOf, dayFraction, kindLabel, eventTitle, eventCards, lpPath, matchDays, signed, isTeammates } from '../src/data/lp-events.js';
 
 test('gameDayOf: a game day runs 16:00 PT to 16:00 PT and is named by the day it closes (PST and PDT)', () => {
   assert.equal(gameDayOf('2026-12-15T23:59:59Z'), '2026-12-15'); // 15:59:59 PST
@@ -132,4 +132,31 @@ test('lpPath: the close line and then a raid win step at the close; the open day
   const withEvent = lpPath([days[0], days[1], open], [{ at: '2026-12-12T02:00:00Z', kind: 'pr', size: 'M', ref: 'x#1', lp: 2 }], { offset: 0 });
   assert.deepEqual(withEvent.filter((p) => p[0] === 1 + 2 / 24).map((p) => p[1]), [198, 200]);
   assert.deepEqual(withEvent.at(-1), [1 + 2 / 24, 200]);
+});
+
+test('a teammates\' progress line: listed with the events as "Teammates", in the LP line, never a card', () => {
+  const drift = (h, lp) => ({ at: `${T}T${String(h + 8).padStart(2, '0')}:00:00Z`, kind: 'teammates', ref: `a/b#${h}`, title: "Teammates' progress", lp });
+  assert.equal(kindLabel({ kind: 'teammates' }), 'Teammates');
+  assert.equal(isTeammates({ kind: 'teammates' }), true);
+  assert.equal(isTeammates({ kind: 'pr' }), false);
+  // ada worked at 10:00; teammates then caught up, and at 14:00 the drop is its own line right before her event's
+  const events = [ev(10, 6.7), drift(14, -1.2), ev(14, 0.8)];
+  const day = { day: T, lp: 100 + 6.7 - 1.2 + 0.8 - 3, gain: 7.5, drift: -1.2, close: -3, delta: 7.5 - 1.2 - 3 };
+  const [today] = matchDays({ days: [{ day: '2026-12-14', lp: 100 }, day], events }, { openDay: T });
+  assert.equal(today.drift, -1.2);
+  assert.equal(today.listed, true, 'the task lines still add up to the tasks total');
+  assert.deepEqual(today.events.map((e) => [e.label, e.title, e.lp]), [['L PR', 'PR 14', 0.8], ['Teammates', "Teammates' progress", -1.2], ['L PR', 'PR 10', 6.7]], 'newest first: the line right below its event');
+  // the board lists newest first (the event, then its teammates' line): the LP line still takes teammates' progress first
+  const reversed = lpPath([{ day: '2026-12-14', lp: 100 }, day], [...events].reverse(), {});
+  assert.deepEqual(reversed, lpPath([{ day: '2026-12-14', lp: 100 }, day], events, {}));
+  assert.equal(matchDays({ days: [{ day: '2026-12-14', lp: 100 }, { ...day, drift: undefined }], events: [ev(10, 6.7)] })[0].drift, 0, 'a board without the lines');
+  // the LP line steps down by teammates' progress, then up by the event, at 14:00
+  const path = lpPath([{ day: '2026-12-14', lp: 100 }, day], events, {});
+  const at14 = path.filter(([x]) => Math.abs(x - 22 / 24) < 1e-9).map(([, v]) => Math.round(v * 10) / 10);
+  assert.deepEqual(at14, [106.7, 105.5, 106.3]);
+  assert.ok(Math.abs(path.at(-1)[1] - day.lp) < 1e-9);
+  // cards are for work: a teammates' progress line never flashes one
+  const { cards, all } = eventCards(bd([{ id: 'ada', name: 'Ada', events }]), new Set(), { me: 'ada' });
+  assert.deepEqual(cards.map((c) => c.label), ['L PR', 'L PR']);
+  assert.equal(all.length, 2);
 });
