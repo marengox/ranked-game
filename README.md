@@ -35,7 +35,7 @@ No Docker or provider accounts are needed to explore fictional work.
 
 ## Operations and development
 
-- [Configuration](docs/configuration.md) · [Backups and restore](docs/backups.md) · [Upgrades](docs/upgrades.md)
+- [Configuration](docs/configuration.md) · [Read API](docs/api.md) · [Backups and restore](docs/backups.md) · [Upgrades](docs/upgrades.md)
 - [Connector guides](docs/connectors/) · [Judge context](docs/judge-context.md)
 - After `npm ci`, use `npm test` for server and game tests and `npm run build` for both front ends.
   With the server running locally, `npm run dev` starts the dashboard development server.
