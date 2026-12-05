@@ -1,6 +1,6 @@
 // The rule book, generated from the active rules: the game's bundled book (rulebook.md is its template) with the numbers
 // an admin can change filled in from rules.scoring (the stage points rules.outreach, the curve's scale and par, placement,
-// social, attendance, raid, ranks), rules.tiers, the week close, the seasons and the product name.
+// social, attendance, raid, ranks, per-kind normalisation), rules.tiers, the week close, the seasons and the product name.
 // Served to the game at GET /play/api/rules (api/rules.js) and previewed in the admin. The game's bundled copy
 // (game/src/hud/rules/rules.md) is renderRuleBook({ bundled: true }): regenerate it with `npm run rulebook -w server`.
 import { readFileSync } from 'node:fs';
@@ -69,6 +69,10 @@ export function renderRuleBook({ scoring = DEFAULT_RULES, tiers = DEFAULT_IMPACT
     rankCount: WORDS[ranks.length] ?? num(ranks.length),
     rankPictures: ranks.map((_, i) => (RANK_IDS[i] ? `![rank:${RANK_IDS[i]}](-)` : null)).filter(Boolean).join(' '),
     ranksTable, tiersTable, seasonIntro,
+    // Per-kind normalisation: one more point under "Points add up", only when it is on.
+    normalizeNote: rules.normalize?.enabled
+      ? `\n- **Every kind of work weighs the same.** Pull requests and commits, pipeline stages and social posts each count against a typical day of their own kind across the team over the previous ${num(rules.normalize.windowDays)} days, so a big day in one kind is worth what a big day in another is. The numbers for each kind are set when the game day opens, so the LP a piece of work moves is final the moment it lands.`
+      : '',
   };
   return TEMPLATE.replace(/\{\{([\w.]+)\}\}/g, (_, key) => {
     if (!(key in values)) throw new Error(`rule book: no value for {{${key}}}`);

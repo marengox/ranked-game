@@ -100,6 +100,13 @@ export default function Rules() {
             <div className="stack">
               <p className="muted small">How LP moves: a player's gap is their points today minus the team's median, and LP follows s × ln(1 + gap ÷ p) (mirrored for a gap below 0), moving on each of their events and squared at the day's close. s sets how much LP a gap is worth; p sets how many points it takes before the curve flattens. Change these only if you know what they do.</p>
               <div className="grid-3">{LADDER.map(([k, label]) => <Num key={k} label={label} value={scoring[k]} onChange={(v) => setScoring({ ...scoring, [k]: v })} />)}</div>
+              <h3 className="small">Per-kind normalisation</h3>
+              <p className="muted small">Weighs each kind of work (pull requests and commits, pipeline stages, social posts) against its own typical day: a day's points of a kind count × K ÷ the median active day of that kind across the team over the previous days, K being the median active day of all work. Lanes whose points run bigger or smaller then play on equal terms. A kind with too few active days in the window is left as it is. Attendance and raids are never rescaled.</p>
+              <label className="switch small"><input type="checkbox" checked={scoring.normalize.enabled} onChange={(e) => setGroup('normalize', 'enabled', e.target.checked)} /> Normalise points per kind</label>
+              <div className="grid-3">
+                <Num label="Window (game days)" value={scoring.normalize.windowDays} onChange={(v) => setGroup('normalize', 'windowDays', v)} />
+                <Num label="Fewest active days per kind" value={scoring.normalize.minActiveDays} onChange={(v) => setGroup('normalize', 'minActiveDays', v)} />
+              </div>
               <Field label="Rank floors (LP, increasing, one fewer than ranks)"><input value={lists.bands} onChange={(e) => setLists({ ...lists, bands: e.target.value })} /></Field>
               <Field label="Rank names (lowest first)"><input value={lists.ranks} onChange={(e) => setLists({ ...lists, ranks: e.target.value })} /></Field>
             </div>

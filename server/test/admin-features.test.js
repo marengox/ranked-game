@@ -221,6 +221,16 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   r = await admin.get('/api/admin/rules');
   assert.equal(r.data.scoring.mmrWeight, 1);
   assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
+  // The same for per-kind normalisation: off by default, and validated when switched on.
+  await app.db.query(`UPDATE settings SET value = value - 'normalize' WHERE key = 'rules.scoring'`);
+  r = await admin.get('/api/admin/rules');
+  assert.deepEqual(r.data.scoring.normalize, { enabled: false, windowDays: 28, minActiveDays: 5 });
+  const bad = await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, normalize: { enabled: true, windowDays: 0, minActiveDays: 5 } } });
+  assert.equal(bad.status, 400);
+  assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, normalize: { enabled: true, windowDays: 14, minActiveDays: 3 } } })).status, 200);
+  await loadEngine(app.db);
+  assert.deepEqual((await import('../src/engine/rules.js')).RULES.normalize, { enabled: true, windowDays: 14, minActiveDays: 3 });
+  assert.match((await ben.get('/play/api/rules')).data, /over the previous 14 days/);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {

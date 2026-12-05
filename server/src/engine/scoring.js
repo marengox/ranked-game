@@ -52,6 +52,36 @@ function median(values) {
   return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
+// Per-kind normalisation (rules.normalize): the family a scored event's points belong to. engineering: PRs and direct
+// commits with their ship bonuses and reverts; pipeline: every outreach stage and its reversals; social: posts. An admin
+// correction (kind 'override') belongs to the family of the event it corrects, whose key starts its ref (admin/events.js
+// eventKey: a PR's 'repo#n', else '[verdict:]kind:ref'). Attendance, and anything else, is in no family.
+const FAMILIES = { pr: 'engineering', direct: 'engineering', commit: 'engineering', ship: 'engineering', revert: 'engineering', outreach: 'pipeline', 'outreach-reversal': 'pipeline', social: 'social' };
+export function familyOf({ kind, ref }) {
+  if (kind !== 'override') return FAMILIES[kind] ?? null;
+  const key = String(ref ?? '').replace(/^verdict:/, '');
+  const prefix = /^([a-z][\w-]*):/.exec(key)?.[1];
+  return prefix ? FAMILIES[prefix] ?? null : key.includes('#') ? 'engineering' : null;
+}
+
+// The factors that rescale a day's points by family, fixed when the day opens from the days before it only:
+//   norm_F = the median active day of family F (a player's day with points in F, their F points) over the previous
+//            windowDays game days, across the roster
+//   K      = the median active day of all work combined (a player's day total with any work points) over the same window
+// and points of F count × K ÷ norm_F. A family with fewer than minActiveDays active days in the window is not rescaled
+// (norm_F = K), and with no history at all (no K) nothing is. history: day -> { all: [totals], [family]: [totals] }.
+function dayFactors(history, day, { windowDays, minActiveDays }) {
+  const pooled = { all: [] };
+  for (let i = 1; i <= windowDays; i++) {
+    const past = history.get(addDays(day, -i));
+    if (past) for (const [family, totals] of Object.entries(past)) (pooled[family] ??= []).push(...totals);
+  }
+  if (!pooled.all.length) return null;
+  const k = median(pooled.all);
+  return Object.fromEntries(Object.entries(pooled).filter(([family]) => family !== 'all')
+    .map(([family, totals]) => [family, totals.length >= minActiveDays ? k / median(totals) : 1]));
+}
+
 // Each game day is a match against the team. players: [{ id, events, active = true, from, until }] the whole roster, each with
 // their scored events across seasons ({ at, points, kind?, ...anything }; `at` is the instant the event counts at, a Date,
 // a timestamp or an ISO string; any order). points are hidden: an input only, the same for every kind of work.
@@ -81,11 +111,14 @@ function median(values) {
 //               1 while placing or before launch). standing is null before launch.
 //   away        (player, day) => true when the player is not playing that day (a PTO day): no match, no LP change, and
 //               not in the median
+// rules.normalize: { enabled, windowDays, minActiveDays }: when enabled, each work event's points count × its family's
+// factor for the day (dayFactors) toward the day's points and the median; the gap, the curve and the lines are unchanged.
+// Attendance and raids are never rescaled.
 // Returns { [id]: { days, events } }.
 //   days: one row per game day from `from` to the day `now` falls in, oldest first:
 //     { day, season, points, median, n, gain, close, penalty, raid, delta, lp, band, atRisk, change, placing, open, away, mmr }
-//     points: the day's points (a take-back lowers it, never below 0). median: the roster's median at the close, or now.
-//     Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the event lines.
+//     points: the day's points, normalised when rules.normalize is on (a take-back lowers it, never below 0). median: the
+//     roster's median at the close, or now. Both are hidden: never put them in a player-facing payload. n: work events. gain: LP from the event lines.
 //     close: LP from the close line (0 until the cutoff). penalty: LP deducted for attendance (<= 0). raid: a raid win
 //     paid at the close. delta: gain + close + penalty, the day's net LP change (raid not included). lp: LP at the
 //     day's close, or at `now` for the open day. change: 'up' | 'down' | null, a rank change that day. placing: a
@@ -122,9 +155,26 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
   // Placement: the player's first `placement` days from `start` (a day, or null for none).
   const placingFrom = (start, day) => start != null && start <= day && day < addDays(start, rules.placement);
   const rostered = (s, day) => s.days.has(day) || ((s.joined == null || s.joined <= day) && (s.left == null || day <= s.left));
+  const normalize = rules.normalize?.enabled ? rules.normalize : null;
+  // Normalisation: day -> { all, [family] } the raw totals of the day's active players (on the roster and not away), from
+  // every day scored, a day outside the seasons included (its work tells what a typical day is, though nothing is played).
+  const history = new Map();
+  const record = (day) => {
+    const own = new Map();
+    for (const { s, e } of byDay.get(day) ?? []) {
+      const family = e.kind === 'attendance' ? null : familyOf(e);
+      if (!family || !rostered(s, day) || away(s.id, day)) continue;
+      const points = Number(e.points) || 0, totals = own.get(s) ?? own.set(s, { all: 0 }).get(s);
+      totals.all += points; totals[family] = (totals[family] ?? 0) + points;
+    }
+    const totals = { all: [] };
+    for (const t of own.values()) for (const [family, value] of Object.entries(t)) if (value > 0) (totals[family] ??= []).push(value);
+    history.set(day, totals);
+  };
 
   for (const day of daysBetween(first, dayOf(nowMs))) {
     const season = seasonOf(day);
+    if (normalize) record(day);
     if (season == null) continue;
     if (season !== openSeason) { openSeason = season; seasonStart = day; }
     const end = closeInstant(day).getTime(), closed = nowMs >= end;
@@ -164,9 +214,12 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       return moved;
     };
     const events = (byDay.get(day) ?? []).sort((a, b) => a.t - b.t || a.s.index - b.s.index || a.i - b.i);
+    const factors = normalize && dayFactors(history, day, normalize);
     for (const { s, e, t } of events) {
       if (!playing.has(s)) continue;
-      const row = day_.get(s), points = Number(e.points) || 0;
+      const row = day_.get(s);
+      let points = Number(e.points) || 0;
+      if (factors && e.kind !== 'attendance') points *= factors[familyOf(e)] ?? 1;
       let gain = 0;
       if (e.kind === 'attendance') {
         // Attendance rows are LP deductions, never work points.

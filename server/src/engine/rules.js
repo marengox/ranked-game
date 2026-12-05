@@ -29,6 +29,11 @@ export const DEFAULT_RULES = Object.freeze({
   // the roster below, 0 to 1), so under-ranked players climb and over-ranked players fall back. mmrWeight is c; 0 turns MMR off.
   mmrHalfLife: 14,
   mmrWeight: 1,
+  // Per-kind normalisation: when enabled, each day's points of a family (engineering: PRs and commits; pipeline: every
+  // outreach stage; social) count × K ÷ the family's typical active day, both medians over the previous windowDays game
+  // days across the roster (K over all work), so lanes whose points run bigger or smaller play on equal terms. A family
+  // with fewer than minActiveDays active player-days in the window is not rescaled. Attendance and raids never are.
+  normalize: Object.freeze({ enabled: false, windowDays: 28, minActiveDays: 5 }),
   // Placement, in game days: the first days of every season, a new player's first days from their first work event, and the
   // first days of 1.0. Play is normal (losses apply) with the MMR multiplier at 1, and MMR keeps updating.
   placement: 14,
@@ -100,6 +105,10 @@ export function checkRules(v) {
   if (!numbersIn(v.outreach, ['outreach', 'reply', 'meeting', 'qualified', 'deal'])) return 'outreach must give points for every stage';
   if (!numbersIn(v.attendance, ['graceMinutes', 'late', 'absent'])) return 'attendance must give graceMinutes, late and absent';
   if (!numbersIn(v.social, ['dailyCap', 'post', 'substantial'])) return 'social must give dailyCap, post and substantial';
+  const n = v.normalize;
+  if (!n || typeof n !== 'object' || Array.isArray(n) || typeof n.enabled !== 'boolean') return 'normalize must give enabled (true or false), windowDays and minActiveDays';
+  if (!Number.isInteger(n.windowDays) || n.windowDays < 1 || n.windowDays > 365) return 'normalize windowDays must be a whole number of days from 1 to 365';
+  if (!Number.isInteger(n.minActiveDays) || n.minActiveDays < 1) return 'normalize minActiveDays must be a whole number of at least 1';
   if (!Array.isArray(v.bands) || !v.bands.length || !v.bands.every(isNum) || v.bands.some((b, i) => i && b <= v.bands[i - 1])) return 'bands must be increasing numbers';
   if (!Array.isArray(v.ranks) || v.ranks.length !== v.bands.length + 1 || !v.ranks.every((r) => typeof r === 'string' && r.trim() && r.length <= 40)) return 'ranks must name one more rank than there are bands';
   return null;

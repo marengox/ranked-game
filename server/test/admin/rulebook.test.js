@@ -47,3 +47,12 @@ test('the book explains the median model in plain words, and the old model is go
   assert.equal(md.match(/also depend on your recent form/g)?.length, 1, 'one line on recent form');
   for (const gone of [/\bslip/i, /pull(ed)? toward/i, /your level/i, /hidden level/i, /\bMMR\b/, /worth less each/i, /first task of a day pays/i, /Placement is for new players/, /bank a starting LP/, /once per prospect/i, /count per thread/i, /cooldown/i]) assert.doesNotMatch(md, gone);
 });
+
+test('per-kind normalisation is explained only when it is on, with its window from the rules', () => {
+  const off = renderRuleBook({ bundled: true });
+  assert.doesNotMatch(off, /Every kind of work weighs the same/);
+  assert.match(off, /there is no daily cap\.\n- A \*\*game day\*\*/, 'off, the list reads as before');
+  const on = renderRuleBook({ scoring: { normalize: { enabled: true, windowDays: 21, minActiveDays: 5 } } });
+  assert.match(on, /there is no daily cap\.\n- \*\*Every kind of work weighs the same\.\*\* .* over the previous 21 days,/);
+  assert.doesNotMatch(on, /\{\{/);
+});

@@ -98,7 +98,7 @@ Every game day is a match against the whole team. Your work earns **points**, th
 
 ### Points add up
 
-- Every scored piece of work adds its points to your day (see [Work](#points)). Your tenth task is worth as much as your first, and there is no daily cap.
+- Every scored piece of work adds its points to your day (see [Work](#points)). Your tenth task is worth as much as your first, and there is no daily cap.{{normalizeNote}}
 - A **game day** runs from {{closeTime}} to {{closeTime}} in the company's time zone, the same for everyone wherever they are. Weekends are game days like any other.
 
 ### The median and your gap
