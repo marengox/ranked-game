@@ -44,7 +44,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     request: async (...args) => { if (!current) await reloadConnectors(); return request(...args); } });
 
   function rebuildHandlers() {
-    current = createSourceHandlers({ store, judge, connectors: [...connectors, ...host.adapters()], now, log });
+    current = createSourceHandlers({ store, judge, company: host.goals(), connectors: [...connectors, ...host.adapters()], now, log });
     for (const key of Object.keys(handlers)) delete handlers[key];
     Object.assign(handlers, current);
   }
