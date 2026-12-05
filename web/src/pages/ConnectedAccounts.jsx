@@ -40,7 +40,7 @@ function IdentityForm({ c, onDone }) {
         <div><a className="btn btn-secondary" href={`/auth/login/${c.verify}?link=1`}>Verify with {c.label}</a></div>
         <span className="muted small">Sign in to {c.label} once to prove the account is yours; it is linked here straight after.</span>
       </div>}
-      {!c.manualLink && !c.fromSignIn && !c.verify && <p className="muted small">Ask your admin to link your handle on the Connectors page.</p>}
+      {!c.manualLink && !c.fromSignIn && !c.verify && <p className="muted small">Ask an admin to add your handle under Admin &gt; Players.</p>}
       {c.fromSignIn && <div><Button type="button" kind="ghost" busy={busy === 'signin'} onClick={() => link({ fromSignIn: true }, 'signin')}>Use the {c.label} account I sign in with</Button></div>}
       {error && <span className="field-error">{error.fields?.value || error.fields?.fromSignIn || error.message}</span>}
     </form>

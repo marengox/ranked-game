@@ -1,10 +1,12 @@
 // Admin API: who plays. A player is a row in the players table (engine/config.js reads it): a stable id used in the
 // ledger and the game, a display name, an optional link to a member (so they can sign in and play), a lane (a label
 // only; scoring ignores it), active dates and a display position. Per-source identities (GitHub login, X handle, ...)
-// belong to the connectors and are shown here read-only.
+// belong to the connectors; an admin can also set them here (setPlayerIdentity), for handles a member cannot prove
+// by signing in (an X handle, or a GitHub login when GitHub sign-in is off).
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
+import { loadConnectors } from '../connectors/registry.js';
 
 const ID = /^[a-z][a-z0-9_-]{0,31}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -22,6 +24,13 @@ const shape = (r) => ({
   events: Number(r.events ?? 0),
 });
 
+// The handles players can have: every identity connector's field ({ connector, field, label, placeholder }).
+export async function identityFields() {
+  return (await loadConnectors()).filter((c) => c.user?.kind === 'identity' && typeof c.user.field === 'string')
+    .map((c) => ({ connector: c.id, field: c.user.field, label: c.user.label ?? c.user.field, placeholder: c.user.placeholder ?? '', validate: c.user.validate }));
+}
+const publicFields = async () => (await identityFields()).map(({ validate, ...f }) => f);
+
 export async function listPlayers(db) {
   const players = (await db.query(
     `SELECT p.id, p.user_id, p.name, p.lane, p.active, p.active_from::text AS active_from, p.active_until::text AS active_until, p.identities, p.position, u.email, u.name AS user_name, (SELECT count(*) FROM ledger l WHERE l.player = p.id) AS events
@@ -29,7 +38,7 @@ export async function listPlayers(db) {
   const linked = new Set(players.map((p) => p.userId).filter(Boolean));
   const members = (await db.query("SELECT id, email, name, status FROM users ORDER BY created_at")).rows
     .map((u) => ({ id: u.id, email: u.email, name: u.name, status: u.status, player: linked.has(u.id) ? players.find((p) => p.userId === u.id).id : null }));
-  return { players, members, lanes: LANES };
+  return { players, members, lanes: LANES, identityFields: await publicFields() };
 }
 
 // Checks the editable fields of a player. partial: only the fields given (PATCH).
@@ -122,12 +131,51 @@ export async function updatePlayer(db, id, input, actor) {
   });
 }
 
-// Removing a player who never scored deletes them; one with history is only made inactive, so past weeks stay intact.
+// An admin sets (or clears, value null/'') one handle of a player. Checked like a member's own link: the connector's
+// validator, and no other player or member may hold it. When the player is linked to a member, their connection is
+// kept in step so their Connections page shows it.
+export async function setPlayerIdentity(db, id, field, value, actor) {
+  const def = (await identityFields()).find((f) => f.field === field);
+  if (!def) throw new HttpError(404, 'not_found', 'No connector uses that handle');
+  const handle = value == null ? '' : typeof value === 'string' ? value.trim().replace(/^@/, '') : null;
+  if (handle === null || handle.length > 200) throw new ValidationError({ value: 'must be text' });
+  if (handle) { const problem = def.validate?.(handle); if (problem) throw new ValidationError({ value: problem }); }
+  return db.tx(async (t) => {
+    const player = (await t.query('SELECT id, user_id, identities FROM players WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!player) throw new HttpError(404, 'not_found', 'No such player');
+    const before = player.identities?.[field] ?? null;
+    if ((before ?? '') === handle) return false;
+    if (handle) {
+      const other = (await t.query('SELECT id FROM players WHERE id <> $1 AND lower(identities->>$2) = lower($3)', [id, field, handle])).rows[0];
+      if (other) throw new HttpError(409, 'conflict', `That handle belongs to the player ${other.id}`);
+      const taken = (await t.query('SELECT user_id FROM connections WHERE connector = $1 AND lower(external_id) = lower($2) AND user_id IS DISTINCT FROM $3', [def.connector, handle, player.user_id])).rows[0];
+      if (taken) throw new HttpError(409, 'conflict', 'Another member already linked that account');
+      await t.query('UPDATE players SET identities = identities || jsonb_build_object($2::text, $3::text), updated_at = now() WHERE id = $1', [id, field, handle]);
+      if (player.user_id) {
+        await t.query(`INSERT INTO connections (user_id, connector, external_id, label, status, updated_at) VALUES ($1, $2, $3, $3, 'connected', now())
+          ON CONFLICT (user_id, connector) DO UPDATE SET external_id = EXCLUDED.external_id, label = EXCLUDED.label, tokens = NULL, status = 'connected', last_error = NULL, updated_at = now()`,
+        [player.user_id, def.connector, handle]);
+      }
+    } else {
+      await t.query('UPDATE players SET identities = identities - $2::text, updated_at = now() WHERE id = $1', [id, field]);
+      if (player.user_id) await t.query('DELETE FROM connections WHERE connector = $1 AND user_id = $2 AND lower(external_id) = lower($3)', [def.connector, player.user_id, before]);
+    }
+    await audit(t, actor, 'player.identity', id, { field, from: before, to: handle || null });
+    return true;
+  });
+}
+
+// Removing a player with no history deletes them; one with history is only made inactive, so past weeks and earned
+// game items stay intact.
 export async function removePlayer(db, id, actor) {
   return db.tx(async (t) => {
     const before = (await t.query('SELECT id, user_id, name, lane, active, active_from::text AS active_from, active_until::text AS active_until, identities, position, created_at FROM players WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!before) throw new HttpError(404, 'not_found', 'No such player');
-    const history = (await t.query('SELECT (SELECT count(*) FROM ledger WHERE player = $1) + (SELECT count(*) FROM prs WHERE player = $1) AS n', [id])).rows[0];
+    // History is scores and PRs, and also game data (earned items, appearance, home): an imported player can have
+    // those before their first score, and deleting them would orphan it.
+    const history = (await t.query(`SELECT (SELECT count(*) FROM ledger WHERE player = $1) + (SELECT count(*) FROM prs WHERE player = $1)
+      + (SELECT count(*) FROM game_grants WHERE player = $1) + (SELECT count(*) FROM game_appearances WHERE player = $1)
+      + (SELECT count(*) FROM game_homes WHERE player = $1) AS n`, [id])).rows[0];
     if (Number(history.n) > 0) {
       await t.query('UPDATE players SET active = false, updated_at = now() WHERE id = $1', [id]);
       await audit(t, actor, 'player.deactivate', id, { reason: 'has scored history' });
@@ -169,6 +217,13 @@ export const playerRoutes = [
     method: 'PATCH', path: '/api/admin/players/:id', auth: 'admin',
     async handler(ctx) {
       await updatePlayer(ctx.db, ctx.params.id, await ctx.body(), ctx.user);
+      return listPlayers(ctx.db);
+    },
+  },
+  {
+    method: 'PUT', path: '/api/admin/players/:id/identities/:field', auth: 'admin',
+    async handler(ctx) {
+      await setPlayerIdentity(ctx.db, ctx.params.id, ctx.params.field, (await ctx.body()).value, ctx.user);
       return listPlayers(ctx.db);
     },
   },
