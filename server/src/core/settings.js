@@ -28,7 +28,8 @@ const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'
 const weekClose = (v) => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'must be { day, time }';
   if (!DAYS.includes(v.day)) return `day must be one of ${DAYS.join(', ')}`;
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(v.time ?? '')) return 'time must be HH:MM (24 h)';
+  // 24:00 is the end of the day: days run midnight to midnight and the week closes as its last day ends.
+  if (!/^(([01]\d|2[0-3]):[0-5]\d|24:00)$/.test(v.time ?? '')) return 'time must be HH:MM (24 h), or 24:00 for the end of the day';
   return Object.keys(v).every((k) => k === 'day' || k === 'time') ? null : 'only day and time are allowed';
 };
 const listOf = (check, max) => (v) => {

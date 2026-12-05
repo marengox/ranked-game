@@ -1,7 +1,8 @@
 // The calendar: game days, scored weeks and seasons, in the company's time zone. A week closes on the company's week
 // close (company.weekClose, e.g. Friday 17:00) in company.timezone, is named by its closing date, and includes
 // everything after the previous close, up to and including this one. A game day runs from the close time to the same
-// time the next day (weekends included) and is named by the date it closes on.
+// time the next day (weekends included) and is named by the date it closes on. A 24:00 close is the end of the named
+// date (its next midnight), so days run midnight to midnight and keep their calendar date.
 //
 // The calendar is configured from Postgres by loadEngine() (engine/config.js) through useCalendar(); every function
 // below reads the live calendar, so callers never pass it around. Seasons come from the seasons table (name, start, end,

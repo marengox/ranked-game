@@ -59,7 +59,8 @@ export default function Company() {
             </select>
           </Field>
           <Field label="At">
-            <input type="time" value={form.weekClose.time} onChange={(e) => setForm({ ...form, weekClose: { ...form.weekClose, time: e.target.value } })} />
+            <input type="time" value={form.weekClose.time === '24:00' ? '' : form.weekClose.time} disabled={form.weekClose.time === '24:00'} onChange={(e) => setForm({ ...form, weekClose: { ...form.weekClose, time: e.target.value } })} />
+            <label className="check small"><input type="checkbox" checked={form.weekClose.time === '24:00'} onChange={(e) => setForm({ ...form, weekClose: { ...form.weekClose, time: e.target.checked ? '24:00' : '17:00' } })} /> At midnight, as the day ends (game days run midnight to midnight)</label>
           </Field>
         </div>
       </Card>
