@@ -174,7 +174,7 @@ export default function Seasons() {
         <SeasonForm key={data.seasons.length} initial={{ name: `Season ${data.seasons.length + 1}`, start: nextStart, end: '', theme: '' }} themes={data.themes} submitLabel="Add season"
           onSubmit={async (body) => { set(await api('/api/admin/seasons', { method: 'POST', body })); toast(`${body.name} added`); }} />
       </Card>
-      <Card title="Monthly goals (raid bosses)" description="Each month's goals are its raid boss. Every goal beaten pays every player the raid reward, once. A measured goal falls when its number reaches the target; any goal falls when you mark it hit."
+      <Card title="Monthly goals (raid bosses)" description="Each month's goals are its raid boss. Every goal beaten pays every player the raid reward, once. A measured goal falls when its number reaches the target; any goal falls when you mark it hit. With the Goals feed connector on, goals and their numbers come from the feed, and goals typed here are replaced."
         actions={(
           <select value={shown} onChange={(e) => setMonth(e.target.value)} aria-label="Month">
             {months.map((m) => <option key={m} value={m}>{monthName(m)}{m === cal.month ? ' (now)' : ''}</option>)}

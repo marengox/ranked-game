@@ -102,6 +102,15 @@ export function createConnectorHost({ db, keys, fetch = globalThis.fetch, log = 
     }
     return null;
   };
+  // The first enabled connector's goals provider ({ goals(month), numbers(month) }) for the raid pass, or null:
+  // goals are then typed under Admin > Seasons & goals.
+  const goals = () => {
+    for (const ctx of contexts.values()) {
+      const provider = ctx.connector.goals?.(ctx);
+      if (provider) return provider;
+    }
+    return null;
+  };
   const hasEnrich = () => [...contexts.values()].some((ctx) => typeof ctx.connector.enrich === 'function' && ctx.connector.enrich(ctx));
 
   async function webhook(id, req, body, path = '') {
@@ -118,7 +127,7 @@ export function createConnectorHost({ db, keys, fetch = globalThis.fetch, log = 
   }
 
   return {
-    reload, ensure, adapters, feed, enrich, hasEnrich, webhook, contextFor, tracked,
+    reload, ensure, adapters, feed, enrich, hasEnrich, goals, webhook, contextFor, tracked,
     context: (id) => contexts.get(id) ?? null,
     enabledIds: () => [...contexts.keys()],
     all: loadConnectors,

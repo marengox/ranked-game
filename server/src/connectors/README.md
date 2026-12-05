@@ -87,6 +87,8 @@ export default {
   webhook: { async handle(ctx, req, body, { path }) { return { status: 200, body: { ok: true } }; } },
 
   feed(ctx) { return null; },         // optional engine publication feed (below), or null when unconfigured
+  goals(ctx) { return null; },        // optional raid goals provider { goals(month), numbers(month) } (engine/raids.js), or null;
+                                      // the first enabled connector that returns one replaces the goals typed by hand
   enrich(ctx) { return null; },       // optional: async (event) => profile | null for the relevance evaluator
 
   actions: {                          // optional admin buttons: POST /api/admin/connectors/<id>/actions/<name>
