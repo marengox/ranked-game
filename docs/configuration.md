@@ -59,3 +59,4 @@ curl -fsS -H "Authorization: Bearer $RANKED_TOKEN" "$APP_URL/api/v1/standings"
 ```
 
 Set the two shell variables from your own token and public origin. Revoke unused or compromised tokens in **System**.
+Every endpoint, its fields and its errors: [Read API](api.md).

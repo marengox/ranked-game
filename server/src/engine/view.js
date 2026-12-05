@@ -312,7 +312,17 @@ export async function readAgentPrs(store, query, now = new Date()) {
   return { week, prs: prs.map(agentPr) };
 }
 
+// A closed week's PTO for one player (board player days, publicDay shapes): awayDays counts its game days on PTO, and
+// excused is true when the player was away on every weekday (Monday to Friday, by the date a game day is named after)
+// of the week, so a week off reads as excused rather than as a week without points.
+export function weekAway(days, week) {
+  const own = week ? days.filter((d) => weekOfDay(d.day) === week) : [];
+  const weekdays = own.filter((d) => { const n = new Date(`${d.day}T12:00:00Z`).getUTCDay(); return n >= 1 && n <= 5; });
+  return { awayDays: own.filter((d) => d.away).length, excused: weekdays.length > 0 && weekdays.every((d) => d.away) };
+}
+
 // What an agent (or the Slack feed) reads to post the week's standings, for the last week that closed. url: the game's address.
+// It keeps the shape of the original app's agent summary (GET /ranked/api/agent/standings); placing and awayDays are added.
 export async function readAgentSummary(store, now = new Date(), { url = null } = {}) {
   const board = await readBoard(store, now);
   const week = board.lastClosed;
@@ -324,7 +334,8 @@ export async function readAgentSummary(store, now = new Date(), { url = null } =
     season: board.season.name, week, weekNumber: board.season.closedWeeks, totalWeeks: board.season.totalWeeks, weeksLeft: board.season.weeksLeft,
     standings: board.players.map((p) => ({
       name: p.name, place: p.place, rank: p.rankName, lp: Math.round(p.rating),
-      weekChange: p.last ? Math.round(p.last.delta) : null, weekPoints: p.last ? Math.round(p.last.score) : null, excused: false,
+      weekChange: p.last ? Math.round(p.last.delta) : null, weekPoints: p.last ? Math.round(p.last.score) : null,
+      ...weekAway(p.days, week), placing: Boolean(p.placing),
     })),
     bestWeek: byPoints[0] ? { name: byPoints[0].name, points: Math.round(byPoints[0].last.score) } : null,
     highlights: { biggestPr: biggest ? { player: scoringRoster().find((p) => p.id === biggest.player)?.name, title: biggest.title, size: biggest.type, url: biggest.url, summary: biggest.summary } : null, deals },

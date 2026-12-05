@@ -128,7 +128,7 @@ test('the agent summary keeps its shape: standings with LP, weekly change and po
   await rule(store, 1, '2026-11-17T18:00:00Z', 'L');
   clock.at = new Date('2026-11-21T12:00:00Z');
   const summary = await readAgentSummary(store, clock.at);
-  assert.deepEqual(Object.keys(summary.standings[0]).sort(), ['excused', 'lp', 'name', 'place', 'rank', 'weekChange', 'weekPoints']);
+  assert.deepEqual(Object.keys(summary.standings[0]).sort(), ['awayDays', 'excused', 'lp', 'name', 'place', 'placing', 'rank', 'weekChange', 'weekPoints']);
   const cleo = summary.standings.find((s) => s.name === 'Cleo');
   assert.equal(cleo.weekPoints, 8);
   assert.equal(typeof cleo.weekChange, 'number');
