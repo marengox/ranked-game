@@ -268,3 +268,26 @@ test('URL sources: fetched as text, refreshed on schedule, failures kept in last
   assert.match(blocked.lastError, /^blocked_address/);
   html = '';
 });
+
+test('provider: several MCP tools share the room; a long answer does not crowd out the others', async () => {
+  const db = await seeded();
+  const tools = [
+    { name: 'search_notes', description: 'Search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+    { name: 'recall_facts', description: 'Recall', inputSchema: { type: 'object', properties: { query: { type: 'string' } } }, annotations: { readOnlyHint: true } },
+  ];
+  const server = fakeMcp({ tools, onCall: (p) => (p.name === 'search_notes' ? 'S'.repeat(20000) : 'Globex fact: renewal due in March. ' + 'F'.repeat(20000)) });
+  const source = await createSource(db, keys, admin, { kind: 'mcp', name: 'Memory', url: 'https://93.184.215.14/mcp', token: 'mcp-token' }, { fetch: server.fetch });
+  await updateSource(db, keys, admin, source.id, { tools: [{ name: 'search_notes' }, { name: 'recall_facts' }] });
+  const r = await createContextProvider({ db, keys, fetch: server.fetch }).forEvent(outreach, { budgetChars: 6000 });
+  assert.ok(r.companyContext.length <= 6000);
+  assert.match(r.companyContext, /\(search_notes;/);
+  assert.match(r.companyContext, /\(recall_facts;[^\n]*\n Globex fact: renewal due in March|\(recall_facts;[^\n]*\nGlobex fact: renewal due in March/);
+  const sizes = ['search_notes', 'recall_facts'].map((t) => (r.companyContext.split(`(${t};`)[1] ?? '').split('\n\nFrom ')[0].length);
+  assert.ok(Math.abs(sizes[0] - sizes[1]) < 600, `roughly equal shares: ${sizes}`);
+
+  // A short answer takes only what it needs; the rest goes to the long one.
+  const short = fakeMcp({ tools, onCall: (p) => (p.name === 'search_notes' ? 'S'.repeat(20000) : 'Globex: short fact.') });
+  const r2 = await createContextProvider({ db, keys, fetch: short.fetch }).forEvent(outreach, { budgetChars: 6000 });
+  assert.match(r2.companyContext, /Globex: short fact\./);
+  assert.ok(r2.companyContext.length > 5000, 'the long answer fills what the short one left');
+});
