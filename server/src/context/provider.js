@@ -253,10 +253,24 @@ export function createContextProvider({ db, keys, fetch = globalThis.fetch, log 
           }
         }
       }
+      // The MCP answers share what is left fairly: each gets an equal part, and what a short answer does not use goes
+      // to the others (water-filling), so one long answer never crowds out the rest.
+      const shares = new Map();
+      {
+        let pool = room() - 2 * mcpResults.length;
+        const needs = mcpResults.map((r) => ({ r, need: mcpHeader(r).length + r.text.length })).sort((a, b) => a.need - b.need);
+        needs.forEach(({ r, need }, i) => {
+          const fair = Math.floor(pool / (needs.length - i));
+          const share = Math.max(0, Math.min(need, fair));
+          shares.set(r, share);
+          pool -= share;
+        });
+      }
       for (const r of mcpResults) {
         const header = mcpHeader(r);
-        if (room() < header.length + Math.min(80, r.text.length)) break;
-        const n = add(header + clip(r.text, room() - header.length));
+        const share = Math.min(shares.get(r) ?? 0, room());
+        if (share < header.length + Math.min(80, r.text.length)) continue;
+        const n = add(header + clip(r.text, share - header.length));
         if (n) {
           credit(r.source, n);
           out.excerpts.push({ sourceId: r.source.id, source: r.source.name, kind: 'mcp', text: clip(r.text, n - header.length) });
