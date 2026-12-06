@@ -114,8 +114,12 @@ test('GitHub end to end: admin setup, player links, signed webhook, judged and o
   }
 
   r = await cleo.get('/api/me/connections');
-  assert.deepEqual(r.data.connections.map((c) => [c.id, c.manualLink, c.fromSignIn]), [['github', false, null]]);
-  assert.equal((await cleo.post('/api/me/connections/github', { value: 'cleo-n' })).status, 403);
+  assert.deepEqual(r.data.connections.map((c) => [c.id, c.manualLink, c.fromSignIn]), [['github', true, null]]);
+  // A member types their own handle; it is checked like an admin's and can be changed back.
+  assert.equal((await cleo.post('/api/me/connections/github', { value: 'not/valid' })).status, 400);
+  assert.equal((await cleo.post('/api/me/connections/github', { value: '@cleo-self' })).data.connections[0].connection.label, 'cleo-self');
+  assert.equal((await app.db.query("SELECT identities->>'github' AS h FROM players WHERE id = 'cleo'")).rows[0].h, 'cleo-self');
+  assert.equal((await cleo.del('/api/me/connections/github')).status, 200);
   assert.equal((await cleo.post('/api/admin/connectors/github/players/cleo', { value: 'cleo-n' })).status, 403);
   assert.equal((await admin.get('/api/me/connections')).data.connections[0].manualLink, true);
   assert.equal((await admin.post('/api/me/connections/github', { value: 'not/valid' })).status, 400);
@@ -135,7 +139,8 @@ test('GitHub end to end: admin setup, player links, signed webhook, judged and o
   assert.equal((await app.db.query("SELECT identities ? 'github' AS has FROM players WHERE id = 'ben'")).rows[0].has, false);
 
   await admin.patch('/api/admin/connectors/x', { enabled: true });
-  assert.equal((await ben.post('/api/me/connections/x', { value: 'unverified' })).status, 403);
+  assert.equal((await ben.post('/api/me/connections/x', { value: 'benb_x' })).status, 200);
+  assert.equal((await ben.del('/api/me/connections/x')).status, 200);
   assert.equal((await ben.post('/api/me/connections/x', { fromSignIn: true })).status, 400);
   await admin.patch('/api/admin/connectors/x', { enabled: false });
 

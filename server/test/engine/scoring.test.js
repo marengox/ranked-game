@@ -158,15 +158,19 @@ test('no teammates\' progress line when teammates did nothing since the player\'
   assert.equal(solo.days[0].drift, 0);
 });
 
-test('near the floor the two lines move exactly what one line did, and never below 0', () => {
+test('near the floor the two lines move exactly what one line did, never below 0, and the work still shows', () => {
   // ada starts the day on little LP; teammates' work would take more than she has, then her event lifts her
   const roster = { ada: [event(DAY, 1, 1), event(DAY, 9, 6)], ben: [event(DAY, 2, 30)], cleo: [event(DAY, 3, 30)] };
   const { ada } = play(roster, { now: END(DAY) });
-  const [first, drift, second] = ada.events;
-  close(drift.gain, -first.lp, 'teammates\' progress takes what there is, down to 0');
-  assert.equal(drift.lp, 0);
-  close(second.lp, Math.max(0, first.lp + V(7, [30, 30]) - V(1, [0, 0])), 'LP is where one combined line put it');
-  assert.ok(second.gain >= 0);
+  const [first, second, drift] = ada.events;
+  // listed first, teammates' progress would take everything and leave her work at 0: the event's line goes first instead
+  close(second.gain, V(7, [30, 30]) - V(1, [30, 30]), 'the event line is what the event added');
+  assert.ok(second.gain > 0);
+  close(second.lp, first.lp + second.gain);
+  assert.deepEqual([drift.kind, drift.after], [TEAMMATES, true]);
+  close(drift.lp, Math.max(0, first.lp + V(7, [30, 30]) - V(1, [0, 0])), 'LP is where one combined line put it');
+  close(drift.gain, drift.lp - second.lp);
+  assert.ok(drift.gain < 0 && drift.lp >= 0);
 });
 
 test('other players\' events never change a player\'s LP during the day', () => {
@@ -182,8 +186,8 @@ test('other players\' events never change a player\'s LP during the day', () => 
 test('the close line settles the day at its final duels, as of the cutoff', () => {
   const roster = { ada: [event(DAY, 1, 8)], ben: [event(DAY, 5, 20)], cleo: [event(DAY, 7, 12)] };
   const { ada, ben, cleo } = play(roster, { now: END(DAY) });
-  close(ben.days[0].gain + ben.days[0].close, V(20, [8, 12]));
-  close(cleo.days[0].gain + cleo.days[0].close, Math.max(0, V(12, [8, 20])) - 0 + Math.min(0, 0));
+  close(ben.days[0].gain + ben.days[0].drift + ben.days[0].close, V(20, [8, 12]));
+  close(cleo.days[0].gain + cleo.days[0].drift + cleo.days[0].close, Math.max(0, V(12, [8, 20])) - 0 + Math.min(0, 0));
   // ada was ahead when she scored; the close would take her below 0, but LP stops at 0 and the line shows what it took
   close(ada.days[0].gain, V(8, [0, 0]));
   close(ada.days[0].close, -V(8, [0, 0]));
@@ -643,7 +647,8 @@ test('teammates\' progress lines change no LP: the series after every event and 
     const ledger = randomLedger(seed), scored = play(ledger, { now, from: '2026-10-10' }), plain = reference(ledger, now);
     for (const who of Object.keys(ledger)) {
       const { events, days } = scored[who];
-      const series = own(events).filter((e) => e.points).map((e) => e.lp);
+      // LP after each event: its own line's, or the teammates' line right after it (after: true) at the floor
+      const series = events.flatMap((e, i) => (e.kind !== TEAMMATES && e.points ? [events[i + 1]?.after ? events[i + 1].lp : e.lp] : []));
       assert.equal(series.length, plain.series[who].length, `${seed} ${who}`);
       series.forEach((lp, i) => close(lp, plain.series[who][i], `${seed} ${who} event ${i}`));
       assert.equal(days.length, plain.days[who].length);
@@ -660,10 +665,10 @@ test('teammates\' progress lines change no LP: the series after every event and 
         assert.ok(e.lp >= 0);
         lp = e.lp;
         if (e.kind === TEAMMATES) { lines += 1; assert.ok(Math.abs(e.gain) > 1e-9); }
-        else if (e.points > 0 && e.gain < -1e-12) negative += 1;
+        else if (e.points > 0 && e.gain <= 1e-12) negative += 1;
       }
     }
   }
   assert.ok(lines > 100, `teammates' progress lines were exercised (${lines})`);
-  assert.equal(negative, 0, 'no event with points shows a loss');
+  assert.equal(negative, 0, 'no event with points shows a loss or nothing, even at the floor');
 });

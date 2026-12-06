@@ -5,6 +5,9 @@ import { useSession } from '../session.jsx';
 import { Button, ErrorNote, Loading } from '../ui.jsx';
 import { BrandMark, useBranding } from '../branding.jsx';
 
+// Only same-site relative paths (as the server's safeNext), so a crafted ?next= cannot send people elsewhere.
+const safeNext = (next) => /^\/(?![/\\])[^\s]*$/.test(next) && next.length < 500 && next !== '/login';
+
 export default function Login() {
   const { user } = useSession();
   const { branding } = useBranding();
@@ -16,6 +19,9 @@ export default function Login() {
   const error = params.get('error');
 
   useEffect(() => { api('/api/auth/options').then(setOptions).catch(() => setOptions({ providers: [] })); }, []);
+  // Already signed in: go where the sign-in was asked from (the game lives outside this app, so a full navigation).
+  useEffect(() => { if (user && safeNext(next)) window.location.replace(next); }, [user, next]);
+  if (user && safeNext(next)) return <Loading />;
   if (user) return <Navigate to={user.role === 'admin' ? '/admin' : '/me'} replace />;
   if (!options || user === undefined) return <Loading />;
   if (options.setupComplete === false && !error) return <Navigate to="/" replace />;

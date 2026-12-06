@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { derive } from '../src/data/derive.js';
-import { loadData, DataError } from '../src/data/index.js';
+import { loadData, DataError, signInUrl } from '../src/data/index.js';
 import { sceneState, celebrations } from '../src/data/scene-state.js';
 import { defaultLoadout } from '../src/game/catalog.js';
 
@@ -197,4 +197,10 @@ test('the fixture carries the board contract (events; gain / close / delta / rai
   const o = derive(old);
   assert.equal(o.players[0].lastDay.change, 2); assert.equal(o.players[0].weekGain, null);
   assert.ok(o.chart.series.every((sr) => sr.path.length === sr.values.length), 'no events: the line is the days joined');
+});
+
+test('a signed-out viewer is sent to the sign-in page, which brings them back to the game', async () => {
+  assert.equal(signInUrl({ pathname: '/play/', search: '?select=ada', hash: '#home/ada' }), '/login?next=%2Fplay%2F%3Fselect%3Dada%23home%2Fada');
+  const signedOut = async () => ({ ok: false, status: 401, json: async () => ({}) });
+  await assert.rejects(loadData({ search: '', fetchFn: signedOut, dev: false }), (e) => e instanceof DataError && e.status === 401);
 });

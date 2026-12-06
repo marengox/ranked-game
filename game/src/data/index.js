@@ -9,6 +9,9 @@ export class DataError extends Error {
 
 const REASONS = { 401: 'Sign in to see the board.', 403: 'Ranked is only open to its players.' };
 
+// Where a signed-out viewer goes: the dashboard's sign-in page, which comes back to the game afterwards.
+export const signInUrl = ({ pathname = '/play/', search = '', hash = '' } = {}) => `/login?next=${encodeURIComponent(pathname + search + hash)}`;
+
 export async function getJson(url, fetchFn = (...a) => fetch(...a), { timeoutMs = 12000 } = {}) {
   const signal = AbortSignal.timeout(timeoutMs);
   let response;

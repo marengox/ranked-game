@@ -92,7 +92,10 @@ test('the board carries each player\'s recent events, newest first, with no poin
   const cleo = board.players.find((p) => p.id === 'cleo'), ada = board.players.find((p) => p.id === 'ada');
   assert.deepEqual(cleo.events.map((e) => [e.kind, e.ref, e.title, e.size, e.lp]), [['pr', 'northwind/bundle#2', 'PR 2', 'L', 1.3], ['pr', 'northwind/bundle#1', 'PR 1', 'S', 0.17]]); // each with both teammates on 0: 10.4 × ln(1 + 8 ÷ 60), 10.4 × ln(1 + 1 ÷ 60)
   // ada's 5-point meeting lands after cleo's 8 that day: a duel lost to cleo by 3 (at half) and one won against ben by 5.
-  assert.deepEqual(ada.events.map((e) => [e.kind, e.title, e.stage, e.lp]), [['outreach', 'acme.com', 'meeting', r2((10.4 * Math.log(1 + 5 / 60) - 0.5 * 10.4 * Math.log(1 + 3 / 60)) / 2)]]);
+  // She is on 0 LP, so the meeting's line shows what it added (from a duel lost to cleo by 8) and teammates' progress
+  // comes after it, taking her to where the one combined line put her.
+  const after = (10.4 * Math.log(1 + 5 / 60) - 0.5 * 10.4 * Math.log(1 + 3 / 60)) / 2, before = -0.5 * 10.4 * Math.log(1 + 8 / 60) / 2;
+  assert.deepEqual(ada.events.map((e) => [e.kind, e.title, e.stage, e.lp]), [['teammates', "Teammates' progress", undefined, r2(before)], ['outreach', 'acme.com', 'meeting', r2(after - before)]]);
   assert.ok(cleo.events.every((e, i, all) => !i || e.at <= all[i - 1].at));
   const payload = JSON.stringify(board.players.map((p) => ({ days: p.days, events: p.events, today: p.today })));
   assert.doesNotMatch(payload, /"(points|usual|r|excused)":/);

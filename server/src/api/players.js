@@ -165,12 +165,39 @@ export async function setPlayerIdentity(db, id, field, value, actor) {
   });
 }
 
+// Every row that names a player, besides the players row itself: what purgePlayer erases.
+const PLAYER_ROWS = ['ledger', 'prs', 'signals', 'excused_weeks', 'event_overrides', 'disputes', 'pto_days',
+  'game_grants', 'game_loadouts', 'game_seen', 'game_appearances', 'game_portraits', 'game_homes', 'game_locations'];
+const GAME_EVENT_ROWS = ['game_grants', 'game_loadouts', 'game_seen', 'game_appearances', 'game_portraits', 'game_homes', 'game_locations', 'game_guestbook'];
+
+// Deletes an inactive player and everything they left behind: scores, PRs, judged signals, overrides, disputes, days
+// off, and their game data and event log (so the id can be used again from scratch). The member stays a member.
+async function purgePlayer(t, before, actor) {
+  const id = before.id;
+  if (before.active) throw new HttpError(409, 'still_active', 'Make the player inactive before deleting them entirely');
+  const counts = {};
+  // The game's log rows go last: every game table row points at the event that made it.
+  const versions = (await t.query('SELECT version FROM game_events WHERE player = $1 OR actor = $1', [id])).rows.map((r) => r.version);
+  for (const table of GAME_EVENT_ROWS) await t.query(`DELETE FROM ${table} WHERE event_version = ANY($1::bigint[])`, [versions]);
+  await t.query('DELETE FROM game_guestbook WHERE host = $1 OR author = $1', [id]);
+  for (const table of PLAYER_ROWS) {
+    const n = (await t.query(`DELETE FROM ${table} WHERE player = $1`, [id])).rowCount;
+    if (n) counts[table] = n;
+  }
+  const events = (await t.query('DELETE FROM game_events WHERE version = ANY($1::bigint[])', [versions])).rowCount;
+  if (events) counts.game_events = events;
+  await t.query('DELETE FROM players WHERE id = $1', [id]);
+  await audit(t, actor, 'player.purge', id, { name: before.name, deleted: counts });
+  return 'purged';
+}
+
 // Removing a player with no history deletes them; one with history is only made inactive, so past weeks and earned
-// game items stay intact.
-export async function removePlayer(db, id, actor) {
+// game items stay intact. { purge: true } deletes an inactive player and all their history (purgePlayer).
+export async function removePlayer(db, id, actor, { purge = false } = {}) {
   return db.tx(async (t) => {
     const before = (await t.query('SELECT id, user_id, name, lane, active, active_from::text AS active_from, active_until::text AS active_until, identities, position, created_at FROM players WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!before) throw new HttpError(404, 'not_found', 'No such player');
+    if (purge) return purgePlayer(t, before, actor);
     // History is scores and PRs, and also game data (earned items, appearance, home): an imported player can have
     // those before their first score, and deleting them would orphan it.
     const history = (await t.query(`SELECT (SELECT count(*) FROM ledger WHERE player = $1) + (SELECT count(*) FROM prs WHERE player = $1)
@@ -230,7 +257,7 @@ export const playerRoutes = [
   {
     method: 'DELETE', path: '/api/admin/players/:id', auth: 'admin',
     async handler(ctx) {
-      const result = await removePlayer(ctx.db, ctx.params.id, ctx.user);
+      const result = await removePlayer(ctx.db, ctx.params.id, ctx.user, { purge: ctx.url.searchParams.get('purge') === '1' });
       return { result, ...(await listPlayers(ctx.db)) };
     },
   },

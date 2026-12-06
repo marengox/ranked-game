@@ -119,7 +119,7 @@ One duel, by the points it was decided by:
 ### When LP moves
 
 - **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **{{cardExample}}**. Your teammates' work never moves your LP during the day.
-- **Teammates' progress.** If teammates scored since your last task, what that did to your duels shows as its own line, **Teammates' progress**, right before your task's line. Your task's own line is only what your work added, so it never shows a loss.
+- **Teammates' progress.** If teammates scored since your last task, what that did to your duels shows as its own line, **Teammates' progress**, right before your task's line. Your task's own line is only what your work added, so it never shows a loss, and never nothing: when teammates' progress would take you below zero, it comes right after your task's line instead, so the task still shows what it earned.
 - **One close line.** At {{closeTime}} one line settles your duels with the day's final points. If teammates caught up after your last task, it takes some back; if they slowed down, it adds.
 - **Late work counts today.** Work the judge rules on after its day has closed counts toward the day then open, so a closed day never changes.
 - **Imported history keeps its day.** Mail, meetings and LinkedIn messages Ranked reads after the fact (when you first connect Google or LinkedIn, or LinkedIn finishes importing your history) count on the day they happened. That is the one way a closed day changes.

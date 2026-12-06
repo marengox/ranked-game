@@ -80,6 +80,17 @@ test('players: add, link, edit, reorder, and remove (deactivate once they scored
   assert.deepEqual(loaded.players.map((p) => p.id), ['ada']);
   assert.deepEqual((await audits(app, 'player.create')).map((a) => a.target), ['ada', 'ben', 'ben-2']);
   assert.equal((await audits(app, 'player.deactivate'))[0].target, 'ben');
+
+  // An inactive player can be deleted entirely, history and all; an active one cannot.
+  assert.equal((await admin.del('/api/admin/players/ada?purge=1')).status, 409);
+  await app.db.query("INSERT INTO pto_days (player, day, source) VALUES ('ben', '2026-01-05', 'player')").catch(() => {});
+  r = await admin.del('/api/admin/players/ben?purge=1');
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.result, 'purged');
+  assert.deepEqual(r.data.players.map((p) => p.id), ['ada']);
+  assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM ledger WHERE player = 'ben'")).rows[0].n), 0);
+  assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM pto_days WHERE player = 'ben'")).rows[0].n), 0);
+  assert.equal((await audits(app, 'player.purge'))[0].target, 'ben');
 });
 
 test('seasons and goals follow the calendar; a goal marked hit pays the raid once', async (t) => {
@@ -440,7 +451,7 @@ test('system: version, health, migrations and background work', async (t) => {
   assert.ok(Array.isArray(r.data.jobs));
 });
 
-test('players: an admin sets a player\'s handles; members still cannot type their own; game data keeps a player', async (t) => {
+test('players: an admin sets a player\'s handles; members can type their own; game data keeps a player', async (t) => {
   const { app, admin, join } = await setup(t);
   const ben = await join('ben@northwind.example', 'Ben');
   await admin.post('/api/admin/players', { name: 'Ben', userId: await userId(app, 'ben@northwind.example') });
@@ -451,10 +462,13 @@ test('players: an admin sets a player\'s handles; members still cannot type thei
   assert.ok(!('validate' in r.data.identityFields[0]), 'validators stay on the server');
 
   assert.equal((await admin.patch('/api/admin/connectors/x', { enabled: true })).status, 200);
-  // A member cannot type an unproven handle; the message points at the admin page.
-  const self = await ben.post('/api/me/connections/x', { value: 'ben_b' });
-  assert.equal(self.status, 403);
-  assert.match(self.data.error.message, /Admin > Players/);
+  // A member types their own handle (the @ is dropped), and can take it off again.
+  const self = await ben.post('/api/me/connections/x', { value: '@ben_self' });
+  assert.equal(self.status, 200, JSON.stringify(self.data));
+  assert.equal(self.data.connections.find((c) => c.id === 'x').connection.externalId, 'ben_self');
+  assert.equal((await app.db.query("SELECT identities->>'x' AS x FROM players WHERE id = 'ben'")).rows[0].x, 'ben_self');
+  assert.equal((await ben.post('/api/me/connections/x', { value: 'not a handle!' })).status, 400);
+  assert.equal((await ben.del('/api/me/connections/x')).status, 200);
 
   // The admin sets it: the player's identities and, for a linked member, their connection.
   assert.equal((await ben.put('/api/admin/players/ben/identities/x', { value: 'ben_b' })).status, 403, 'admins only');

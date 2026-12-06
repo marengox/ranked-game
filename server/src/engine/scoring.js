@@ -66,7 +66,9 @@ function median(values) {
 // TEAMMATES) for v just before the event − v at the previous one (what teammates' events since did to the duels; only when
 // it moved more than a trace), then the event's own line, v after − v before (never negative for an event with positive
 // points). At the cutoff one close line moves the day to v final. LP starts each season at 0 and never goes below 0, so
-// near 0 a line can move less than that: the two lines together move exactly what one combined line would.
+// near 0 a line can move less than that: the two lines together move exactly what one combined line would. When teammates'
+// progress alone would take the player below 0, the event's line is listed first (what the event added) and the teammates'
+// line after it (after: true), so work done at the floor never shows as 0.
 // Attendance rows are flat LP deductions, never points. A raid win pays at the close of its day.
 // Promotion is immediate; you drop a rank only once more than demotionBuffer LP below its floor.
 // Options:
@@ -97,7 +99,7 @@ function median(values) {
 //   events: every event that counted, in time order: { ...event, at (ISO), day, season, gain, lp }. gain is the LP the
 //     event line moved (0 for a 0-point row); lp: LP right after it. A teammates' progress line comes right before the
 //     event it precedes, at the same instant: { kind: TEAMMATES, title: TEAMMATES_TITLE, ref (the event's), at, day,
-//     season, gain, lp } (no points).
+//     season, gain, lp } (no points); at the 0 floor it comes right after the event instead, with after: true.
 // The kind and title of a teammates' progress line, and the smallest move that gets one (smaller ones stay in the event line).
 export const TEAMMATES = 'teammates';
 export const TEAMMATES_TITLE = "Teammates' progress";
@@ -190,12 +192,27 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
         const before = value(s);
         today.set(s, Math.max(0, today.get(s) + points));
         const v = value(s), from = s.lp, total = move(s, v - last.get(s));
-        const drift = Math.max(-from, before - last.get(s)) || 0;
-        if (Math.abs(drift) > DRIFT_EPSILON) {
-          s.scored.push({ kind: TEAMMATES, title: TEAMMATES_TITLE, ref: e.ref ?? null, at: new Date(t).toISOString(), day, season, gain: drift, lp: from + drift });
+        const pending = before - last.get(s), own = v - before;
+        const teammates = (drift, lp, after) => {
+          s.scored.push({ kind: TEAMMATES, title: TEAMMATES_TITLE, ref: e.ref ?? null, at: new Date(t).toISOString(), day, season, gain: drift, lp, ...(after ? { after: true } : {}) });
           row.drift += drift;
+        };
+        if (Math.abs(pending) <= DRIFT_EPSILON) gain = total;
+        else if (own > 0 && from + pending < 0) {
+          // Teammates' progress would take the player below 0, so listed first it would take everything and leave the
+          // work at 0. The event's line goes first instead, with what the event added, and the teammates' line after it
+          // (same instant, after: true) takes the rest: the same total, never below 0, and work at the floor is never 0.
+          gain = own;
+          row.gain += gain; row.n += 1;
+          last.set(s, v);
+          s.scored.push({ ...e, at: new Date(t).toISOString(), day, season, gain, lp: from + own });
+          if (Math.abs(total - own) > DRIFT_EPSILON) teammates(total - own, s.lp, true);
+          continue;
+        } else {
+          const drift = Math.max(-from, pending) || 0;
+          if (Math.abs(drift) > DRIFT_EPSILON) teammates(drift, from + drift, false);
           gain = total - drift;
-        } else gain = total;
+        }
         last.set(s, v);
         row.gain += gain; row.n += 1;
       }

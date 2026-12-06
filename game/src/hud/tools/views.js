@@ -77,7 +77,7 @@ function weeksPane(st) {
   const heat = card('WHAT YOU DID', 'CLICK A CELL FOR THE LIST', heatmap(st, p));
   return `<div class="tl-scroll"><div class="tl-grid"><div class="tl-col">${lefts.join('')}${heat}</div><div class="tl-col">${right.join('')}</div></div></div>`;
 }
-const tone = (x) => (x > 0.05 ? 'up' : x < -0.05 ? 'dn' : '');
+const tone = (x) => (x >= 0.005 ? 'up' : x <= -0.005 ? 'dn' : ''); // coloured whenever signed() shows a move
 
 // Initial render and chart interactions share one penalty-aware accounting formatter.
 export const penaltyReadout = dayReadout;

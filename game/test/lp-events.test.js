@@ -107,7 +107,8 @@ test('matchDays: newest first, each day\'s event lines, close line and net with 
   assert.equal(days[1].gain, 0); assert.equal(days[1].listed, true, 'a day with no lines has nothing to list');
   assert.equal(days[2].gain, null, 'the first day has no lines');
   assert.equal(matchDays({ ...player, events: [] }, { openDay: T })[0].listed, false, 'event lines but no events on the board');
-  assert.deepEqual([signed(-0.04), signed(0), signed(6.74), signed(-1), signed(2)], ['±0.0', '±0.0', '+6.7', '−1.0', '+2.0'], 'one decimal, always');
+  assert.deepEqual([signed(-0.04), signed(0), signed(6.74), signed(-1), signed(2)], ['−0.04', '±0.0', '+6.7', '−1.0', '+2.0'], 'one decimal; a real move under 0.05 keeps two');
+  assert.deepEqual([signed(0.041), signed(0.004), signed(0.05)], ['+0.04', '±0.0', '+0.1'], 'a small task never reads as nothing');
 });
 
 test('kindLabel on the backend\'s own events: kind "pr" + size, kind "outreach" + stage', () => {

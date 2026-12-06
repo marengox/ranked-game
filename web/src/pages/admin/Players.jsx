@@ -91,6 +91,12 @@ export default function Players() {
     act(() => api('/api/admin/players/order', { method: 'PUT', body: { ids } }));
   };
   const remove = (p) => {
+    // An inactive player can still be deleted for good, with everything they left behind (scores, game data).
+    if (!p.active) {
+      const text = `Delete ${p.name} entirely? This erases their ${p.events ? `${p.events} scored events, ` : ''}PRs, game items and home for good, and past weeks and the board can change. This cannot be undone.`;
+      if (window.confirm(text)) act(async () => { const r = await api(`/api/admin/players/${p.id}?purge=1`, { method: 'DELETE' }); toast('Deleted entirely'); return r; });
+      return;
+    }
     const text = p.events > 0 ? `${p.name} has scored before, so they are made inactive (their history stays). Continue?` : `Remove ${p.name}?`;
     if (window.confirm(text)) act(async () => { const r = await api(`/api/admin/players/${p.id}`, { method: 'DELETE' }); toast(r.result === 'deleted' ? 'Removed' : 'Made inactive'); return r; });
   };
@@ -153,7 +159,7 @@ export default function Players() {
                   <td className="right nowrap">
                     <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => setEditing(p.id)}>Edit</Button>
                     <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => act(() => api(`/api/admin/players/${p.id}`, { method: 'PATCH', body: { active: !p.active } }), p.active ? 'Paused' : 'Playing again')}>{p.active ? 'Pause' : 'Resume'}</Button>
-                    <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => remove(p)}>Remove</Button>
+                    <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => remove(p)}>{p.active ? 'Remove' : 'Delete'}</Button>
                   </td>
                 </tr>
               )))}

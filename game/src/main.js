@@ -12,7 +12,7 @@ import './fonts/fonts.css'; // self-hosted, before the HUD styles that use them
 import { createScene } from './scene/index.js';
 import { loadGame } from './game/inventory.js';
 import { THEMES } from './game/world.js';
-import { loadData, loadBoard } from './data/index.js';
+import { loadData, loadBoard, signInUrl } from './data/index.js';
 import { loadBranding, applyBranding } from './data/branding.js';
 import { setGameZone, zoneOfBoard } from './data/zone.js';
 import { createLiveClient, singleFlight } from './data/live-client.js';
@@ -41,6 +41,8 @@ const EVENTS_KEY = 'ranked-events-seen'; // the scored events this device has sh
 const scheme = initScheme();
 
 function fail(error) {
+  // Signed out (a first visit, or an expired session): straight to the sign-in page, which brings the viewer back here.
+  if (error?.status === 401) { location.replace(signInUrl(location)); return; }
   document.querySelector('.loading')?.remove();
   root.dataset.state = 'error';
   hudRoot.innerHTML = `<div class="h-state"><div class="box"><h1>RANKED</h1><p>${String(error.message ?? error).replace(/[<>&]/g, '')}</p><p><a href="">Try again</a> &middot; <a href="/">Back to the dashboard</a></p></div></div>`;

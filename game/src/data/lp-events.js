@@ -12,8 +12,13 @@
 // Boards without event lines carry no events or gain/close: everything below then degrades to the plain day-by-day line.
 
 export const f1 = (x) => (Math.round(Number(x) * 10) / 10).toString();
-// A signed LP figure with one decimal, always: +6.7, −1.0, ±0.0 (under 0.05 is nothing).
-export const signed = (x) => { const n = Math.round(Math.abs(Number(x)) * 10) / 10; return `${n === 0 ? '±' : x > 0 ? '+' : '−'}${n.toFixed(1)}`; };
+// A signed LP figure with one decimal: +6.7, −1.0. A real move under 0.05 keeps two decimals (+0.04), so a small task never
+// reads as nothing; only under 0.005 is ±0.0.
+export const signed = (x) => {
+  const a = Math.abs(Number(x)) || 0, n = Math.round(a * 10) / 10;
+  if (n === 0 && a >= 0.005) return `${x > 0 ? '+' : '−'}${a.toFixed(2)}`;
+  return `${n === 0 ? '±' : x > 0 ? '+' : '−'}${n.toFixed(1)}`;
+};
 
 // In the company's zone (src/data/zone.js; the name PT below is historical: it is whatever zone the board set).
 import { gameZone } from './zone.js';
@@ -108,8 +113,9 @@ export function lpPath(rows, events = [], { offset = 0, until = null } = {}) {
     if (!Number.isFinite(row.lp)) return;
     if (j === 0) { put(x1, row.lp); return; }
     const prev = rows[j - 1].lp, x0 = x1 - 1;
-    // a teammates' progress line comes right before the event it precedes (same instant)
-    const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || Number(isTeammates(b)) - Number(isTeammates(a)));
+    // a teammates' progress line comes right before the event it precedes (same instant), or right after it (after: true, at the 0 floor)
+    const order = (e) => (isTeammates(e) ? (e.after ? 1 : -1) : 0);
+    const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(a.at).localeCompare(String(b.at)) || order(a) - order(b));
     const raid = Number(row.raid) > 0 ? Number(row.raid) : 0;
     const isOpen = row.open === true || (j === rows.length - 1 && until && gameDayOf(until) === row.day);
     let end = 1;
@@ -142,7 +148,8 @@ export function matchDays(player, board = null) {
   for (const e of player.events ?? []) { const d = gameDayOf(e.at); if (d) (byDay.get(d) ?? byDay.set(d, []).get(d)).push(e); }
   const rows = player.days ?? [];
   return rows.map((row, j) => {
-    const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)) || Number(isTeammates(a)) - Number(isTeammates(b)));
+    const order = (e) => (isTeammates(e) ? (e.after ? 1 : -1) : 0); // as lpPath: teammates' line before its event, or after it (after: true)
+    const own = (byDay.get(row.day) ?? []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at)) || order(b) - order(a));
     const gain = Number.isFinite(row.gain) ? row.gain : null, close = Number.isFinite(row.close) ? row.close : null, drift = Number.isFinite(row.drift) ? row.drift : 0;
     const penalty = Number.isFinite(row.penalty) ? row.penalty : 0;
     const raid = Number(row.raid) > 0 ? Number(row.raid) : 0;

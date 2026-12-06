@@ -124,7 +124,9 @@ const meView = async (ctx) => {
     out.push({
       id: c.id, label: c.label, description: c.description ?? '', kind: u.kind,
       provider: u.provider ?? c.label, field: u.field ?? null, fieldLabel: u.label ?? null, placeholder: u.placeholder ?? '',
-      manualLink: u.kind === 'identity' && ctx.user.role === 'admin',
+      // Every member can type their own handle (X has no sign-in to prove it; GitHub sign-in may be off). Uniqueness is
+      // still enforced: a handle another member or player holds is refused (linkIdentity).
+      manualLink: u.kind === 'identity',
       fromSignIn: u.kind === 'identity' && u.fromSignIn && signIns.has(u.fromSignIn) ? u.fromSignIn : null,
       // Not signed in with that provider yet: verify the account there (/auth/login/<provider>?link=1), when it has a client.
       verify: u.kind === 'identity' && u.fromSignIn && !signIns.has(u.fromSignIn) && (await providerCredentials(ctx.db, ctx.keys, u.fromSignIn)) ? u.fromSignIn : null,
@@ -248,8 +250,8 @@ export const connectorRoutes = [
         if (!rows.length) throw new ValidationError({ fromSignIn: `you did not sign in with ${u.fromSignIn}` });
         const cctx = await engineOf(ctx).connectors.contextFor(connector);
         try { value = await u.resolve(cctx, rows[0]); } catch (error) { throw new HttpError(502, 'provider_error', `Could not read your account: ${error.message}`); }
-      } else if (ctx.user.role !== 'admin') {
-        throw new HttpError(403, 'unverified_identity', 'Use your sign-in account, or ask an admin to add your handle under Admin > Players.');
+      } else if (typeof value === 'string') {
+        value = value.trim().replace(/^@/, ''); // stored without the @, as Admin > Players stores it
       }
       validateHandle(u, value);
       await linkIdentity(ctx.db, { connector: connector.id, field: u.field, userId: ctx.user.id, value }, ctx.user);

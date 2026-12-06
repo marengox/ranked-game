@@ -91,7 +91,8 @@ const publicWeek = (w) => ({ ...w, gain: round2(w.gain), drift: round2(w.drift ?
 
 // Pure: scored events → the board's recent list, newest first: { at, kind, ref, title?, size?, stage?, lp }. at is when it counted
 // for LP; lp is what its line moved, up or down. A 0-point row has no line and is not listed. A teammates' progress line
-// (kind 'teammates', title "Teammates' progress") is listed right before the event it precedes. labels: store.eventLabels().
+// (kind 'teammates', title "Teammates' progress") is listed right before the event it precedes (after it, with after: true,
+// at the 0 floor). labels: store.eventLabels().
 export function recentEvents(events, labels = { prs: new Map(), outreach: new Map() }, limit = RECENT_EVENTS) {
   const out = [];
   for (let i = events.length - 1; i >= 0 && out.length < limit; i--) {
@@ -99,7 +100,7 @@ export function recentEvents(events, labels = { prs: new Map(), outreach: new Ma
     if (e.kind !== 'attendance' && !Number(e.points) && !e.gain) continue;
     const key = e.kind === 'outreach' ? String(e.ref).replace(/:(outreach|reply|meeting|qualified|deal)(?:@.*)?$/, ':$1') : String(e.ref).split('@')[0];
     const tier = labels.tiers?.get(`${e.kind}:${key}`);
-    if (e.kind === TEAMMATES) { out.push({ at: e.at, kind: e.kind, ref: e.ref, title: TEAMMATES_TITLE, lp: round2(e.gain) }); continue; }
+    if (e.kind === TEAMMATES) { out.push({ at: e.at, kind: e.kind, ref: e.ref, title: TEAMMATES_TITLE, lp: round2(e.gain), ...(e.after ? { after: true } : {}) }); continue; }
     const item = { at: e.at, kind: e.kind, ref: e.ref, ...(tier ? tierFields(tier) : {}) };
     if (e.kind === 'social' || e.kind === 'attendance') {
       const evidence = eventEvidence(e.note);
