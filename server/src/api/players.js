@@ -176,6 +176,8 @@ async function purgePlayer(t, before, actor) {
   const id = before.id;
   if (before.active) throw new HttpError(409, 'still_active', 'Make the player inactive before deleting them entirely');
   const counts = {};
+  // The game's log and grants are append-only except for the player being purged, in this transaction only (migration 102).
+  await t.query("SELECT set_config('ranked.purge_player', $1, true)", [id]);
   // The game's log rows go last: every game table row points at the event that made it.
   const versions = (await t.query('SELECT version FROM game_events WHERE player = $1 OR actor = $1', [id])).rows.map((r) => r.version);
   for (const table of GAME_EVENT_ROWS) await t.query(`DELETE FROM ${table} WHERE event_version = ANY($1::bigint[])`, [versions]);
@@ -186,6 +188,7 @@ async function purgePlayer(t, before, actor) {
   }
   const events = (await t.query('DELETE FROM game_events WHERE version = ANY($1::bigint[])', [versions])).rowCount;
   if (events) counts.game_events = events;
+  await t.query("SELECT set_config('ranked.purge_player', '', true)");
   await t.query('DELETE FROM players WHERE id = $1', [id]);
   await audit(t, actor, 'player.purge', id, { name: before.name, deleted: counts });
   return 'purged';

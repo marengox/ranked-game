@@ -84,6 +84,9 @@ test('players: add, link, edit, reorder, and remove (deactivate once they scored
   // An inactive player can be deleted entirely, history and all; an active one cannot.
   assert.equal((await admin.del('/api/admin/players/ada?purge=1')).status, 409);
   await app.db.query("INSERT INTO pto_days (player, day, source) VALUES ('ben', '2026-01-05', 'player')").catch(() => {});
+  // with game data: an event in the append-only log and an append-only grant
+  await app.db.query(`INSERT INTO game_events (version, key, actor, player, type, week, payload, at) VALUES (900001, 'grant:ben:test', 'system', 'ben', 'grant', '2026-01-09', '{}', now())`);
+  await app.db.query(`INSERT INTO game_grants (player, item, week, reason, event_version, granted_at) VALUES ('ben', 'test-item', '2026-01-09', 'test', 900001, now())`);
   r = await admin.del('/api/admin/players/ben?purge=1');
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.result, 'purged');
@@ -91,6 +94,11 @@ test('players: add, link, edit, reorder, and remove (deactivate once they scored
   assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM ledger WHERE player = 'ben'")).rows[0].n), 0);
   assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM pto_days WHERE player = 'ben'")).rows[0].n), 0);
   assert.equal((await audits(app, 'player.purge'))[0].target, 'ben');
+  assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM game_grants WHERE player = 'ben'")).rows[0].n), 0);
+  assert.equal(Number((await app.db.query("SELECT count(*) AS n FROM game_events WHERE player = 'ben'")).rows[0].n), 0);
+  // outside a purge the log stays append-only
+  await app.db.query(`INSERT INTO game_events (version, key, actor, player, type, week, payload, at) VALUES (900002, 'grant:ada:test', 'system', 'ada', 'grant', '2026-01-09', '{}', now())`);
+  await assert.rejects(app.db.query('DELETE FROM game_events WHERE version = 900002'), /append-only/);
 });
 
 test('seasons and goals follow the calendar; a goal marked hit pays the raid once', async (t) => {
