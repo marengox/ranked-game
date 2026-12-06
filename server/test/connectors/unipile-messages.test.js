@@ -406,3 +406,19 @@ test('the conversation builder: own messages, events, hidden and deleted message
   // A sponsored message in the inbox is a machine, never a party.
   assert.equal(exchangeOf({ ...chat, content_type: 'sponsored' }, attendees, messages, { owner: ADA }), null);
 });
+
+test('an accepted InMail thread is read: its written messages are people\'s words, only an empty notice is LinkedIn\'s', () => {
+  const owner = 'ACoAAOwner', laura = 'ACoAALaura';
+  const chat = { id: 'inmail-1', content_type: 'inmail' };
+  const attendees = [{ provider_id: laura, is_self: 0, name: 'Laura' }];
+  const messages = [
+    { sender_id: laura, is_sender: 0, timestamp: '2026-12-05T10:00:00Z', message_type: 'INMAIL_ACCEPT', text: 'Hi! Coffee?' },
+    { sender_id: owner, is_sender: 1, timestamp: '2026-12-05T11:00:00Z', message_type: 'INMAIL_ACCEPT', text: 'Great, Monday?' },
+    { sender_id: laura, is_sender: 0, timestamp: '2026-12-05T11:05:00Z', message_type: 'INMAIL_ACCEPT', text: '' },
+    { sender_id: laura, is_sender: 0, timestamp: '2026-12-05T11:06:00Z', message_type: 'INMAIL_DECLINE', text: 'Not interested' },
+  ];
+  const conversation = exchangeOf(chat, attendees, messages, { owner });
+  assert.ok(conversation, 'the thread is a conversation');
+  assert.deepEqual(conversation.messages.map((m) => Boolean(m.automated)), [false, false, true, true]);
+});
+

@@ -11,8 +11,10 @@ const iso = (at) => { const ms = Date.parse(at ?? ''); return Number.isFinite(ms
 const yes = (v) => v === true || v === 1;
 export const identityOf = (providerId) => (providerId ? String(providerId).trim().toLowerCase() : null);
 
-// LinkedIn's own system notices in a chat, not something a person wrote.
-const SYSTEM_MESSAGES = new Set(['INMAIL_DECLINE', 'INMAIL_ACCEPT']);
+// LinkedIn's own notices in a chat, not something a person wrote: a declined InMail always, and an accepted one only
+// when it has no text. Unipile stamps every message of an accepted InMail thread INMAIL_ACCEPT, people's own words
+// included, so going by the type alone dropped whole InMail conversations.
+const isSystemMessage = (m) => m.message_type === 'INMAIL_DECLINE' || (m.message_type === 'INMAIL_ACCEPT' && !String(m.text ?? '').trim());
 // Ads in the LinkedIn inbox: never a person.
 const AUTOMATED_CHATS = new Set(['sponsored']);
 
@@ -41,7 +43,7 @@ export function conversationOf(chat, attendees, messages, { owner: account, team
   for (const m of ordered) {
     const sender = meet(yes(m.is_sender) ? owner : m.sender_id);
     if (!sender) continue;
-    const automated = machine || SYSTEM_MESSAGES.has(m.message_type);
+    const automated = machine || isSystemMessage(m);
     out.push({ sender, at: iso(m.timestamp), text: clip(m.text), ...(automated ? { automated: true } : {}) });
   }
   const title = String(chat?.subject ?? chat?.name ?? '').trim();
