@@ -163,7 +163,12 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     const fullRead = (await feed.state()).bootstrappedAt !== fullReadBefore;
     const since = last && !fullRead ? iso(Date.parse(last) - OFFER_OVERLAP_MS) : historyStart();
     const { conversations } = await feed.evidence({ conversations: since });
-    const items = conversations.map((c) => ({ ...c, player: mine.player }));
+    // Who is a teammate is decided again now: a chat stored before a teammate connected LinkedIn has them as a party.
+    const team = new Set(teammates);
+    const items = conversations.map((c) => ({
+      ...c, player: mine.player,
+      participants: (c.participants ?? []).map((p) => (p.role === 'party' && team.has(p.identity) ? { ...p, role: 'player' } : p)),
+    }));
     const offer = pipeline ?? createOutreachPipeline({ store: ctx.store, judge: ctx.judge, now: ctx.now, log: ctx.log, wake: ctx.wake });
     const receipt = await offer.offer(items);
     if (!failed) {

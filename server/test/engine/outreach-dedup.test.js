@@ -133,3 +133,52 @@ test('parties scored under the old per-thread keys are not scored again; ambiguo
   assert.deepEqual(receipt, { counted: 1, rejected: 4, waiting: 0 });
   assert.deepEqual(await rows(store), [['ada', 'sam@globex.example:outreach']]);
 });
+
+// A follow-up on a conversation older than the history: the first message from the history start on is that party's
+// outreach and their first answer after it the reply; a reply already counted under the usual rule is kept.
+test('a follow-up on a conversation from before the history counts as outreach, then the answer as the reply', async () => {
+  const { stagesOf } = await import('../../src/engine/outreach-pipeline.js');
+  const since = '2026-12-05T00:00:00.000Z', me = 'emil-profile', them = 'party-profile';
+  const chat = (ref, messages) => ({ channel: 'linkedin', ref, player: 'emil', owner: me,
+    participants: [{ role: 'player', identity: me }, { role: 'party', identity: them }],
+    messages: messages.map(([who, at]) => ({ sender: who === 'me' ? me : them, at, text: 'x' })) });
+  // what offer() keeps: the stages from the history start on
+  const stages = (c) => stagesOf(c, { since }).filter((e) => e.at >= since).map((e) => [e.stage, e.at.slice(0, 10), Boolean(e.continued)]);
+  // Bob: opened Dec 2, followed up Dec 5
+  assert.deepEqual(stages(chat('bob', [['me', '2026-12-02T10:00:00Z'], ['me', '2026-12-05T09:00:00Z']])), [['outreach', '2026-12-05', true]]);
+  // Kaleb: outreach and reply Dec 1, a message Dec 3, a follow-up Dec 6: outreach on Dec 6, no reply yet
+  assert.deepEqual(stages(chat('kaleb', [['me', '2026-12-01T10:00:00Z'], ['them', '2026-12-01T12:00:00Z'], ['me', '2026-12-03T10:00:00Z'], ['me', '2026-12-06T11:00:00Z']])),
+    [['outreach', '2026-12-06', true]]);
+  // Victoria: started Nov 13; Emil wrote Dec 5 and she answered: outreach and reply
+  assert.deepEqual(stages(chat('victoria', [['me', '2026-11-13T01:00:00Z'], ['them', '2026-11-16T13:00:00Z'], ['me', '2026-12-05T19:12:00Z'], ['them', '2026-12-05T19:19:00Z']])),
+    [['outreach', '2026-12-05', true], ['reply', '2026-12-05', true]]);
+  // They answered an old message after the start: that reply counts as it always did; Emil's next message is outreach
+  assert.deepEqual(stages(chat('zack', [['me', '2026-12-02T10:00:00Z'], ['them', '2026-12-05T08:00:00Z'], ['me', '2026-12-05T09:00:00Z']])),
+    [['reply', '2026-12-05', false], ['outreach', '2026-12-05', true]]);
+  // A conversation that starts after the history start is unchanged
+  assert.deepEqual(stages(chat('new', [['me', '2026-12-05T10:00:00Z'], ['them', '2026-12-05T11:00:00Z']])),
+    [['outreach', '2026-12-05', false], ['reply', '2026-12-05', false]]);
+  // Only their messages since the start: nothing new
+  assert.deepEqual(stages(chat('quiet', [['me', '2026-12-01T10:00:00Z'], ['them', '2026-12-05T11:00:00Z']])), [['reply', '2026-12-05', false]]);
+});
+
+test('a follow-up on an old conversation, found after its day closed, counts on its own day', async (t) => {
+  const { store, clock } = await fresh(t);
+  const { historyStart, dayOf } = await import('../../src/engine/weeks.js');
+  const start = Date.parse(historyStart());
+  const iso = (ms) => new Date(ms).toISOString();
+  const followUp = iso(start + 2 * 3_600_000);
+  const c = conversation('old-thread', 'ada', [
+    { from: 'ada@northwind.example', to: ['pat@acme.example'], at: iso(start - 3 * 86_400_000), text: 'Hello Pat' },
+    { from: 'ada@northwind.example', to: ['pat@acme.example'], at: followUp, text: 'Just following up' },
+  ]);
+  clock.at = new Date(start + 5 * 86_400_000); // found days later
+  await pipelineFor(store, clock).offer([c]);
+  const row = (await store.ledgerRows()).find((r) => r.kind === 'outreach');
+  assert.ok(row, 'the follow-up counts as outreach');
+  assert.equal(row.player, 'ada');
+  assert.equal(new Date(row.event_at).toISOString(), followUp);
+  assert.equal(row.history, true, 'counted on its own day, as history');
+  assert.equal(dayOf(row.event_at), dayOf(followUp));
+});
+

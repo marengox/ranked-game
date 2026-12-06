@@ -422,3 +422,22 @@ test('an accepted InMail thread is read: its written messages are people\'s word
   assert.deepEqual(conversation.messages.map((m) => Boolean(m.automated)), [false, false, true, true]);
 });
 
+
+test('a chat stored before a teammate connected LinkedIn never makes the teammate a party', async (t) => {
+  const w = await world(t);
+  const { unipileSource } = await import('../../src/connectors/unipile/messages.js');
+  await w.db.query("DELETE FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.cleo]);
+  w.api.chat('chat-cleo', 'acc-ada', ADA, ['Ada', 'Cleo'], CLEO);
+  w.api.message('chat-cleo', { sender: ADA, mine: true, at: iso(plus(-600)), text: 'Lunch?' });
+  const offered = [];
+  const pipeline = { offer: async (items) => { offered.push(items); return {}; } };
+  await unipileSource(w.ctx, { pipeline })({ player: 'ada' });
+  const roleOfCleo = (items) => items.find((c) => c.ref === 'chat-cleo')?.participants.find((p) => p.identity === CLEO.toLowerCase())?.role;
+  assert.equal(roleOfCleo(offered[0]), 'party', 'not a teammate yet when the chat was read');
+  // Cleo connects; the chat is not read again, but offered again it has her as a player
+  await saveConnection(w.db, w.keys, { connector: 'unipile', userId: w.users.cleo, profile: { externalId: 'acc-cleo', label: 'Cleo', extra: { linkedinId: CLEO, publicIdentifier: 'cleo' } } });
+  w.clock.at = new Date(+w.clock.at + 60_000);
+  await unipileSource(w.ctx, { pipeline })({ player: 'ada' });
+  assert.equal(roleOfCleo(offered[1]), 'player');
+});
+

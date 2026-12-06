@@ -72,6 +72,8 @@ When the admins change these points, the change applies to work scored after it;
 
 **Once per party.** A party is one person's email address or one LinkedIn profile. Outreach, reply and meeting each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. Someone's email address and their LinkedIn profile are two parties.
 
+**Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message to that person since then (a follow-up) is their outreach, and their first answer after it is the reply. Still once per party, and each on its own day.
+
 **First to reach it.** Each stage with a party goes to whoever reached it first, by the time of the earliest message, and never moves. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
 
 **Once per signed document.** Qualified and deal count once per signed document with a counterparty. Signed-document notices (DocuSign, PandaDoc and the like) are found automatically: several notices about one document count once, and two separate documents with one company count twice. Only a signed document makes a deal. When the admins connect one, every new folder in the customers folder on Google Drive counts as qualified, never as a deal.

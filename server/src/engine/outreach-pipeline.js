@@ -54,7 +54,11 @@ function opening(conversation, count) {
 
 // Outreach: the player opened the conversation to an outside person. Reply: an outside person answered the player,
 // or the player answered an outside person who wrote. Each names the party it was with.
-export function stagesOf(item) {
+// A conversation older than the game's history (messages before `since`, the history start) carries on: when its
+// outreach or reply is from before then, the player's first message from `since` on is that party's outreach, and the
+// party's first answer after it the reply (a follow-up on an old thread counts, still once per party). These are marked
+// continued: nothing could score them before, so they count on their own day whenever they are found (offer()).
+export function stagesOf(item, { since = historyStart() } = {}) {
   const conversation = core(item);
   const { channel, ref, participants, messages } = conversation;
   const owner = String(item.owner ?? '').toLowerCase();
@@ -83,6 +87,24 @@ export function stagesOf(item) {
       if (answer) reply = { party: outsider.sender, at: answer.at };
     }
     if (reply) found.push({ prospect: prospectKeyOf(channel, reply.party), party: reply.party, ...base, at: reply.at, ref, conversation, stage: 'reply' });
+  }
+  if (since && Date.parse(first.at) < Date.parse(since)) {
+    const live = (stage) => found.find((e) => e.stage === stage && Date.parse(e.at) >= Date.parse(since));
+    const start = messages.findIndex((m) => Date.parse(m.at) >= Date.parse(since) && fromOwner(m)
+      && (m.to ?? participants.map((p) => p.identity)).some(outside));
+    if (start >= 0) {
+      const opener = messages[start], party = (opener.to ?? participants.map((p) => p.identity)).find(outside);
+      const keep = found.filter((e) => live(e.stage) === e);
+      found.length = 0;
+      found.push(...keep);
+      if (!live('outreach')) {
+        found.push({ prospect: prospectKeyOf(channel, party), party, ...base, at: opener.at, ref: `${ref}:outreach`, conversation: opening(conversation, start + 3), stage: 'outreach', continued: true });
+      }
+      const answer = messages.slice(start + 1).find(fromParty);
+      if (!live('reply') && answer) {
+        found.push({ prospect: prospectKeyOf(channel, answer.sender), party: answer.sender, ...base, at: answer.at, ref, conversation, stage: 'reply', continued: true });
+      }
+    }
   }
   // A party whose key is not readable (a LinkedIn profile id) is shown to players by name.
   return found.filter((event) => event.at).map((event) => {
@@ -228,8 +250,11 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const reached = items.filter((item) => !item.stage || !item.at || Date.parse(item.at) <= at);
     const excluded = await store.excludedProspects();
     const since = historyStart();
-    const events = reached.flatMap((item) => (item.stage === 'meeting' ? [meetingOf(item)].filter(Boolean) : item.stage ? [] : stagesOf(item)))
-      .filter((event) => event.at >= since && !excluded.has(event.prospect)).sort(earliest);
+    const events = reached.flatMap((item) => (item.stage === 'meeting' ? [meetingOf(item)].filter(Boolean) : item.stage ? [] : stagesOf(item, { since })))
+      .filter((event) => event.at >= since && !excluded.has(event.prospect))
+      // A stage of a conversation older than the history (stagesOf continued) counts on its own day, as history does.
+      .map(({ continued, ...event }) => (continued && !event.fullReadAt ? { ...event, fullReadAt: iso(at) } : event))
+      .sort(earliest);
     // Latency: seen when offered, not when settle() gets to it after the signals are classified.
     if (events.length) await store.seen(events, new Date(at));
     const signals = reached.filter((item) => item.stage && item.stage !== 'meeting');
