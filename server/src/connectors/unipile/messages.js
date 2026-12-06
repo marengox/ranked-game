@@ -126,6 +126,39 @@ export async function requestFullRead(ctx, connection) {
   catch (error) { ctx.log('unipile_full_read_not_requested', { player: connection.playerId, error: error.message }); }
 }
 
+// A LinkedIn profile as typed (https://www.linkedin.com/in/ada-l/, linkedin.com/in/ada-l, ada-l) -> its public identifier.
+export function publicIdentifierOf(value) {
+  const s = String(value ?? '').trim();
+  const m = /linkedin\.com\/in\/([^/?#\s]+)/i.exec(s);
+  return decodeURIComponent(m ? m[1] : s.replace(/^@/, '').replace(/\/+$/, '')).toLowerCase();
+}
+
+const TEAM_KEY = 'unipile_team';
+const memberKey = (handle) => `unipile_member:${handle}`;
+// The LinkedIn member ids of every player but `me`: from connected accounts (remembered, so a teammate who disconnects
+// stays a teammate), and from the LinkedIn profile an admin set on a player, looked up once through Unipile (`via` is
+// an account to look it up with) and cached. A lookup that fails is tried again on the next pass.
+export async function teamOf(ctx, accounts, { me, via }) {
+  const known = JSON.parse(await ctx.store.getState(TEAM_KEY) ?? '{}');
+  let changed = false;
+  for (const a of accounts) if (a.owner && known[a.player] !== a.owner) { known[a.player] = a.owner; changed = true; }
+  if (changed) await ctx.store.setState(TEAM_KEY, JSON.stringify(known));
+  const ids = new Set(Object.entries(known).filter(([player]) => player !== me).map(([, id]) => id));
+  for (const p of ctx.players()) {
+    const handle = p.id !== me && p.identities?.linkedin ? publicIdentifierOf(p.identities.linkedin) : null;
+    if (!handle) continue;
+    let id = await ctx.store.getState(memberKey(handle));
+    if (!id && via) {
+      try {
+        id = identityOf((await unipile(ctx, 'GET', `/api/v1/users/${path(handle)}?${q({ account_id: via })}`))?.provider_id);
+        if (id) await ctx.store.setState(memberKey(handle), id);
+      } catch (error) { ctx.log('unipile_profile_unresolved', { player: p.id, profile: handle, error: error.message }); }
+    }
+    if (id) ids.add(id);
+  }
+  return [...ids];
+}
+
 // The 'unipile' source: 'unipile:scan' (the reconcile pass) fans out to one job per connected player; 'unipile:<player>'
 // syncs that player's account and offers its recent conversations to the pipeline. A pending or cooling-down sync
 // still offers what was published before, and retries later.
@@ -143,7 +176,7 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
       return {};
     }
     const at = ctx.now();
-    const teammates = accounts.filter((a) => a.player !== mine.player).map((a) => a.owner).filter(Boolean);
+    const teammates = await teamOf(ctx, accounts, { me: mine.player, via: mine.account });
     const feed = chatFeed(ctx, { account: mine.account, owner: mine.owner, teammates, rebootstrapAfter: await fullReadAfter(ctx, mine) });
     const fullReadBefore = (await feed.state()).bootstrappedAt;
     let failed = null;

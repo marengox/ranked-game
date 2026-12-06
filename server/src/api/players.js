@@ -24,12 +24,19 @@ const shape = (r) => ({
   events: Number(r.events ?? 0),
 });
 
-// The handles players can have: every identity connector's field ({ connector, field, label, placeholder }).
+// The handles players can have: every identity connector's field, and every connector's playerField (a handle only an
+// admin sets, which links no account: a LinkedIn profile, so the messages connector knows teammates)
+// ({ connector, field, label, placeholder, hint?, connection }). normalize turns what was typed into the stored handle.
 export async function identityFields() {
-  return (await loadConnectors()).filter((c) => c.user?.kind === 'identity' && typeof c.user.field === 'string')
-    .map((c) => ({ connector: c.id, field: c.user.field, label: c.user.label ?? c.user.field, placeholder: c.user.placeholder ?? '', validate: c.user.validate }));
+  const connectors = await loadConnectors();
+  const own = connectors.filter((c) => c.user?.kind === 'identity' && typeof c.user.field === 'string')
+    .map((c) => ({ connector: c.id, field: c.user.field, label: c.user.label ?? c.user.field, placeholder: c.user.placeholder ?? '', validate: c.user.validate, connection: true }));
+  const extra = connectors.filter((c) => typeof c.playerField?.field === 'string')
+    .map((c) => ({ connector: c.id, field: c.playerField.field, label: c.playerField.label ?? c.playerField.field, placeholder: c.playerField.placeholder ?? '',
+      hint: c.playerField.hint, validate: c.playerField.validate, normalize: c.playerField.normalize, connection: false }));
+  return [...own, ...extra];
 }
-const publicFields = async () => (await identityFields()).map(({ validate, ...f }) => f);
+const publicFields = async () => (await identityFields()).map(({ validate, normalize, ...f }) => f);
 
 export async function listPlayers(db) {
   const players = (await db.query(
@@ -137,8 +144,9 @@ export async function updatePlayer(db, id, input, actor) {
 export async function setPlayerIdentity(db, id, field, value, actor) {
   const def = (await identityFields()).find((f) => f.field === field);
   if (!def) throw new HttpError(404, 'not_found', 'No connector uses that handle');
-  const handle = value == null ? '' : typeof value === 'string' ? value.trim().replace(/^@/, '') : null;
-  if (handle === null || handle.length > 200) throw new ValidationError({ value: 'must be text' });
+  const typed = value == null ? '' : typeof value === 'string' ? value.trim().replace(/^@/, '') : null;
+  if (typed === null || typed.length > 200) throw new ValidationError({ value: 'must be text' });
+  const handle = typed && def.normalize ? def.normalize(typed) : typed;
   if (handle) { const problem = def.validate?.(handle); if (problem) throw new ValidationError({ value: problem }); }
   return db.tx(async (t) => {
     const player = (await t.query('SELECT id, user_id, identities FROM players WHERE id = $1 FOR UPDATE', [id])).rows[0];
@@ -148,17 +156,17 @@ export async function setPlayerIdentity(db, id, field, value, actor) {
     if (handle) {
       const other = (await t.query('SELECT id FROM players WHERE id <> $1 AND lower(identities->>$2) = lower($3)', [id, field, handle])).rows[0];
       if (other) throw new HttpError(409, 'conflict', `That handle belongs to the player ${other.id}`);
-      const taken = (await t.query('SELECT user_id FROM connections WHERE connector = $1 AND lower(external_id) = lower($2) AND user_id IS DISTINCT FROM $3', [def.connector, handle, player.user_id])).rows[0];
+      const taken = def.connection && (await t.query('SELECT user_id FROM connections WHERE connector = $1 AND lower(external_id) = lower($2) AND user_id IS DISTINCT FROM $3', [def.connector, handle, player.user_id])).rows[0];
       if (taken) throw new HttpError(409, 'conflict', 'Another member already linked that account');
       await t.query('UPDATE players SET identities = identities || jsonb_build_object($2::text, $3::text), updated_at = now() WHERE id = $1', [id, field, handle]);
-      if (player.user_id) {
+      if (player.user_id && def.connection) {
         await t.query(`INSERT INTO connections (user_id, connector, external_id, label, status, updated_at) VALUES ($1, $2, $3, $3, 'connected', now())
           ON CONFLICT (user_id, connector) DO UPDATE SET external_id = EXCLUDED.external_id, label = EXCLUDED.label, tokens = NULL, status = 'connected', last_error = NULL, updated_at = now()`,
         [player.user_id, def.connector, handle]);
       }
     } else {
       await t.query('UPDATE players SET identities = identities - $2::text, updated_at = now() WHERE id = $1', [id, field]);
-      if (player.user_id) await t.query('DELETE FROM connections WHERE connector = $1 AND user_id = $2 AND lower(external_id) = lower($3)', [def.connector, player.user_id, before]);
+      if (player.user_id && def.connection) await t.query('DELETE FROM connections WHERE connector = $1 AND user_id = $2 AND lower(external_id) = lower($3)', [def.connector, player.user_id, before]);
     }
     await audit(t, actor, 'player.identity', id, { field, from: before, to: handle || null });
     return true;

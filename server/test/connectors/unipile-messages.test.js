@@ -28,6 +28,7 @@ const iso = (v) => new Date(v).toISOString();
 // GET /api/v1/chats, /chats/{id}, /chats/{id}/attendees and /chats/{id}/messages return them.
 function fakeUnipile({ pageSize = 2 } = {}) {
   const chats = new Map(); // id -> { chat, attendees, messages }
+  const profiles = new Map(); // public identifier -> LinkedIn member id (GET /api/v1/users/<identifier>)
   const calls = [];
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const page = (items, cursor, limit, object) => {
@@ -47,6 +48,11 @@ function fakeUnipile({ pageSize = 2 } = {}) {
       const items = [...chats.values()].map((c) => c.chat).filter((c) => c.account_id === account).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
       return json(page(items, cursor, limit, 'ChatList'));
     }
+    const user = /^\/api\/v1\/users\/([^/]+)$/.exec(u.pathname);
+    if (user) {
+      const id = profiles.get(decodeURIComponent(user[1]).toLowerCase());
+      return id ? json({ object: 'UserProfile', provider: 'LINKEDIN', provider_id: id, public_identifier: decodeURIComponent(user[1]) }) : json({ title: 'Not found' }, 404);
+    }
     const m = /^\/api\/v1\/chats\/([^/]+)(?:\/(attendees|messages))?$/.exec(u.pathname);
     const found = m && chats.get(decodeURIComponent(m[1]));
     if (!found) return json({ title: 'Not found' }, 404);
@@ -61,6 +67,7 @@ function fakeUnipile({ pageSize = 2 } = {}) {
   });
   return {
     fetch, calls,
+    profile(publicIdentifier, providerId) { profiles.set(publicIdentifier.toLowerCase(), providerId); },
     // A one-to-one chat in `account` (whose member is `self`) with `other`.
     chat(id, account, self, [selfName, otherName], other) {
       chats.set(id, {
@@ -441,3 +448,46 @@ test('a chat stored before a teammate connected LinkedIn never makes the teammat
   assert.equal(roleOfCleo(offered[1]), 'player');
 });
 
+
+test('a teammate who never connected LinkedIn is a teammate once an admin sets their LinkedIn profile', async (t) => {
+  const w = await world(t);
+  await w.db.query("DELETE FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.cleo]);
+  w.api.profile('cleo-n', CLEO);
+  w.api.chat('chat-cleo', 'acc-ada', ADA, ['Ada', 'Cleo'], CLEO);
+  w.api.message('chat-cleo', { sender: ADA, mine: true, at: iso(plus(-600)), text: 'Lunch?' });
+  w.api.message('chat-cleo', { sender: CLEO, at: iso(plus(-500)), text: 'Sure' });
+  // the admin types her profile URL; the handle is stored
+  const { setPlayerIdentity, listPlayers } = await import('../../src/api/players.js');
+  await setPlayerIdentity(w.db, 'cleo', 'linkedin', 'https://www.linkedin.com/in/Cleo-N/', null);
+  assert.equal((await w.db.query("SELECT identities->>'linkedin' AS li FROM players WHERE id = 'cleo'")).rows[0].li, 'cleo-n');
+  assert.equal((await w.db.query("SELECT count(*)::int AS n FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.cleo])).rows[0].n, 0, 'no connected account is made');
+  assert.ok((await listPlayers(w.db)).identityFields.some((f) => f.field === 'linkedin' && f.connection === false));
+  const { loadEngine } = await import('../../src/engine/config.js');
+  await loadEngine(w.db);
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+  assert.deepEqual(await w.outreach(), [], 'messages with a teammate are not outreach');
+  assert.ok(w.api.calls.some((c) => c.path === '/api/v1/users/cleo-n'), 'looked up once through Unipile');
+});
+
+test('a teammate who connected LinkedIn once stays a teammate after disconnecting', async (t) => {
+  const w = await world(t);
+  const { unipileSource } = await import('../../src/connectors/unipile/messages.js');
+  const offered = [];
+  const pipeline = { offer: async (items) => { offered.push(...items); return {}; } };
+  await unipileSource(w.ctx, { pipeline })({ player: 'cleo' }); // Cleo is connected: her member id is remembered
+  await w.db.query("DELETE FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.cleo]);
+  w.api.chat('chat-cleo', 'acc-ada', ADA, ['Ada', 'Cleo'], CLEO);
+  w.api.message('chat-cleo', { sender: ADA, mine: true, at: iso(plus(-600)), text: 'Lunch?' });
+  await unipileSource(w.ctx, { pipeline })({ player: 'ada' });
+  // with Cleo a teammate the chat has no outside person: it is no conversation to score at all
+  assert.ok(w.api.calls.some((c) => c.path === '/api/v1/chats/chat-cleo/messages'), 'the chat was read');
+  assert.equal(offered.filter((c) => c.ref === 'chat-cleo').length, 0);
+});
+
+test('a LinkedIn profile is stored as its public identifier, however it is typed', async () => {
+  const { publicIdentifierOf } = await import('../../src/connectors/unipile/messages.js');
+  for (const typed of ['https://www.linkedin.com/in/Zeno-de-Angeli/', 'linkedin.com/in/zeno-de-angeli?trk=x', 'zeno-de-angeli', '@zeno-de-angeli/']) {
+    assert.equal(publicIdentifierOf(typed), 'zeno-de-angeli', typed);
+  }
+});

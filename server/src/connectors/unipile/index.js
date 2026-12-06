@@ -6,7 +6,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { field } from '../fields.js';
 import { unipile, apiUrlOf, configured, UnipileError } from './api.js';
-import { messageHint, requestFullRead, unipileSource } from './messages.js';
+import { messageHint, publicIdentifierOf, requestFullRead, unipileSource } from './messages.js';
 
 const LINKEDIN = 'LINKEDIN';
 const ACCOUNT_WEBHOOK = 'accounts';
@@ -135,6 +135,16 @@ export default {
         if (error.status !== 404) throw error;
       }
     },
+  },
+  // A player's LinkedIn profile, set by an admin under Players: tells the player apart from outside people in a teammate's
+  // chats even if they never connect LinkedIn (messages.js teamOf). Stored as the public identifier (linkedin.com/in/<it>).
+  playerField: {
+    field: 'linkedin',
+    label: 'LinkedIn profile',
+    placeholder: 'linkedin.com/in/ada-l',
+    hint: 'So messages with them never count as outreach. Empty: only known once they connect LinkedIn',
+    normalize: publicIdentifierOf,
+    validate: (value) => (/^[A-Za-z0-9_%-]{3,100}$/.test(value) ? null : 'must be a LinkedIn profile URL or its handle (linkedin.com/in/<handle>)'),
   },
   emits: ['outreach'],
   // 'unipile:<player>' reads one player's LinkedIn chats; 'unipile:scan' (the reconcile pass) requests every player's.

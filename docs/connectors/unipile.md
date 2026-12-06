@@ -102,3 +102,7 @@ points table, judge and first-to-reach credit.
 - **Who is the player.** Ranked tells the player's own messages from the other person's by Unipile's `is_sender` flag
   and the player's LinkedIn member id, saved when they linked. A connection without it is read back from Unipile once
   per pass; if Unipile does not say, the dashboard asks the player to reconnect.
+- **Who is a teammate.** A teammate in a chat is a player, never a party, so messages between teammates never count.
+  Ranked knows a teammate's LinkedIn member id once they link LinkedIn (and remembers it if they later disconnect), or
+  from the **LinkedIn profile** an admin sets on the player under Admin > Players (a profile URL or its handle, looked
+  up once through Unipile). Set it for players who will not link LinkedIn.

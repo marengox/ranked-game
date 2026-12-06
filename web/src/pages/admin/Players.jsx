@@ -44,7 +44,7 @@ function EditRow({ player, members, lanes, fields = [], onSave, onCancel }) {
           </div>
           {fields.length > 0 && <div className="grid-3">
             {fields.map((d) => (
-              <Field key={d.field} label={d.label} hint="How the connector finds their work. Empty: none" error={error?.handle === d.field ? (f.value || error.message) : null}>
+              <Field key={d.field} label={d.label} hint={d.hint ?? 'How the connector finds their work. Empty: none'} error={error?.handle === d.field ? (f.value || error.message) : null}>
                 <input value={handles[d.field] ?? ''} placeholder={d.placeholder} onChange={(e) => setHandles({ ...handles, [d.field]: e.target.value })} />
               </Field>
             ))}
