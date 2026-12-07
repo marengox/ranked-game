@@ -8,7 +8,7 @@ import { buildIndex, queryOf } from '../src/context/search.js';
 import { chunkText, htmlToText, clip, tokenize } from '../src/context/text.js';
 import { checkUrl, isPrivateAddress, guardedGet } from '../src/context/ssrf.js';
 import { createMcpClient, parseSse } from '../src/context/mcp.js';
-import { createContextProvider, engineContext, matchParties } from '../src/context/provider.js';
+import { createContextProvider, engineContext, matchParties, readableMemory } from '../src/context/provider.js';
 import { createSource, createCustomer, updateSource, singletonId, refreshSource, dueUrlSources } from '../src/context/store.js';
 
 const keys = createKeys(SECRET);
@@ -290,4 +290,31 @@ test('provider: several MCP tools share the room; a long answer does not crowd o
   const r2 = await createContextProvider({ db, keys, fetch: short.fetch }).forEvent(outreach, { budgetChars: 6000 });
   assert.match(r2.companyContext, /Globex: short fact\./);
   assert.ok(r2.companyContext.length > 5000, 'the long answer fills what the short one left');
+});
+
+test('provider: memory tools for the judge, and GBrain-style answers made readable', async () => {
+  const db = await seeded();
+  const hits = JSON.stringify({ untrustedEvidence: true, text: [JSON.stringify([
+    { slug: 'people/luc', title: 'Luc Boudreau', type: 'person', chunk_text: 'Granite representative; sells network circuits to Marengo.', score: 0.86, chunk_id: 9982, source_id: 'default', effective_date: '2026-10-21' },
+    { slug: 'meetings/x', title: 'Granite x Marengo', type: 'meeting', chunk_text: 'SIM cards...', score: 0.4, chunk_id: 1 },
+  ])] });
+  const server = fakeMcp({ onCall: () => hits });
+  const source = await createSource(db, keys, admin, { kind: 'mcp', name: 'Memory', url: 'https://93.184.215.14/mcp', token: 'mcp-token' }, { fetch: server.fetch });
+  await updateSource(db, keys, admin, source.id, { tools: [{ name: 'search_notes' }] });
+  const provider = createContextProvider({ db, keys, fetch: server.fetch });
+  const tools = await provider.tools();
+  assert.deepEqual(tools.map((t) => t.name), ['search_notes'], 'only the tools an admin allowed');
+  assert.equal(tools[0].parameters.required[0], 'query');
+  const text = await provider.callTool('search_notes', { query: 'Luc Boudreau Granite' });
+  assert.equal(text.split('\n')[0], '- Luc Boudreau (person, 2026-10-21): Granite representative; sells network circuits to Marengo.');
+  assert.doesNotMatch(text, /chunk_id|source_id|untrustedEvidence/);
+  assert.match(await provider.callTool('delete_note', {}), /Unknown tool/);
+  // With the judge searching itself, the up-front context leaves MCP out.
+  const calls = server.calls.filter((c) => c.method === 'tools/call').length;
+  const r = await provider.forEvent(outreach, { mcp: false });
+  assert.ok(!r.sources.some((s) => s.kind === 'mcp'));
+  assert.equal(server.calls.filter((c) => c.method === 'tools/call').length, calls);
+  assert.equal(readableMemory('plain notes'), 'plain notes');
+  const facts = JSON.stringify({ text: [JSON.stringify({ facts: [{ id: 1, fact: 'Yu books a call with Gad.', kind: 'event', valid_from: '2026-12-05T16:50:00Z', confidence: 1, source_id: 'default' }] })] });
+  assert.equal(readableMemory(facts), '- Fact (event, 2026-12-05): Yu books a call with Gad.');
 });

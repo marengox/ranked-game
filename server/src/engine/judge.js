@@ -52,8 +52,9 @@ export async function persistVerdict(store, evaluateFn, raw, { withClaim, owner,
   const evaluate = async () => {
     const previous = await store.getVerdict(event.kind, event.ref);
     if (previous && !previous.scorePending) return previous;
-    const withProfile = (v) => (v?.parties || v?.counterpartyProfile || v?.companyContext
-      ? { ...event, ...(v.parties ? { parties: v.parties } : {}), ...(v.counterpartyProfile ? { counterpartyProfile: v.counterpartyProfile } : {}), ...(v.companyContext ? { companyContext: v.companyContext } : {}) }
+    // What the judge read and looked up (relevance.js judgeContext) is kept with the evidence, for the admin's logs.
+    const withProfile = (v) => (v?.parties || v?.counterpartyProfile || v?.companyContext || v?.judgeContext
+      ? { ...event, ...(v.parties ? { parties: v.parties } : {}), ...(v.counterpartyProfile ? { counterpartyProfile: v.counterpartyProfile } : {}), ...(v.companyContext ? { companyContext: v.companyContext } : {}), ...(v.judgeContext ? { judgeContext: v.judgeContext } : {}) }
       : event);
     const verdict = await evaluateFn(previous?.evidence ?? event, { previous, onGate: (gate) => store.saveVerdict(gate, withProfile(gate)) });
     return store.saveVerdict(verdict, withProfile(verdict));

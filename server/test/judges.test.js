@@ -285,3 +285,50 @@ test('prompts: overrides with history, reset, versions, validation, included ove
   assert.deepEqual(rows.map((r) => r.action), ['prompt.update', 'prompt.update', 'prompt.reset', 'prompt.update', 'prompt.update']);
   await db.close();
 });
+
+test('tool loops: OpenAI function calls and Anthropic tool_use run lookups, then answer', async () => {
+  const { complete: openai } = await import('../src/judges/providers/openai.js');
+  const { complete: anthropic } = await import('../src/judges/providers/anthropic.js');
+  const schema = { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false };
+  const tools = [{ name: 'gbrain_search', description: 'Search memory', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } }];
+  const asked = [];
+  const onToolCall = async (name, args) => { asked.push([name, args.query]); return `About ${args.query}`; };
+  const reply = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+  const sent = [];
+  let n = 0;
+  const oFetch = async (url, init) => {
+    const body = JSON.parse(init.body); sent.push(body); n += 1;
+    if (n === 1) return reply({ status: 'completed', usage: { input_tokens: 10, output_tokens: 2 }, output: [{ type: 'function_call', call_id: 'c1', name: 'gbrain_search', arguments: '{"query":"Luc Boudreau"}' }] });
+    return reply({ status: 'completed', usage: { input_tokens: 20, output_tokens: 3 }, output: [{ type: 'message', content: [{ type: 'output_text', text: '{"ok":true}' }] }] });
+  };
+  const o = await openai({ apiKey: 'k', model: 'gpt-x', prompt: 'Judge this', schema, schemaName: 'answer', fetch: oFetch, retries: 0, tools, onToolCall });
+  assert.deepEqual(o.output, { ok: true });
+  assert.deepEqual(o.usage, { inputTokens: 30, outputTokens: 5 });
+  assert.equal(sent[0].tools[0].type, 'function');
+  assert.deepEqual(sent[1].input.at(-1), { type: 'function_call_output', call_id: 'c1', output: 'About Luc Boudreau' });
+
+  // Calls past the budget get no lookup and the model must answer.
+  n = 0; sent.length = 0;
+  const greedy = async (url, init) => {
+    const body = JSON.parse(init.body); sent.push(body); n += 1;
+    if (body.tool_choice === 'none') return reply({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: '{"ok":false}' }] }] });
+    return reply({ status: 'completed', output: [{ type: 'function_call', call_id: `c${n}`, name: 'gbrain_search', arguments: `{"query":"q${n}"}` }] });
+  };
+  asked.length = 0;
+  const g = await openai({ apiKey: 'k', model: 'gpt-x', prompt: 'p', schema, schemaName: 'answer', fetch: greedy, retries: 0, tools, onToolCall, maxToolCalls: 2 });
+  assert.deepEqual(g.output, { ok: false });
+  assert.equal(asked.length, 2);
+
+  asked.length = 0; n = 0; sent.length = 0;
+  const aFetch = async (url, init) => {
+    const body = JSON.parse(init.body); sent.push(body); n += 1;
+    if (n === 1) return reply({ stop_reason: 'tool_use', usage: { input_tokens: 5, output_tokens: 1 }, content: [{ type: 'tool_use', id: 't1', name: 'gbrain_search', input: { query: 'Yu Asano' } }] });
+    return reply({ stop_reason: 'tool_use', usage: { input_tokens: 7, output_tokens: 1 }, content: [{ type: 'tool_use', id: 't2', name: 'answer', input: { ok: true } }] });
+  };
+  const a = await anthropic({ apiKey: 'k', model: 'claude-x', prompt: 'Judge this', schema, schemaName: 'answer', effort: 'low', fetch: aFetch, retries: 0, tools, onToolCall });
+  assert.deepEqual(a.output, { ok: true });
+  assert.deepEqual(asked, [['gbrain_search', 'Yu Asano']]);
+  assert.deepEqual(sent[0].tool_choice, { type: 'any' });
+  assert.deepEqual(sent[1].messages.at(-1).content[0], { type: 'tool_result', tool_use_id: 't1', content: 'About Yu Asano' });
+});

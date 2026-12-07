@@ -10,6 +10,7 @@ const AT = '2026-11-18T12:00:00Z';
 test('the log shows each player\'s incoming events with what became of them and why', async (t) => {
   const { store, clock, db } = await testStore(t, AT);
   const rejected = { relevant: false, category: 'not_relevant', tier: 'none', points: 0, rationale: 'Not relevant to Northwind. A newsletter.',
+    judgeContext: { text: 'Company brief.', memoryTools: ['gbrain_search'], lookups: [{ stage: 'gate', tool: 'gbrain_search', args: { query: 'letters.example' }, ms: 12, chars: 20, result: '- Letters (company): a newsletter' }] },
     gateAnswers: [{ type: 'choice', name: 'category', choice: 'not_relevant', probabilities: [{ value: 'not_relevant', probability: 0.9 }] }, { type: 'predicate', name: 'real', probability: 0.2 }] };
   const judge = scriptedJudge((event) => (event.party === 'news@letters.example' ? rejected : {}));
   const pipeline = createOutreachPipeline({ store, judge, now: () => clock.at });
@@ -49,6 +50,9 @@ test('the log shows each player\'s incoming events with what became of them and 
   const no = await logEntry(db, news.id, { now: clock.at });
   assert.deepEqual(no.verdict.gateAnswers, rejected.gateAnswers);
   assert.ok(no.verdict.evidence, 'the evidence the judge read');
+  assert.deepEqual(no.verdict.judgeContext.lookups.map((l) => [l.tool, l.args.query]), [['gbrain_search', 'letters.example']]);
+  assert.equal(no.verdict.evidence.judgeContext, undefined, 'shown once, not again inside the evidence');
+  assert.ok(news.flags.includes('1 memory lookup'));
   const read = await logEntry(db, ada[2].id, { now: clock.at });
   assert.equal(read.conversation.ref, 't-quiet');
   await assert.rejects(logEntry(db, 'nonsense'), /No such log entry/);

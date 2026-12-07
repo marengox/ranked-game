@@ -57,14 +57,49 @@ export function parseResponse(data, schemaName) {
   return { output: undefined, usage };
 }
 
-export async function complete({ apiKey, baseUrl = 'https://api.anthropic.com/v1', fetch, sleep, retries, timeoutMs, ...request }) {
-  const call = (think) => postJson({
+// A tool loop: the answer tool plus the lookup tools; the model calls lookups (at most maxToolCalls) until it calls
+// the answer tool. Without thinking it must call some tool every turn (tool_choice any).
+async function completeWithTools({ post, request, tools, onToolCall, maxToolCalls }) {
+  const base = buildRequest({ ...request, think: true });
+  const name = toolName(request.schemaName);
+  const thinking = Boolean(base.thinking);
+  const body = {
+    ...base,
+    tools: [...base.tools, ...tools.map((t) => ({ name: t.name, description: t.description ?? '', input_schema: t.parameters ?? { type: 'object', properties: {} } }))],
+    tool_choice: thinking ? { type: 'auto' } : { type: 'any' },
+  };
+  const messages = [...base.messages];
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  let used = 0;
+  for (let round = 0; round <= maxToolCalls + 1; round++) {
+    const data = await post({ ...body, messages });
+    usage.inputTokens += data.usage?.input_tokens ?? 0; usage.outputTokens += data.usage?.output_tokens ?? 0;
+    const answer = parseResponse(data, request.schemaName);
+    if (answer.output !== undefined) return { output: answer.output, usage };
+    const uses = (data.content ?? []).filter((b) => b?.type === 'tool_use' && b.name !== name);
+    if (!uses.length) break;
+    messages.push({ role: 'assistant', content: data.content });
+    const results = [];
+    for (const use of uses) {
+      const text = used < maxToolCalls ? await onToolCall(use.name, use.input ?? {}) : `No more lookups: answer now by calling ${name}.`;
+      used += 1;
+      results.push({ type: 'tool_result', tool_use_id: use.id, content: String(text ?? '') });
+    }
+    messages.push({ role: 'user', content: results });
+  }
+  throw Object.assign(aiError.invalidOutput(label, 'the model did not call the answer tool'), { usage });
+}
+
+export async function complete({ apiKey, baseUrl = 'https://api.anthropic.com/v1', fetch, sleep, retries, timeoutMs, tools = null, onToolCall = null, maxToolCalls = 3, ...request }) {
+  const post = (body) => postJson({
     provider: label,
     url: `${baseUrl.replace(/\/+$/, '')}/messages`,
     headers: { 'x-api-key': apiKey, 'anthropic-version': API_VERSION },
-    body: buildRequest({ ...request, think }),
+    body,
     fetch, sleep, retries, timeoutMs, classify,
   });
+  if (tools?.length && onToolCall) return completeWithTools({ post, request, tools, onToolCall, maxToolCalls });
+  const call = (think) => post(buildRequest({ ...request, think }));
   const first = parseResponse(await call(true), request.schemaName);
   if (first.output !== undefined) return first;
   const second = parseResponse(await call(false), request.schemaName);

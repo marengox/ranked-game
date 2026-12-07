@@ -6,8 +6,8 @@
 // work waits and is retried next pass, exactly as internal treated its judge's transient errors.
 
 // One call for a role: { output, model }. model is "<provider>/<model>" when the runner reports it.
-export async function callRole(runner, { role, prompt, schema, schemaName, effort }) {
-  const args = { role, prompt, schema, schemaName, ...(effort ? { effort } : {}) };
+export async function callRole(runner, { role, prompt, schema, schemaName, effort, tools = null, onToolCall = null, maxToolCalls }) {
+  const args = { role, prompt, schema, schemaName, ...(effort ? { effort } : {}), ...(tools?.length && onToolCall ? { tools, onToolCall, ...(maxToolCalls ? { maxToolCalls } : {}) } : {}) };
   if (typeof runner.run === 'function') {
     const result = await runner.run(args);
     return { output: result.output, model: [result.provider, result.model].filter(Boolean).join('/') || role };

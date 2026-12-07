@@ -69,12 +69,15 @@ const verdictSummary = (v) => (v ? {
   relevant: v.relevant, category: v.category, tier: v.tier, points: v.points, rationale: v.rationale, odds: gateOdds(v.gate_answers),
   gateModel: v.gate_model, scoreModel: v.score_model, decidedAt: iso(v.decided_at), scorePending: v.score_pending,
 } : null);
+// judgeContext (relevance.js): the context text the prompts read and every memory lookup the judge made. Verdicts from
+// before it was recorded have none.
 const verdictFull = (v) => {
   if (!v) return null;
-  const text = JSON.stringify(v.evidence ?? null);
+  const { judgeContext = null, ...evidence } = v.evidence ?? {};
+  const text = JSON.stringify(v.evidence ? evidence : null);
   return {
     ...verdictSummary(v), kind: v.kind, ref: v.ref, gateVersion: v.gate_version, scoreVersion: v.score_version, rulesVersion: v.rules_version,
-    gateAnswers: v.gate_answers, evidence: text.length > MAX_EVIDENCE ? { truncated: true, text: text.slice(0, MAX_EVIDENCE) } : v.evidence ?? null,
+    gateAnswers: v.gate_answers, judgeContext, evidence: text.length > MAX_EVIDENCE ? { truncated: true, text: text.slice(0, MAX_EVIDENCE) } : v.evidence ? evidence : null,
   };
 };
 
@@ -143,7 +146,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     lpLines(store, to),
     db.query(`SELECT c.source, c.ref, c.prospect, c.entry_key, c.stage, c.occurred_at, c.state, c.settled, c.delayed, c.updated_at,
         c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
-        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued,
+        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
         t.seen_at, t.classified_at, t.awarded_at, t.applied_at, o.status AS o_status,
         v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM outreach_candidates c
@@ -200,7 +203,8 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
         why: outcome === 'duplicate' ? `${STAGE_LABEL[c.stage] ?? c.stage} with ${c.title || c.party || c.prospect} already counted${holders.length ? ` for ${holders.join(', ')}` : ''}.`
           : outcome === 'excluded' ? `${c.prospect} is an excluded prospect.` : outcome === 'waiting' ? (c.state === 'pending' ? 'Waiting for the judge.' : 'Waiting behind an earlier candidate for the same person.')
             : outcome === 'retrying' ? 'The judge could not be reached; retrying.' : c.rationale,
-        odds: gateOdds(c.gate_answers), category: c.category, flags: [c.continued === 'true' && 'follow-up on an older conversation', c.full_read_at && 'found by a full read'].filter(Boolean),
+        odds: gateOdds(c.gate_answers), category: c.category,
+        flags: [c.continued === 'true' && 'follow-up on an older conversation', c.full_read_at && 'found by a full read', Number(c.lookups) > 0 && `${c.lookups} memory lookup${Number(c.lookups) === 1 ? '' : 's'}`].filter(Boolean),
       }));
     }
   }

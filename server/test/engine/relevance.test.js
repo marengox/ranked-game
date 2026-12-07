@@ -227,3 +227,29 @@ test('a transient provider error propagates for a retry next pass', async () => 
   const runner = fakeRunner({ gate: () => { throw Object.assign(new Error('rate limited'), { transient: true, code: 'rate_limit' }); } });
   await assert.rejects(createEvaluator({ runner, prompts }).evaluate({ kind: 'pr', ref: 'r#1', files: [] }), (error) => error.transient === true);
 });
+
+test('with memory tools the judge searches itself, and every lookup is kept on the verdict', async () => {
+  const seen = [];
+  const runner = { run: async (args) => {
+    seen.push(args);
+    if (args.onToolCall) await args.onToolCall('gbrain_search', { query: 'Pat Acme' });
+    return args.role === 'gate'
+      ? { output: { category: 'customer', category_probability: 0.9, real_probability: 0.95, reason: 'Pat is a prospect.' }, provider: 'fake', model: 'gate' }
+      : { output: { tier: 'small', rationale: 'ok' }, provider: 'fake', model: 'score' };
+  } };
+  const tools = { list: async () => [{ name: 'gbrain_search', description: 'Search', parameters: { type: 'object', properties: { query: { type: 'string' } } } }], call: async (name, args) => `- Pat (person): buyer at Acme (${args.query})` };
+  const verdict = await createEvaluator({ runner, prompts, company: 'Northwind Labs', tools, contextText: async () => 'Company brief: we sell widgets.' })
+    .evaluate({ kind: 'outreach', ref: 'email:t1', party: 'pat@acme.example' });
+  assert.equal(verdict.relevant, true);
+  assert.ok(seen[0].tools?.length && seen[0].maxToolCalls === 3);
+  assert.match(seen[0].prompt, /Company memory: you can search Northwind Labs's memory/);
+  assert.equal(verdict.judgeContext.text, 'Company brief: we sell widgets.');
+  assert.deepEqual(verdict.judgeContext.memoryTools, ['gbrain_search']);
+  assert.deepEqual(verdict.judgeContext.lookups.map((l) => [l.stage, l.tool, l.args.query, l.result]), [['gate', 'gbrain_search', 'Pat Acme', '- Pat (person): buyer at Acme (Pat Acme)']]);
+  // Without tools, nothing is offered.
+  const plain = [];
+  await createEvaluator({ runner: { run: async (a) => { plain.push(a); return { output: { category: 'customer', category_probability: 0.9, real_probability: 0.9, reason: 'x' }, model: 'g' }; } }, prompts })
+    .evaluate({ kind: 'outreach', ref: 'email:t2' });
+  assert.equal(plain[0].tools, undefined);
+  assert.doesNotMatch(plain[0].prompt, /Company memory/);
+});

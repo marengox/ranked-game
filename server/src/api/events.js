@@ -7,6 +7,7 @@ import { loadEngine, playerOfUser } from '../engine/config.js';
 import { Store } from '../engine/store.js';
 import { createEvaluator } from '../engine/relevance.js';
 import { loadJudges } from '../engine/judge-runner.js';
+import { judgeContext } from '../context/index.js';
 import { listEvents, eventDetail, applyTier, rescoreEvent, openDispute, listDisputes, resolveDispute } from '../admin/events.js';
 
 const param = (ctx, name) => ctx.url.searchParams.get(name) || null;
@@ -21,6 +22,8 @@ async function evaluatorFor(ctx) {
   const evaluator = createEvaluator({
     runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5,
     history: (q) => store.prospectHistory(q), log: ctx.log,
+    // The same judge context and memory tools as the engine's judge (engine/service.js).
+    ...(({ context, contextText, tools }) => ({ context, contextText, tools }))(judgeContext({ db: ctx.db, keys: ctx.keys, fetch: ctx.fetch, log: ctx.log })),
   });
   return (evidence) => evaluator.evaluate(evidence);
 }

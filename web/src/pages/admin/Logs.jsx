@@ -133,8 +133,30 @@ function Verdict({ v, threshold }) {
       <p>{v.rationale ?? <span className="muted">No reasoning recorded.</span>}</p>
       <Odds odds={v.odds} threshold={threshold} />
       <KV rows={[['Gate model', v.gateModel], ['Gate version', v.gateVersion], ['Scorer model', v.scoreModel], ['Scorer prompt', v.scoreVersion], ['Rules version', v.rulesVersion], ['Decided', dt(v.decidedAt)], ['Gate threshold (current)', pct(threshold)]]} />
+      {v.gateModel && <div><div className="small muted">What the judge looked up and read</div><JudgeContext jc={v.judgeContext} /></div>}
       <Raw label="Gate answers (raw)" value={v.gateAnswers} />
       <Raw label="Evidence the judge read" value={v.evidence} />
+    </div>
+  );
+}
+
+function JudgeContext({ jc }) {
+  if (!jc) return <p className="muted small">Not recorded: judged before the context was saved.</p>;
+  return (
+    <div className="stack-tight">
+      {jc.memoryTools?.length ? (
+        jc.lookups?.length ? (
+          <ol className="log-lookups">
+            {jc.lookups.map((l, i) => (
+              <li key={i}>
+                <div><b>{l.tool}</b> <code>{Object.values(l.args ?? {}).filter((v) => typeof v === 'string').join(' · ') || JSON.stringify(l.args)}</code> <span className="muted small">{l.stage} · {l.ms} ms · {l.chars} chars</span></div>
+                <pre className="code-block prompt-text">{l.result || '(nothing)'}</pre>
+              </li>
+            ))}
+          </ol>
+        ) : <p className="muted small">The judge could search {jc.memoryTools.join(', ')} but did not.</p>
+      ) : <p className="muted small">No memory tools were offered (no MCP source with tools allowed).</p>}
+      <Raw label={`Context text in the prompt (${(jc.text ?? '').length} chars)`} value={jc.text || '(empty)'} />
     </div>
   );
 }

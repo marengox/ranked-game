@@ -19,7 +19,7 @@ import { createJob, scheduleJob } from '../jobs/scheduler.js';
 import { createConnectorHost } from '../connectors/host.js';
 
 // Judge context (brief, customers, documents, pages, MCP): { context, contextText } for the evaluator. Never throws.
-const judgeContextFields = (deps) => { const { context, contextText } = judgeContext(deps); return { context, contextText }; };
+const judgeContextFields = (deps) => { const { context, contextText, tools } = judgeContext(deps); return { context, contextText, tools }; };
 
 // connectors: extra source adapters ({ id, sources(ctx), reconcile(ctx) }) on top of the enabled connectors of the
 // registry (connectors/host.js). judge: a judge to use instead of the configured AI providers (tests).

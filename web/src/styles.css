@@ -330,3 +330,5 @@ label.check input { width: 18px; }
 .log-msg.auto { opacity: .7; }
 .log-msg-text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
 @media (max-width: 900px) { .log-five { grid-template-columns: 1fr; } .log-controls { grid-template-columns: 1fr 1fr; } .log-odd { grid-template-columns: 120px 1fr 44px; } }
+.log-lookups { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.log-lookups pre { max-height: 240px; overflow-y: auto; margin-top: 4px; }

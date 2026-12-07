@@ -68,7 +68,7 @@ export class Store {
     await this.query(`INSERT INTO verdicts (kind, ref, gate_model, gate_version, relevant, category, gate_answers, score_model, score_version, tier, points, rationale, evidence, decided_at, score_pending)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (kind, ref) DO UPDATE SET
         score_model = EXCLUDED.score_model, score_version = EXCLUDED.score_version, tier = EXCLUDED.tier, points = EXCLUDED.points,
-        rationale = EXCLUDED.rationale, score_pending = false, decided_at = EXCLUDED.decided_at
+        rationale = EXCLUDED.rationale, score_pending = false, decided_at = EXCLUDED.decided_at, evidence = EXCLUDED.evidence
         WHERE verdicts.score_pending AND NOT EXCLUDED.score_pending`,
     [v.kind, v.ref, v.gateModel, v.gateVersion, v.relevant, v.category, JSON.stringify(v.gateAnswers), v.scoreModel, v.scoreVersion, v.tier, v.points, v.rationale, JSON.stringify(evidence), this.now(), v.scorePending ?? false]);
     return this.getVerdict(v.kind, v.ref);

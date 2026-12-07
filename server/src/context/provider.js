@@ -83,6 +83,42 @@ export function defaultArgs(schema) {
   return key ? { [key]: '{{query}}' } : {};
 }
 
+// A memory server's answer (GBrain's: JSON with hits of { title, type, effective_date, chunk_text, score }, often
+// JSON inside a JSON string) as short readable lines: "- Luc Boudreau (person, 2026-10-21): Granite representative ...".
+// Metadata is dropped, each hit is clipped and weak hits go last. Anything that is not such JSON passes through.
+const HIT_TEXT = ['chunk_text', 'text', 'content', 'summary', 'snippet', 'body'];
+export function readableMemory(text, { perHit = 700, maxHits = 8 } = {}) {
+  const hits = [];
+  const walk = (v, depth = 0) => {
+    if (depth > 6 || v == null) return;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      if ((t.startsWith('[') || t.startsWith('{')) && t.length > 2) { try { walk(JSON.parse(t), depth + 1); return; } catch { /* plain text */ } }
+      return;
+    }
+    if (Array.isArray(v)) { for (const x of v) walk(x, depth + 1); return; }
+    if (typeof v === 'object') {
+      if (typeof v.fact === 'string' && v.fact.trim()) {
+        // a recalled fact: { fact, kind, valid_from, confidence }
+        hits.push({ title: v.entity_slug ?? 'Fact', type: v.kind ?? null, date: String(v.valid_from ?? v.created_at ?? '').slice(0, 10) || null, score: Number(v.confidence) || 0, text: v.fact });
+        return;
+      }
+      const body = HIT_TEXT.map((k) => v[k]).find((x) => typeof x === 'string' && x.trim());
+      if (body && (v.title || v.slug || v.name)) {
+        hits.push({ title: String(v.title ?? v.name ?? v.slug), type: v.type ?? null, date: v.effective_date ?? v.date ?? null, score: Number(v.score) || 0, text: body });
+        return;
+      }
+      for (const x of Object.values(v)) walk(x, depth + 1);
+    }
+  };
+  walk(text);
+  if (!hits.length) return clip(String(text ?? ''), perHit * maxHits);
+  const seen = new Set();
+  return hits.sort((a, b) => b.score - a.score).filter((h) => { const k = `${h.title}|${h.text.slice(0, 80)}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .slice(0, maxHits)
+    .map((h) => `- ${h.title}${h.type || h.date ? ` (${[h.type, h.date].filter(Boolean).join(', ')})` : ''}: ${clip(h.text.replace(/\s+/g, ' ').trim(), perHit)}`).join('\n');
+}
+
 const withDeadline = (promise, ms) => {
   let timer;
   return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('deadline'), { name: 'TimeoutError' })), ms); })]).finally(() => clearTimeout(timer));
@@ -152,7 +188,33 @@ export function createContextProvider({ db, keys, fetch = globalThis.fetch, log 
     return value;
   }
 
-  async function forEvent(event, { budgetChars } = {}) {
+  // The memory tools the judge may call itself (relevance.js): every tool an admin allowed on an MCP source, with its
+  // input schema. call(name, args) -> readable text ('' when the source failed). Names are unique across sources.
+  async function tools() {
+    let s;
+    try { s = await load(); } catch (error) { log('context_failed', { stage: 'load', error: describeError(error) }); return []; }
+    const out = [];
+    for (const source of s.mcp) {
+      for (const t of source.config.tools.slice(0, MCP_TOOLS_PER_SOURCE)) {
+        if (out.some((x) => x.name === t.name)) continue;
+        const entry = source.config.catalog?.find((c) => c.name === t.name);
+        out.push({ name: t.name, source, description: clip(`${entry?.description ?? t.name} (from ${source.name})`, 900),
+          parameters: entry?.inputSchema && typeof entry.inputSchema === 'object' ? entry.inputSchema : { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } });
+      }
+    }
+    return out;
+  }
+  async function callTool(name, args) {
+    const list = await tools();
+    const tool = list.find((t) => t.name === name);
+    if (!tool) return `Unknown tool ${name}.`;
+    const settings = await readSettings(db).catch(() => ({}));
+    const text = await callMcp(tool.source, name, args && typeof args === 'object' ? args : {}, settings['context.mcpTimeoutMs'] ?? 8000);
+    return text ? readableMemory(text) : 'No results (or the memory server did not answer).';
+  }
+
+  // mcp: false leaves the MCP sources out (the judge searches them itself through tools()).
+  async function forEvent(event, { budgetChars, mcp = true } = {}) {
     const out = emptyContext();
     let s;
     let settings = {};
@@ -176,11 +238,11 @@ export function createContextProvider({ db, keys, fetch = globalThis.fetch, log 
         query: query.slice(0, 8).join(' '), party: matched[0]?.name ?? (typeof event?.counterparty === 'string' ? event.counterparty : ''),
         domain: matched[0]?.domain ?? eventDomains(event ?? {})[0] ?? '', title: typeof event?.title === 'string' ? event.title : '', kind: typeof event?.kind === 'string' ? event.kind : '',
       };
-      const mcpCalls = s.mcp.flatMap((source) => source.config.tools.slice(0, MCP_TOOLS_PER_SOURCE).map((t) => {
+      const mcpCalls = (mcp ? s.mcp : []).flatMap((source) => source.config.tools.slice(0, MCP_TOOLS_PER_SOURCE).map((t) => {
         const schema = source.config.catalog?.find((c) => c.name === t.name)?.inputSchema;
         const args = fillArgs(t.args ?? defaultArgs(schema), vars);
         if (Object.values(args).some((v) => v === '') && !vars.query) return null;
-        return { source, tool: t.name, promise: callMcp(source, t.name, args, timeoutMs) };
+        return { source, tool: t.name, promise: callMcp(source, t.name, args, timeoutMs).then((text) => (text ? readableMemory(text) : text)) };
       })).filter(Boolean);
 
       const sections = [];
@@ -293,7 +355,7 @@ export function createContextProvider({ db, keys, fetch = globalThis.fetch, log 
     }
   }
 
-  return { forEvent };
+  return { forEvent, tools, callTool };
 }
 
 // For the engine's judge (engine/relevance.js lookUp): async (event) => { customers, memory, text } | null, the shape
@@ -308,7 +370,20 @@ export function engineContext(provider, options = {}) {
 
 // What the engine's evaluator takes (engine/relevance.js createEvaluator): `context` for its per-party lookup and
 // `contextText` for the prompts' {{context}} variable, from one provider. Neither throws.
+// With memory tools (MCP sources the admin allowed tools on), the judge searches them itself: the prompts' context and
+// the per-party lookups leave MCP out, and `tools` offers them (relevance.js). Without, MCP is queried up front as before.
 export function judgeContext({ db, keys, fetch = globalThis.fetch, log = () => {} }) {
   const provider = createContextProvider({ db, keys, fetch, log });
-  return { provider, context: engineContext(provider), contextText: async (event) => (await provider.forEvent(event)).companyContext };
+  let listed = null;
+  const memoryTools = async () => (listed ??= provider.tools().finally(() => setTimeout(() => { listed = null; }, 60_000).unref?.()));
+  const mcp = async () => !(await memoryTools()).length;
+  return {
+    provider,
+    context: async (event) => engineContext(provider, { mcp: await mcp() })(event),
+    contextText: async (event) => (await provider.forEvent(event, { mcp: await mcp() })).companyContext,
+    tools: {
+      list: async () => (await memoryTools()).map(({ name, description, parameters }) => ({ name, description, parameters })),
+      call: (name, args) => provider.callTool(name, args),
+    },
+  };
 }

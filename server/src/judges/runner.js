@@ -36,7 +36,8 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
   }
 
   // One call with explicit provider and model, recorded under role.
-  async function call({ role, provider, model, effort, prompt, schema, schemaName = 'answer', baseUrl }) {
+  // tools / onToolCall / maxToolCalls: lookups the model may make before it answers (providers' tool loops).
+  async function call({ role, provider, model, effort, prompt, schema, schemaName = 'answer', baseUrl, tools = null, onToolCall = null, maxToolCalls = 3 }) {
     const impl = PROVIDERS[provider];
     if (!impl) throw aiError.notConfigured(`Unknown AI provider ${provider}`);
     const started = Date.now();
@@ -50,7 +51,7 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
       let output;
       for (let attempt = 0; ; attempt++) {
         try {
-          const result = await impl.complete({ apiKey: key, baseUrl, model, prompt, schema, schemaName, effort, fetch, sleep, retries, timeoutMs });
+          const result = await impl.complete({ apiKey: key, baseUrl, model, prompt, schema, schemaName, effort, fetch, sleep, retries, timeoutMs, tools, onToolCall, maxToolCalls });
           add(result.usage);
           const problem = checkSchema(schema, result.output);
           if (problem) throw aiError.invalidOutput(impl.label, problem);
@@ -81,7 +82,7 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
     return Object.fromEntries(ROLES.map((role) => [role, roleConfig(values, role)]));
   }
 
-  async function run({ role, prompt, schema, schemaName = 'answer', effort = null }) {
+  async function run({ role, prompt, schema, schemaName = 'answer', effort = null, tools = null, onToolCall = null, maxToolCalls = 3 }) {
     if (!ROLES.includes(role)) throw new TypeError(`role must be one of ${ROLES.join(', ')}`);
     if (typeof prompt !== 'string' || !prompt) throw new TypeError('prompt must be a non-empty string');
     if (!schema || typeof schema !== 'object') throw new TypeError('schema must be a JSON Schema object');
@@ -89,7 +90,7 @@ export function createRunner({ db, keys, fetch = globalThis.fetch, log = () => {
     const cfg = roleConfig(values, role);
     return slots.withSlot(role, cfg.concurrency, () => call({
       role, provider: cfg.provider, model: cfg.model, effort: effort ?? cfg.effort, prompt, schema, schemaName,
-      baseUrl: values[`ai.${cfg.provider}.baseUrl`],
+      baseUrl: values[`ai.${cfg.provider}.baseUrl`], tools, onToolCall, maxToolCalls,
     }));
   }
 

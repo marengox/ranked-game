@@ -37,11 +37,18 @@ export function classify(status, data, retryAfterMs) {
   return { error: aiError.badRequest(label, status, [code.slice(0, 80), param && `param ${param}`].filter(Boolean).join(', ')) };
 }
 
-export function buildRequest({ model, prompt, schema, schemaName, effort, maxOutputTokens = null }) {
+// tools: [{ name, description, parameters }] the model may call before it answers (function tools); input: the
+// conversation so far when it is a list (a tool loop), else the prompt.
+export function buildRequest({ model, prompt, schema, schemaName, effort, maxOutputTokens = null, tools = null, input = null, toolChoice = null }) {
   const effortValue = reasoningEffort(model, effort);
   return {
     model,
-    input: prompt,
+    input: input ?? prompt,
+    ...(tools?.length ? {
+      tools: tools.map((t) => ({ type: 'function', name: t.name, description: t.description ?? '', parameters: t.parameters ?? { type: 'object', properties: {} }, strict: false })),
+      tool_choice: toolChoice ?? 'auto',
+      include: ['reasoning.encrypted_content'],
+    } : {}),
     store: false,
     text: { format: { type: 'json_schema', name: schemaName, schema, strict: isStrict(schema) } },
     ...(effortValue ? { reasoning: { effort: effortValue } } : {}),
@@ -67,13 +74,36 @@ export function parseResponse(data) {
   }
 }
 
-export async function complete({ apiKey, baseUrl = 'https://api.openai.com/v1', fetch, sleep, retries, timeoutMs, ...request }) {
-  const data = await postJson({
+// With tools and onToolCall(name, args) -> text: the model may call tools, at most maxToolCalls in all; each round's
+// output goes back with the results, and once the calls are spent it must answer.
+export async function complete({ apiKey, baseUrl = 'https://api.openai.com/v1', fetch, sleep, retries, timeoutMs, tools = null, onToolCall = null, maxToolCalls = 3, ...request }) {
+  const post = (body) => postJson({
     provider: label,
     url: `${baseUrl.replace(/\/+$/, '')}/responses`,
     headers: { Authorization: `Bearer ${apiKey}` },
-    body: buildRequest(request),
+    body,
     fetch, sleep, retries, timeoutMs, classify,
   });
-  return parseResponse(data);
+  if (!tools?.length || !onToolCall) return parseResponse(await post(buildRequest(request)));
+  const usage = { inputTokens: 0, outputTokens: 0 };
+  const input = [{ role: 'user', content: request.prompt }];
+  let used = 0;
+  for (let round = 0; round <= maxToolCalls + 1; round++) {
+    const done = used >= maxToolCalls;
+    const data = await post(buildRequest({ ...request, tools, input, toolChoice: done ? 'none' : 'auto' }));
+    usage.inputTokens += data.usage?.input_tokens ?? 0; usage.outputTokens += data.usage?.output_tokens ?? 0;
+    const calls = (data.output ?? []).filter((item) => item?.type === 'function_call');
+    if (!calls.length || done) {
+      try { const r = parseResponse(data); return { output: r.output, usage }; } catch (error) { throw Object.assign(error, { usage }); }
+    }
+    input.push(...(data.output ?? []));
+    for (const call of calls) {
+      let args = {};
+      try { args = JSON.parse(call.arguments || '{}'); } catch { /* the tool gets none */ }
+      const output = used < maxToolCalls ? await onToolCall(call.name, args) : 'No more lookups: answer now.';
+      used += 1;
+      input.push({ type: 'function_call_output', call_id: call.call_id, output: String(output ?? '') });
+    }
+  }
+  throw Object.assign(aiError.invalidOutput(label, 'the model kept calling tools'), { usage });
 }
