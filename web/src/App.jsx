@@ -23,6 +23,7 @@ import Players from './pages/admin/Players.jsx';
 import Seasons from './pages/admin/Seasons.jsx';
 import Rules from './pages/admin/Rules.jsx';
 import Events from './pages/admin/Events.jsx';
+import Logs from './pages/admin/Logs.jsx';
 import System from './pages/admin/System.jsx';
 
 function Home() {
@@ -76,6 +77,7 @@ export default function App() {
         <Route path="seasons" element={<Seasons />} />
         <Route path="rules" element={<Rules />} />
         <Route path="events" element={<Events />} />
+        <Route path="logs" element={<Logs />} />
         <Route path="ai" element={<AI />} />
         <Route path="prompts" element={<Prompts />} />
         <Route path="connectors" element={<Connectors />} />

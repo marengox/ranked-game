@@ -14,6 +14,7 @@ const NAV = [
   { to: '/admin/seasons', label: 'Seasons & goals' },
   { to: '/admin/rules', label: 'Rules' },
   { to: '/admin/events', label: 'Events' },
+  { to: '/admin/logs', label: 'Logs' },
   { to: '/admin/ai', label: 'AI providers' },
   { to: '/admin/prompts', label: 'Prompts' },
   { to: '/admin/context', label: 'Judge context' },

@@ -153,14 +153,15 @@ export function createEvaluator({ runner, prompts, company = 'the company', effo
       const result = await stage('gate', () => callRole(runner, { role: 'gate', ...gateCompletion(request) }));
       const answers = gateAnswers(result.output, request);
       const gate = mapGateAnswers(answers, event.kind, threshold);
+      // The gate's own one-sentence reason: kept on a rejection too, so an admin can see why (admin/logs.js).
+      const gateReason = typeof result.output?.reason === 'string' && result.output.reason.trim() ? result.output.reason.trim().slice(0, 1000) : null;
       const shape = buildGateRequest({ kind: event.kind, source: event.source, stage: event.stage }, { promptText: gatePrompt.text, company }).questions;
       verdict = { kind: event.kind, ref: event.ref, gateModel: result.model, ...(gateEvent.parties ? { parties: gateEvent.parties } : {}), ...(gateEvent.companyContext ? { companyContext: gateEvent.companyContext } : {}), gateVersion: hash(JSON.stringify(shape)), ...gate, gateAnswers: answers,
-        scoreModel: null, scoreVersion: null, tier: 'none', points: 0, rationale: gate.relevant ? 'Waiting for impact score.' : `Not relevant to ${company}.`, scorePending: gate.relevant };
+        scoreModel: null, scoreVersion: null, tier: 'none', points: 0, rationale: gate.relevant ? 'Waiting for impact score.' : `Not relevant to ${company}.${gateReason ? ` ${gateReason}` : ''}`, scorePending: gate.relevant };
       // A classified pipeline stage is final: tier and points stay none and 0 on the verdict, the ledger carries the
       // table's points.
       if (classifyOnly(event)) {
-        const reason = typeof result.output?.reason === 'string' && result.output.reason.trim() ? result.output.reason.trim() : null;
-        verdict = { ...verdict, scorePending: false, ...(gate.relevant ? { rationale: reason ?? 'A valid stage.' } : {}) };
+        verdict = { ...verdict, scorePending: false, ...(gate.relevant ? { rationale: gateReason ?? 'A valid stage.' } : {}) };
       }
       await stage('gate_commit',() => onGate(verdict));
     }

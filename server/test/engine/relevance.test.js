@@ -100,7 +100,7 @@ test('irrelevant evidence is never sent to scorer', async () => {
   const runner = fakeRunner({ gate: () => ({ category: 'not_relevant', category_probability: 1, real_probability: 1, reason: 'no' }) });
   const verdict = await createEvaluator({ runner, prompts, company: 'Northwind Labs' }).evaluate({ kind: 'outreach', ref: 'fake' });
   assert.equal(runner.calls.length, 1); assert.equal(verdict.points, 0); assert.equal(verdict.relevant, false);
-  assert.equal(verdict.rationale, 'Not relevant to Northwind Labs.');
+  assert.equal(verdict.rationale, 'Not relevant to Northwind Labs. no', 'the gate\'s own reason is kept');
 });
 
 test('board events expose tier metadata without truncating a free-mail prospect', () => {

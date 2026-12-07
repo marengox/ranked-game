@@ -75,7 +75,9 @@ export function ToastProvider({ children }) {
 // Loads a GET endpoint; reload() refetches; set() replaces the data after a write.
 export function useResource(path) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
+  // path null: nothing to load (a view that only sometimes needs the server).
   const load = useCallback(async () => {
+    if (!path) { setState({ data: null, error: null, loading: false }); return; }
     setState((s) => ({ ...s, loading: true }));
     try {
       setState({ data: await api(path), error: null, loading: false });
