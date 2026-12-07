@@ -68,7 +68,10 @@ test('without a launch day set, 1.0 launches at the first game day after the eng
 test('a PR judged late lands on the game day it is judged, and the closed day it merged on stays as it was', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-17T12:00:00Z');
   const before = await player(store, clock.at, 'cleo');
-  await store.upsertPr(merged(1, '2026-11-12T20:00:00Z')); // Thu 12:00 Pacific
+  const judgedAt = clock.at;
+  clock.at = new Date('2026-11-12T20:00:05Z');
+  await store.upsertPr(merged(1, '2026-11-12T20:00:00Z')); // Thu 12:00 Pacific, seen as it merged
+  clock.at = judgedAt;
   await store.applyRuling('northwind/bundle', 1, ruling('M')); // judged on Tuesday 04:00 Pacific
   const cleo = await player(store, clock.at, 'cleo');
   assert.deepEqual(cleo.days.find((d) => d.day === '2026-11-12'), before.days.find((d) => d.day === '2026-11-12'));
@@ -194,4 +197,15 @@ test('the board lists a teammates\' progress line right before the event it prec
   const listed = recentEvents(events);
   assert.deepEqual(listed.map((e) => [e.kind, e.title ?? null, e.lp]), [['pr', null, 0.5], ['teammates', "Teammates' progress", -0.44], ['pr', null, 2.1]]);
   assert.ok(!JSON.stringify(listed).includes('points'));
+});
+
+test('a PR first seen after its merge day closed counts on its merge day', async (t) => {
+  const { store, clock } = await testStore(t, '2026-11-17T12:00:00Z');
+  // a login set late: the PR from Thursday is only read on Tuesday
+  await store.upsertPr(merged(1, '2026-11-12T20:00:00Z'));
+  await store.applyRuling('northwind/bundle', 1, ruling('M'));
+  const cleo = await player(store, clock.at, 'cleo');
+  assert.equal(cleo.events[0].at, '2026-11-12T20:00:00.000Z');
+  assert.ok(cleo.days.find((d) => d.day === '2026-11-12').gain > 0);
+  assert.equal((await store.ledgerRows())[0].history, true);
 });

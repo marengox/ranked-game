@@ -5,7 +5,10 @@ import * as events from './event-index.js';
 import { partyLabel } from './parties.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
-import { dayOf, ledgerWeek, readAsHistory, seasonOf, seasonWeeks, weekOf } from './weeks.js';
+import { closeInstant, dayOf, ledgerWeek, readAsHistory, seasonOf, seasonWeeks, weekOf } from './weeks.js';
+
+// A PR first stored after its merge day closed counts on its own day (migration 103): nobody could have scored it live.
+export const seenLate = (mergedAt, firstSeenAt) => Boolean(firstSeenAt) && new Date(firstSeenAt).getTime() > closeInstant(dayOf(mergedAt)).getTime();
 
 export const fail = (status, message) => Object.assign(new Error(message), { status });
 const PR_COLUMNS = `commits, branch, work_kind, repo, number, player, author_login, title, url, merged_at, is_revert, reverts, size, judge_size, summary, reason, prompt_version, model, judged_at, judge_attempts, judge_error, override_by, override_reason, override_at, ship_claimed_by, ship_claimed_at, ship_confirmed_by, ship_confirmed_at, reverted_by, reverted_at`;
@@ -154,12 +157,12 @@ export class Store {
   async upsertPr(pr) {
     const workKind = pr.workKind ?? (pr.commits ? 'direct_group' : 'pr');
     await this.query(
-      `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, is_revert, reverts, commits, branch, work_kind)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, is_revert, reverts, commits, branch, work_kind, first_seen_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT (repo, number) DO UPDATE SET title = EXCLUDED.title,
          branch = COALESCE(prs.branch, EXCLUDED.branch),
          work_kind = COALESCE(prs.work_kind, EXCLUDED.work_kind)`,
-      [pr.repo, pr.number, pr.player, pr.author, pr.title, pr.url, pr.mergedAt, pr.isRevert, pr.reverts, pr.commits ?? null, pr.branch ?? null, workKind]);
+      [pr.repo, pr.number, pr.player, pr.author, pr.title, pr.url, pr.mergedAt, pr.isRevert, pr.reverts, pr.commits ?? null, pr.branch ?? null, workKind, this.now()]);
   }
   // The commits (of those given) an item already holds, so a re-read push is never grouped twice.
   async groupedShas(shas) {
@@ -207,10 +210,10 @@ export class Store {
     return this.tx(async (db) => {
       const { rows } = await db.query(
         `UPDATE prs SET size = $3, judge_size = $3, summary = $4, reason = $5, prompt_version = $6, model = $7, judged_at = $8, judge_error = NULL
-         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, merged_at`,
+         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, merged_at, first_seen_at`,
         [repo, number, ruling.size, ruling.summary, ruling.reason, ruling.promptVersion, ruling.model, db.now()]);
       if (!rows.length) return false;
-      await db.award({ player: rows[0].player, eventAt: rows[0].merged_at, points: ruling.points ?? sizePoints(ruling.size), kind: 'pr', ref: `${repo}#${number}` });
+      await db.award({ player: rows[0].player, eventAt: rows[0].merged_at, points: ruling.points ?? sizePoints(ruling.size), kind: 'pr', ref: `${repo}#${number}`, history: seenLate(rows[0].merged_at, rows[0].first_seen_at) });
       return true;
     });
   }
@@ -221,7 +224,7 @@ export class Store {
       const at = db.now();
       const { rows } = await db.query(
         `UPDATE prs SET size = 'none', judge_size = 'none', work_kind = COALESCE(work_kind, 'direct_group'), summary = $3, prompt_version = $4, model = $5, judged_at = $6, judge_error = NULL
-         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, author_login, url, merged_at, branch`,
+         WHERE repo = $1 AND number = $2 AND size IS NULL AND reverted_at IS NULL AND NOT is_revert RETURNING player, author_login, url, merged_at, branch, first_seen_at`,
         [repo, number, `Split into ${features.length}`, promptVersion, model, at]);
       if (!rows.length) return false;
       const group = rows[0];
@@ -229,10 +232,10 @@ export class Store {
         const child = childNumber(number, i);
         const url = feature.commits.length === 1 ? `https://github.com/${repo}/commit/${feature.commits[0]}` : group.url;
         await db.query(
-          `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, commits, branch, work_kind, size, judge_size, summary, reason, prompt_version, model, judged_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'direct_feature', $10, $10, $11, $12, $13, $14, $15) ON CONFLICT (repo, number) DO NOTHING`,
-          [repo, child, group.player, group.author_login, feature.title, url, group.merged_at, feature.commits, group.branch ?? null, feature.size, feature.summary, feature.reason, promptVersion, model, at]);
-        await db.award({ player: group.player, eventAt: group.merged_at, points: feature.points ?? sizePoints(feature.size), kind: 'pr', ref: `${repo}#${child}` });
+          `INSERT INTO prs (repo, number, player, author_login, title, url, merged_at, commits, branch, work_kind, size, judge_size, summary, reason, prompt_version, model, judged_at, first_seen_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'direct_feature', $10, $10, $11, $12, $13, $14, $15, $16) ON CONFLICT (repo, number) DO NOTHING`,
+          [repo, child, group.player, group.author_login, feature.title, url, group.merged_at, feature.commits, group.branch ?? null, feature.size, feature.summary, feature.reason, promptVersion, model, at, group.first_seen_at]);
+        await db.award({ player: group.player, eventAt: group.merged_at, points: feature.points ?? sizePoints(feature.size), kind: 'pr', ref: `${repo}#${child}`, history: seenLate(group.merged_at, group.first_seen_at) });
       }
       return true;
     });

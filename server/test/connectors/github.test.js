@@ -425,14 +425,15 @@ test('end-to-end: integration branch fold-ins score independently of main, skip 
   await handlers.github({});
   await handlers.direct({});
 
-  // Main direct commits (3 pts), the integration branch fold-ins (3 pts), and late-judged sub-PR #461 (8 pts)
-  // all land in open week 2026-11-20 without key collision or double-counting.
+  // Main direct commits (3 pts) and the integration branch fold-ins (3 pts) land in open week 2026-11-20 without key
+  // collision or double-counting; sub-PR #461, merged the week before and first read now, counts in its own week.
   const scores = await store.weeklyScores();
   const ben20 = scores.find((s) => s.player === 'ben' && s.week === '2026-11-20');
-  assert.equal(ben20.score, 14);
+  assert.equal(ben20.score, 6);
+  assert.equal(scores.find((s) => s.player === 'ben' && s.week === '2026-11-13').score, 8);
 
   const { items } = await readPlayerWeek(store, 'ben', '2026-11-20');
-  assert.equal(items.filter((i) => i.kind === 'pr').length, 3);
+  assert.equal(items.filter((i) => i.kind === 'pr').length, 2);
 
   // Now simulate the integration PR merging into main: webhook ingestion marks it as integration_pr (none, 0 pts), so cleo does not double-score.
   pr306Merged = true;
