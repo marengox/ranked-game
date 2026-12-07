@@ -4,7 +4,7 @@
 import { revertTarget, revertedSha } from './client.js';
 import { PLAYERS } from '../../engine/rules.js';
 import { directNumber } from '../../engine/store.js';
-import { closeInstant, addWeeks, firstScoredClose, workDay, workDayComplete } from '../../engine/weeks.js';
+import { closeInstant, addWeeks, firstScoredClose, workDay } from '../../engine/weeks.js';
 
 const OVERLAP_DAYS = 2;
 const DAY_MS = 86_400_000;
@@ -54,15 +54,17 @@ export function playerOfCommit(commit, logins) {
   return PLAYERS.find((p) => p.email === email)?.id ?? null;
 }
 
-// Pure: commits with no PR → one item per person, per repo, per finished day (and branch when non-default).
-export function groupDirectCommits(commits, logins, now, { branch = null } = {}) {
+// Pure: commits with no PR → one item per push: the new commits (not in `seen`, the shas an earlier item already
+// holds) of one person, in one repo (and branch when non-default), on one work day. Nothing waits for the day to end:
+// a push scores as soon as it is read, and a later push the same day is an item of its own. The item's number comes
+// from its first commit, so reading the same push again lands on the same row.
+export function groupDirectCommits(commits, logins, now, { branch = null, seen = new Set() } = {}) {
   const groups = new Map();
   for (const commit of commits) {
-    if (commit.bot) continue;
+    if (commit.bot || seen.has(commit.sha)) continue;
     const player = playerOfCommit(commit, logins);
     if (!player) continue;
     const { day, week } = workDay(commit.at);
-    if (!workDayComplete({ day, week }, now)) continue;
     const commitBranch = commit.branch ?? branch ?? null;
     const key = `${commit.repo}|${commitBranch ?? ''}|${player}|${day}|${week}`;
     const group = groups.get(key) ?? { repo: commit.repo, branch: commitBranch, player, day, week, commits: [] };
@@ -76,7 +78,7 @@ export function groupDirectCommits(commits, logins, now, { branch = null } = {})
     const where = g.branch ? `${name} (${g.branch})` : name;
     return {
       repo: g.repo,
-      number: directNumber(g.repo, g.player, g.day, g.week, g.branch ?? null),
+      number: directNumber(g.repo, g.player, g.day, g.week, g.branch ?? null, ordered[0].sha),
       branch: g.branch,
       day: g.day,
       week: g.week,
@@ -239,7 +241,8 @@ export function createGitHubIntake({ store, github, org, logins, integrationPrs 
         candidates.push(commit);
       }
     }
-    const groups = groupDirectCommits(candidates, logins, now(), { branch });
+    const seen = store.groupedShas ? await store.groupedShas(candidates.map((c) => c.sha)) : new Set();
+    const groups = groupDirectCommits(candidates, logins, now(), { branch, seen });
     for (const group of groups) {
       if (store.upsertDirectGroup) await store.upsertDirectGroup(group);
       else await store.upsertPr({ ...group, workKind: 'direct_group' });

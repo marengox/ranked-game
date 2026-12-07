@@ -12,8 +12,10 @@ const PR_COLUMNS = `commits, branch, work_kind, repo, number, player, author_log
 
 // A direct-commit group has no PR number, so it gets a stable negative one from its identity.
 // Default branch omits the branch segment to stay identical to legacy main direct-commit keys.
-export function directNumber(repo, player, day, week, branch = null) {
-  const key = branch ? `${repo}|${branch}|${player}|${day}|${week}` : `${repo}|${player}|${day}|${week}`;
+// batch: the first commit of a push (one item per push); without it, the item of a whole day (rows stored before
+// pushes scored at once keep those numbers).
+export function directNumber(repo, player, day, week, branch = null, batch = null) {
+  const key = `${branch ? `${repo}|${branch}|${player}|${day}|${week}` : `${repo}|${player}|${day}|${week}`}${batch ? `|${batch}` : ''}`;
   return -parseInt(createHash('sha256').update(key).digest('hex').slice(0, 7), 16) - 1;
 }
 // One feature of a group, numbered from the group so a re-run lands on the same row.
@@ -159,8 +161,13 @@ export class Store {
          work_kind = COALESCE(prs.work_kind, EXCLUDED.work_kind)`,
       [pr.repo, pr.number, pr.player, pr.author, pr.title, pr.url, pr.mergedAt, pr.isRevert, pr.reverts, pr.commits ?? null, pr.branch ?? null, workKind]);
   }
-  async upsertDirectGroup({ repo, branch = null, player, author, title, url, mergedAt, day, week, commits }) {
-    const number = directNumber(repo, player, day, week, branch);
+  // The commits (of those given) an item already holds, so a re-read push is never grouped twice.
+  async groupedShas(shas) {
+    if (!shas.length) return new Set();
+    return new Set((await this.query('SELECT DISTINCT s FROM prs, unnest(commits) AS s WHERE commits && $1::text[] AND s = ANY($1::text[])', [shas])).rows.map((r) => r.s));
+  }
+  async upsertDirectGroup({ repo, branch = null, player, author, title, url, mergedAt, day, week, commits, number: given = null }) {
+    const number = given ?? directNumber(repo, player, day, week, branch);
     await this.upsertPr({ repo, number, player, author, title, url, mergedAt, isRevert: false, reverts: null, commits, branch, workKind: 'direct_group' });
     return number;
   }

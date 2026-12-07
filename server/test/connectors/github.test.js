@@ -104,15 +104,15 @@ test('only a merged same-repo revert with matching commit and inverse changes de
   assert.equal(await score(), 0);
 });
 
-test('direct commits group per person, per repo, per finished Pacific day', () => {
+test('direct commits group per push: per person, per repo, per day, scored at once', () => {
   const groups = groupDirectCommits([
     commit('a', '2026-11-03T18:00:00Z'), commit('b', '2026-11-03T20:00:00Z'),
     commit('c', '2026-11-03T20:00:00Z', { author: 'benb' }),
     commit('d', '2026-11-03T20:00:00Z', { repo: 'o/other' }),
     commit('e', '2026-11-04T20:00:00Z'),
   ], LOGINS, '2026-11-04T23:00:00Z');
-  assert.equal(groups.length, 3);
-  const cleo = groups.find((g) => g.player === 'cleo' && g.repo === 'o/claw');
+  assert.equal(groups.length, 4, 'the running day is not held back');
+  const cleo = groups.find((g) => g.player === 'cleo' && g.repo === 'o/claw' && g.day === '2026-11-03');
   assert.deepEqual(cleo.commits, ['a', 'b']);
   assert.equal(cleo.title, '2 direct commits to claw, 2026-11-03');
   assert.equal(cleo.mergedAt, '2026-11-03T20:00:00Z');
@@ -120,19 +120,27 @@ test('direct commits group per person, per repo, per finished Pacific day', () =
   assert.equal(groups.find((g) => g.repo === 'o/other').title, 'feat: d');
 });
 
-test('a day still running waits, and Pacific time decides the day', () => {
-  assert.equal(groupDirectCommits([commit('a', '2026-11-04T20:00:00Z')], LOGINS, '2026-11-04T23:00:00Z').length, 0);
-  assert.equal(groupDirectCommits([commit('a', '2026-11-04T20:00:00Z')], LOGINS, '2026-11-05T09:00:00Z').length, 1);
+test('a later push the same day is an item of its own, and a push read again keeps its number', () => {
+  const first = groupDirectCommits([commit('a', '2026-11-04T18:00:00Z'), commit('b', '2026-11-04T18:05:00Z')], LOGINS, '2026-11-04T18:06:00Z');
+  assert.equal(first.length, 1);
+  // the next scan lists the earlier push again (overlap) and a new one: only the new commits make an item
+  const second = groupDirectCommits([commit('a', '2026-11-04T18:00:00Z'), commit('b', '2026-11-04T18:05:00Z'), commit('c', '2026-11-04T20:00:00Z')],
+    LOGINS, '2026-11-04T20:01:00Z', { seen: new Set(['a', 'b']) });
+  assert.deepEqual(second.map((g) => g.commits), [['c']]);
+  assert.notEqual(second[0].number, first[0].number);
+  // the same push read again is the same row
+  assert.equal(groupDirectCommits([commit('a', '2026-11-04T18:00:00Z'), commit('b', '2026-11-04T18:05:00Z')], LOGINS, '2026-11-05T09:00:00Z')[0].number, first[0].number);
   const lateNight = groupDirectCommits([commit('a', '2026-11-04T07:00:00Z'), commit('b', '2026-11-04T09:00:00Z')], LOGINS, '2026-11-06T09:00:00Z');
-  assert.equal(lateNight.length, 2);
+  assert.equal(lateNight.length, 2, 'Pacific time decides the day');
 });
 
 test('Friday splits at the close, and the part before it counts that week', () => {
   const before = commit('a', '2026-11-13T23:00:00Z'), after = commit('b', '2026-11-14T01:00:00Z');
   assert.equal(groupDirectCommits([before], LOGINS, '2026-11-14T00:30:00Z').length, 1);
-  assert.equal(groupDirectCommits([after], LOGINS, '2026-11-14T02:00:00Z').length, 0);
+  assert.equal(groupDirectCommits([after], LOGINS, '2026-11-14T02:00:00Z').length, 1);
   const groups = groupDirectCommits([before, after], LOGINS, '2026-11-15T12:00:00Z');
   assert.equal(groups.length, 2);
+  assert.notEqual(groups[0].week, groups[1].week);
 });
 
 test('bots and other people are ignored', () => {
