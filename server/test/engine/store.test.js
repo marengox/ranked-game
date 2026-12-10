@@ -209,13 +209,13 @@ test('the board: closed weeks score from the very first week, the open week only
   assert.equal(cleo.days.at(-1).day, '2026-11-16');
   assert.equal(cleo.days.at(-1).open, true);
   assert.equal(cleo.today.day, '2026-11-16');
-  assert.equal(cleo.days.find((d) => d.day === '2026-11-12').gain, 1.3); // an L PR with the rest of the team on 0: two duels won by 8, 10.4 × ln(1 + 8 ÷ 60)
+  assert.equal(cleo.days.find((d) => d.day === '2026-11-12').gain, 22.49); // an L PR with the rest of the team on 0: two duels won by 8 (MMR-weighted after placement)
   assert.ok(cleo.days.every((d) => !('points' in d) && !('usual' in d) && !('r' in d)));
   assert.ok(cleo.rating > 0);
   // The recent events, newest first: what each paid, with the PR's title and size but no points.
   assert.deepEqual(cleo.events.slice(0, 2).map((e) => [e.kind, e.ref, e.title, e.size]), [['pr', 'northwind/bundle#11', 'PR 11', 'S'], ['pr', 'northwind/bundle#10', 'PR 10', 'L']]);
   assert.ok(cleo.events.every((e) => e.lp > 0 && !('points' in e)));
-  assert.equal(cleo.events.find((e) => e.ref === 'northwind/bundle#10').lp, 1.3);
+  assert.equal(cleo.events.find((e) => e.ref === 'northwind/bundle#10').lp, 22.49);
   const ada = board.players.find((p) => p.id === 'ada');
   assert.equal(ada.last.zero, true);
   assert.equal(ada.rating, 0);
@@ -237,9 +237,9 @@ test('a raid win pays all three in the hit week', async (t) => {
   await store.markGoalHit('2026-11-01', 'A goal', '2026-11-20');
   clock.at = new Date('2026-11-23T12:00:00Z');
   const board = await readBoard(store, clock.at);
-  for (const p of board.players) assert.equal(p.last.raid, 110);
-  for (const p of board.players) assert.equal(p.days.find((d) => d.day === '2026-11-20').raid, 110);
-  assert.equal(board.players[0].last.lp, 110);
+  for (const p of board.players) assert.equal(p.last.raid, 1600);
+  for (const p of board.players) assert.equal(p.days.find((d) => d.day === '2026-11-20').raid, 1600);
+  assert.equal(board.players[0].last.lp, 1600);
 });
 
 test('the agent summary names the week that closed, with highlights', async (t) => {

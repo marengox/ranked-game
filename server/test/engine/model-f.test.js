@@ -18,14 +18,14 @@ test('LP moves the moment an event is scored, and the board shows it as of the r
   assert.equal((await player(store, clock.at, 'cleo')).rating, 0);
   await rule(store, 1, '2026-11-17T17:00:00Z', 'L');
   const cleo = await player(store, clock.at, 'cleo');
-  assert.equal(r2(cleo.rating), 1.3); // 10.4 × ln(1 + 8 ÷ 60): an L, two duels won by 8 with ben and ada on 0
+  assert.equal(r2(cleo.rating), 22.53); // 180 × ln(1 + 8 ÷ 60): an L, two duels won by 8 with ben and ada on 0
   assert.equal(cleo.today.day, '2026-11-17');
   assert.equal(cleo.today.open, true);
-  assert.equal(cleo.today.gain, 1.3);
+  assert.equal(cleo.today.gain, 22.53);
   assert.equal(cleo.placing, true); // placement starts at a player's first event, even mid-season
   await rule(store, 2, '2026-11-17T17:30:00Z', 'L');
   // the second L: both duels now won by 16
-  assert.equal(r2((await player(store, clock.at, 'cleo')).rating), r2(10.4 * Math.log(1 + 16 / 60)));
+  assert.equal(r2((await player(store, clock.at, 'cleo')).rating), r2(180 * Math.log(1 + 16 / 60)));
 });
 
 test('the first days of a season are placement, and the board says so; the open day has no close line yet', async (t) => {
@@ -75,7 +75,7 @@ test('a PR judged late lands on the game day it is judged, and the closed day it
   await store.applyRuling('northwind/bundle', 1, ruling('M')); // judged on Tuesday 04:00 Pacific
   const cleo = await player(store, clock.at, 'cleo');
   assert.deepEqual(cleo.days.find((d) => d.day === '2026-11-12'), before.days.find((d) => d.day === '2026-11-12'));
-  assert.equal(cleo.days.find((d) => d.day === '2026-11-17').gain, 0.51); // 10.4 × ln(1 + 3 ÷ 60)
+  assert.equal(cleo.days.find((d) => d.day === '2026-11-17').gain, 8.78); // 180 × ln(1 + 3 ÷ 60)
   assert.equal(cleo.events[0].at, '2026-11-17T12:00:00.000Z');
   // within its own open day, a ruling keeps the merge time
   clock.at = new Date('2026-11-17T19:00:00Z');
@@ -93,11 +93,11 @@ test('the board carries each player\'s recent events, newest first, with no poin
   clock.at = new Date('2026-11-18T12:00:00Z');
   const board = await readBoard(store, clock.at);
   const cleo = board.players.find((p) => p.id === 'cleo'), ada = board.players.find((p) => p.id === 'ada');
-  assert.deepEqual(cleo.events.map((e) => [e.kind, e.ref, e.title, e.size, e.lp]), [['pr', 'northwind/bundle#2', 'PR 2', 'L', 1.3], ['pr', 'northwind/bundle#1', 'PR 1', 'S', 0.17]]); // each with both teammates on 0: 10.4 × ln(1 + 8 ÷ 60), 10.4 × ln(1 + 1 ÷ 60)
+  assert.deepEqual(cleo.events.map((e) => [e.kind, e.ref, e.title, e.size, e.lp]), [['pr', 'northwind/bundle#2', 'PR 2', 'L', 22.53], ['pr', 'northwind/bundle#1', 'PR 1', 'S', 2.98]]); // each with both teammates on 0: 180 × ln(1 + 8 ÷ 60), 180 × ln(1 + 1 ÷ 60)
   // ada's 5-point meeting lands after cleo's 8 that day: a duel lost to cleo by 3 (at half) and one won against ben by 5.
   // She is on 0 LP, so the meeting's line shows what it added (from a duel lost to cleo by 8) and teammates' progress
   // comes after it, taking her to where the one combined line put her.
-  const after = (10.4 * Math.log(1 + 5 / 60) - 0.5 * 10.4 * Math.log(1 + 3 / 60)) / 2, before = -0.5 * 10.4 * Math.log(1 + 8 / 60) / 2;
+  const after = (180 * Math.log(1 + 5 / 60) - 0.5 * 180 * Math.log(1 + 3 / 60)) / 2, before = -0.5 * 180 * Math.log(1 + 8 / 60) / 2;
   assert.deepEqual(ada.events.map((e) => [e.kind, e.title, e.stage, e.lp]), [['teammates', "Teammates' progress", undefined, r2(before)], ['outreach', 'acme.com', 'meeting', r2(after - before)]]);
   assert.ok(cleo.events.every((e, i, all) => !i || e.at <= all[i - 1].at));
   const payload = JSON.stringify(board.players.map((p) => ({ days: p.days, events: p.events, today: p.today })));
@@ -124,7 +124,7 @@ test('a week\'s change is the sum of its days\' net change, and its gain is what
   // the week's figures are rounded from the exact sums, the days' each on their own: they agree to a cent or so
   assert.ok(Math.abs(week.delta - days.reduce((s, d) => s + d.delta, 0)) <= 0.015);
   assert.ok(Math.abs(week.gain - days.reduce((s, d) => s + d.gain, 0)) <= 0.015);
-  assert.equal(week.gain, r2(3 * 10.4 * Math.log(1 + 3 / 60)), 'three M days, each won by 3 against both teammates on 0');
+  assert.equal(week.gain, r2(3 * 180 * Math.log(1 + 3 / 60)), 'three M days, each won by 3 against both teammates on 0');
   assert.equal(week.score, 9); // the week's points stay: they are the week's score, and the raid bosses count good weeks
   assert.equal(week.lp, cleo.days.find((d) => d.day === '2026-11-13').lp);
 });
@@ -144,7 +144,7 @@ test('the agent summary keeps its shape: standings with LP, weekly change and po
 
 test('the public rules carry the parameters players may see, and nothing hidden or of the old models', () => {
   const rules = publicRules();
-  assert.deepEqual([rules.scale, rules.placement], [10.4, 14]);
+  assert.deepEqual([rules.scale, rules.placement], [180, 14]);
   for (const gone of ['blocks', 'cap', 'earlyDays', 'earlyFactor', 'window', 'par', 'margin', 'mmrHalfLife', 'mmrWeight', 'mmrScale', 'duelK', 'duelLossWeight', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in rules), gone);
 });
 
@@ -173,7 +173,7 @@ test('the replay prints each player\'s LP and a per-day table under chosen param
   const lines = [];
   const now = new Date('2026-11-05T20:00:00Z');
   const base = await replay({ store, now, rules: RULES, days: true, log: (l) => lines.push(l) });
-  assert.match(lines[0], /Season 1 as of 2026-11-05T20:00:00.000Z; scale 10.4, par 60, loss 0.5, k 0.5, mmr scale 60, placement 14/);
+  assert.match(lines[0], /Season 1 as of 2026-11-05T20:00:00.000Z; scale 180, par 60, loss 0.5, k 0.5, mmr scale 60, placement 14/);
   assert.match(lines[1], /^1\. Cleo\s+\d/);
   assert.ok(lines.some((l) => /^ {2}2026-10-13 .*placing/.test(l)));
   assert.ok(lines.some((l) => /\* the open day/.test(l)));

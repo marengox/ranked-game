@@ -27,7 +27,7 @@ const own = (events) => events.filter((e) => e.kind !== TEAMMATES);
 const drifts = (events) => events.filter((e) => e.kind === TEAMMATES);
 
 test('the rules: duels with s, p, a loss weight and an MMR weighting; the multiplier and older models are gone', () => {
-  assert.deepEqual([RULES.scale, RULES.par, RULES.duelK, RULES.duelLossWeight, RULES.mmrScale, RULES.mmrHalfLife, RULES.placement], [10.4, 60, 0.5, 0.5, 60, 28, 14]);
+  assert.deepEqual([RULES.scale, RULES.par, RULES.duelK, RULES.duelLossWeight, RULES.mmrScale, RULES.mmrHalfLife, RULES.placement], [180, 60, 0.5, 0.5, 60, 28, 14]);
   for (const gone of ['mmrWeight', 'margin', 'mmrDailyCap', 'targetScale', 'formSpan', 'formMin', 'formMax']) assert.ok(!(gone in RULES), gone);
   // Rules saved under older models still carry their parameters (the rank multiplier's weight, the deal cooldown): dropped on load.
   const before = RULES;
@@ -49,7 +49,7 @@ test('the rules: duels with s, p, a loss weight and an MMR weighting; the multip
 
 test('a duel: won pays s · ln(1 + d ÷ p), lost costs λ times as much, level is 0, with diminishing returns', () => {
   assert.equal(duel(0), 0);
-  close(stake(15), 10.4 * Math.log(1.25));
+  close(stake(15), 180 * Math.log(1.25));
   close(duel(15), stake(15));
   close(duel(-15), -0.5 * stake(15), 'losses count half');
   assert.ok(duel(40) - duel(30) < duel(10) - duel(0), 'one enormous day cannot swing LP without limit');
@@ -536,20 +536,20 @@ test('a week of real days: its net change is the sum of its days', () => {
 test('bands map LP to ranks, and Challenger requires first place', () => {
   const name = (lp, first) => RULES.ranks[rankIndex(bandIndex(lp), first)];
   assert.equal(name(0, false), 'Wood');
-  assert.equal(name(44.9, false), 'Wood');
-  assert.equal(name(45, false), 'Iron');
-  assert.equal(name(70, false), 'Bronze');
-  assert.equal(name(95, false), 'Silver');
-  assert.equal(name(113, false), 'Gold');
-  assert.equal(name(150, false), 'Platinum');
-  assert.equal(name(194.9, true), 'Diamond');
-  assert.equal(name(200, true), 'Challenger');
-  assert.equal(name(200, false), 'Diamond');
+  assert.equal(name(399.9, false), 'Wood');
+  assert.equal(name(400, false), 'Iron');
+  assert.equal(name(800, false), 'Bronze');
+  assert.equal(name(1250, false), 'Silver');
+  assert.equal(name(1650, false), 'Gold');
+  assert.equal(name(2100, false), 'Platinum');
+  assert.equal(name(2799.9, true), 'Diamond');
+  assert.equal(name(2800, true), 'Challenger');
+  assert.equal(name(2800, false), 'Diamond');
 });
 
 test('place goes by LP; nobody scored yet is at 0 and placing', () => {
   const day = (lp, placing = false) => ({ lp, band: bandIndex(lp), atRisk: false, placing });
-  const result = standings([{ name: 'A', days: [day(120)] }, { name: 'B', days: [day(130)] }, { name: 'C', days: [day(200)] }, { name: 'D', days: [] }]);
+  const result = standings([{ name: 'A', days: [day(1200)] }, { name: 'B', days: [day(1300)] }, { name: 'C', days: [day(2900)] }, { name: 'D', days: [] }]);
   assert.deepEqual(result.map((p) => p.name), ['C', 'B', 'A', 'D']);
   assert.equal(result[0].rankName, 'Challenger');
   assert.equal(result[3].rating, 0);
@@ -560,10 +560,10 @@ test('place goes by LP; nobody scored yet is at 0 and placing', () => {
 });
 
 test('the next rank: the LP gap', () => {
-  assert.deepEqual(nextRank(132, 4), { rank: 5, rankName: 'Platinum', floor: 140, gap: 8 });
-  assert.deepEqual(nextRank(20, 0), { rank: 1, rankName: 'Iron', floor: 45, gap: 25 });
-  assert.equal(nextRank(200, 6).gap, 0);
-  assert.equal(nextRank(200, 7), null);
+  assert.deepEqual(nextRank(1920, 4), { rank: 5, rankName: 'Platinum', floor: 2000, gap: 80 });
+  assert.deepEqual(nextRank(200, 0), { rank: 1, rankName: 'Iron', floor: 400, gap: 200 });
+  assert.equal(nextRank(2900, 6).gap, 0);
+  assert.equal(nextRank(2900, 7), null);
 });
 
 // ---- golden replay: a fixed synthetic ledger, so a rule or parameter change shows up here and has to be a deliberate edit ----
@@ -580,7 +580,7 @@ function syntheticLedger() {
   }
   return out;
 }
-const GOLDEN = { shape: [[36, 109], [36, 68], [36, 29]], lp: [33.7, 4.81, 16.16] };
+const GOLDEN = { shape: [[36, 109], [36, 68], [36, 29]], lp: [583.22, 83.18, 279.65] };
 test('golden: a fixed synthetic ledger ends on these LP values under the default rules', () => {
   const now = new Date(Date.parse('2026-11-14T20:00:00Z'));
   const scored = play(syntheticLedger(), { now, from: '2026-10-10' });

@@ -11,7 +11,7 @@ This book holds the rules as they are set by default; your admins can change the
 1. **Work** earns you points the moment it is scored: a merged PR, a reply, a meeting, a deal or a relevant social post. Every kind of work has a known value.
 2. Every **game day** you play a **duel** against each teammate: whoever has more points that day wins it. Win your duels and your LP goes up, lose them and it goes down. Attendance penalties can take LP back. A card shows each change.
 3. LP sets your **rank**. Higher ranks unlock gear.
-4. Every goal the team beats hurts that month's **raid boss**, pays **+110 LP**, and a fallen boss drops loot.
+4. Every goal the team beats hurts that month's **raid boss**, pays **+1600 LP**, and a fallen boss drops loot.
 5. At the end of the season the highest LP wins the **season**. Then LP starts over at 0, after a fresh placement.
 
 > You never claim, size or confirm anything. Scoring runs by itself, all day, and the game only shows you the result. See [What's automatic](#auto).
@@ -63,10 +63,10 @@ The judge only decides whether a conversation counts and which stage it reached.
 | Stage | Points | What it is |
 | --- | --- | --- |
 | Outreach | 1 | A conversation you start with a customer, prospect, partner or candidate, by email or LinkedIn message, or one that gets an investor to a call |
-| Reply | 3 | A real two-way exchange with them, inbound or outbound: booking a call counts, and so does delivery mail with a customer |
-| Meeting | 8 | A real outside meeting took place |
-| Qualified | 15 | An NDA is signed, or a new customer folder appears on Google Drive |
-| Deal | 40 | A signed investment, contract, order form or LOI |
+| Reply | 4 | A real two-way exchange with them, inbound or outbound: booking a call counts, and so does delivery mail with a customer |
+| Meeting | 12 | A real outside meeting took place |
+| Qualified | 25 | An NDA is signed, or a new customer folder appears on Google Drive |
+| Deal | 60 | A signed investment, contract, order form or LOI |
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.
 
@@ -89,7 +89,7 @@ Personal, original and relevant posts about the company or its field count autom
 
 ### Attendance
 
-Attendance is separate from outreach: a standup is not a customer meeting or a task gain. **Attendance defaults:** a **3-minute grace** after the scheduled start, then **-3 LP** for being late or **-10 LP** for being absent. Late and absent are exclusive: **never both** for the same meeting.
+Attendance is separate from outreach: a standup is not a customer meeting or a task gain. **Attendance defaults:** a **3-minute grace** after the scheduled start, then **-45 LP** for being late or **-150 LP** for being absent. Late and absent are exclusive: **never both** for the same meeting.
 
 - Declining before the meeting's start is exempt.
 - Join using your linked company Google account. Anonymous, telephone and unlinked-account joins do not count as attendance. Other participants, including notetakers, do not block the meeting; display names are never used to identify players.
@@ -123,15 +123,15 @@ One duel, by the points it was decided by:
 
 | Decided by | Won against an equal | Lost against an equal | Won against a stronger teammate | Lost against a stronger teammate |
 | --- | --- | --- | --- | --- |
-| 5 points | +0.8 LP | −0.4 LP | +1.4 LP | −0.3 LP |
-| 15 points | +2.3 LP | −1.2 LP | +3.8 LP | −0.7 LP |
-| 30 points | +4.2 LP | −2.1 LP | +7.0 LP | −1.3 LP |
-| 60 points | +7.2 LP | −3.6 LP | +11.9 LP | −2.2 LP |
-| 120 points | +11.4 LP | −5.7 LP | +18.8 LP | −3.5 LP |
+| 5 points | +14.4 LP | −7.2 LP | +23.8 LP | −4.4 LP |
+| 15 points | +40.2 LP | −20.1 LP | +66.2 LP | −12.2 LP |
+| 30 points | +73.0 LP | −36.5 LP | +120.3 LP | −22.1 LP |
+| 60 points | +124.8 LP | −62.4 LP | +205.7 LP | −37.8 LP |
+| 120 points | +197.8 LP | −98.9 LP | +326.0 LP | −60.0 LP |
 
 ### When LP moves
 
-- **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **L PR +3.0 LP**. Your teammates' work never moves your LP during the day.
+- **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **L PR +51.8 LP**. Your teammates' work never moves your LP during the day.
 - **Teammates' progress.** If teammates scored since your last task, what that did to your duels shows as its own line, **Teammates' progress**, right before your task's line. Your task's own line is only what your work added, so it never shows a loss, and never nothing: when teammates' progress would take you below zero, it comes right after your task's line instead, so the task still shows what it earned.
 - **One close line.** At 5 pm one line settles your duels with the day's final points. If teammates caught up after your last task, it takes some back; if they slowed down, it adds.
 - **Late work counts today.** Work the judge rules on after its day has closed counts toward the day then open, so a closed day never changes.
@@ -160,7 +160,7 @@ Your **match history** (WORK on a player card opens directly to MATCH HISTORY) l
 Eight ranks, set by your LP. Each one starts at its floor.
 
 - **Promotion is immediate.** Cross a floor and the new rank is yours straight away.
-- **Demotion has a buffer.** You only drop a rank once you are more than 5 LP below its floor. Until then the game marks you as at risk.
+- **Demotion has a buffer.** You only drop a rank once you are more than 75 LP below its floor. Until then the game marks you as at risk.
 - **Challenger** is held only by the player in first place.
 - Every rank you reach from Iron up unlocks its rank item (see [Rewards](#loot)).
 
@@ -169,13 +169,13 @@ Eight ranks, set by your LP. Each one starts at its floor.
 | Rank | From LP |
 | --- | --- |
 | ![rank:wood] Wood | 0 |
-| ![rank:iron] Iron | 45 |
-| ![rank:bronze] Bronze | 70 |
-| ![rank:silver] Silver | 90 |
-| ![rank:gold] Gold | 110 |
-| ![rank:platinum] Platinum | 140 |
-| ![rank:diamond] Diamond | 165 |
-| ![rank:challenger] Challenger | 195, and first place |
+| ![rank:iron] Iron | 400 |
+| ![rank:bronze] Bronze | 800 |
+| ![rank:silver] Silver | 1200 |
+| ![rank:gold] Gold | 1600 |
+| ![rank:platinum] Platinum | 2000 |
+| ![rank:diamond] Diamond | 2400 |
+| ![rank:challenger] Challenger | 2800, and first place |
 
 ## Raid bosses {#raids "Raids"}
 
@@ -188,7 +188,7 @@ Each calendar month brings one themed boss. It stands for the month's **goals**,
 - **A "stay under" goal** is only decided once the month is over, and counts as 90% done while the number is within its target. A goal nobody can measure counts as 0 until it is marked hit.
 - **No goals set, no fight.** The boss rests.
 
-**Each goal beaten pays +110 LP to every player**, at once, on the day it is spotted. Last month's goals are checked too, so a late tick still counts.
+**Each goal beaten pays +1600 LP to every player**, at once, on the day it is spotted. Last month's goals are checked too, so a late tick still counts.
 
 Beat all of a month's goals and the boss falls: everyone receives its drop. If the month ends first, the boss escapes and you meet the next one.
 

@@ -181,7 +181,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   const ben = await join('ben@northwind.example', 'Ben');
   let r = await admin.get('/api/admin/rules');
   assert.equal(r.status, 200);
-  assert.equal(r.data.scoring.raid, 110);
+  assert.equal(r.data.scoring.raid, 1600);
   assert.equal(r.data.tiers.length, 6);
   assert.equal((await ben.get('/api/admin/rules')).status, 403);
 
@@ -190,14 +190,14 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(book.status, 200);
   assert.match(book.headers.get('content-type'), /^text\/markdown/);
   assert.match(book.data, /^# Welcome to Ranked \{#start "Start"\}/);
-  assert.match(book.data, /pays \*\*\+110 LP\*\*/);
+  assert.match(book.data, /pays \*\*\+1600 LP\*\*/);
   assert.match(book.data, /\| Major \| 20 \| A large shipped change \(L\): a big piece of work\. \|/);
   assert.equal((await app.client().get('/play/api/rules')).status, 401);
 
   const tiers = r.data.tiers.map((x) => (x.id === 'major' ? { ...x, label: 'Legendary', points: 40, description: 'A new product line.' } : x));
   // The points table for pipeline stages is part of the scoring rules: the admin sees the defaults and edits them.
-  assert.deepEqual(r.data.scoring.outreach, { outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 });
-  const scoring = { ...r.data.scoring, raid: 120, placement: 10, outreach: { ...r.data.scoring.outreach, reply: 4 } };
+  assert.deepEqual(r.data.scoring.outreach, { outreach: 1, reply: 4, meeting: 12, qualified: 25, deal: 60 });
+  const scoring = { ...r.data.scoring, raid: 1700, placement: 10, outreach: { ...r.data.scoring.outreach, reply: 5 } };
   // Invalid values are refused with the validator's reason.
   assert.match((await admin.put('/api/admin/rules', { tiers: tiers.filter((x) => x.id !== 'none') })).data.error.fields['rules.tiers'], /'none'/);
   assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, par: 0 } })).data.error.fields['rules.scoring'], /par/);
@@ -214,7 +214,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(r.data.history.length, 2);
   await admin.patch('/api/admin/settings', { values: { 'company.weekClose': { day: 'thursday', time: '16:30' } } });
   book = await ben.get('/play/api/rules');
-  assert.match(book.data, /pays \*\*\+120 LP\*\*/);
+  assert.match(book.data, /pays \*\*\+1700 LP\*\*/);
   assert.match(book.data, /Its first 10 days are played as normal/);
   assert.match(book.data, /\*\*Every Thursday at 4:30 pm\*\*/);
   assert.match(book.data, /\| Legendary \| 40 \|/);
@@ -222,16 +222,16 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   await loadEngine(app.db);
   const { IMPACT_TIERS, RULES } = await import('../src/engine/rules.js');
   assert.equal(IMPACT_TIERS.find((x) => x.id === 'major').points, 40);
-  assert.equal(RULES.raid, 120);
-  assert.equal(RULES.outreach.reply, 4);
+  assert.equal(RULES.raid, 1700);
+  assert.equal(RULES.outreach.reply, 5);
 
   // Reset tiers only, then everything.
   r = await admin.del('/api/admin/rules?part=tiers');
   assert.deepEqual(r.data.changed, ['rules.tiers']);
   assert.equal(r.data.tiers.find((x) => x.id === 'major').points, 20);
-  assert.equal(r.data.scoring.raid, 120);
+  assert.equal(r.data.scoring.raid, 1700);
   r = await admin.del('/api/admin/rules');
-  assert.equal(r.data.scoring.raid, 110);
+  assert.equal(r.data.scoring.raid, 1600);
   assert.equal((await admin.del('/api/admin/rules?part=nope')).status, 400);
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.scoring')), 'a points table edit is audited');

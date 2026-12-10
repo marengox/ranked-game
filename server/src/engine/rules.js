@@ -9,12 +9,12 @@ export const DEFAULT_RULES = Object.freeze({
   // A PR's points by size, when the judge sizes it directly; the impact scorer's tiers (below) carry the same values.
   sizes: Object.freeze({ none: 0, S: 3, M: 8, L: 20 }),
   // Shipped to a customer doubles the PR: the bonus equals the PR's size points.
-  attendance: Object.freeze({ graceMinutes: 3, late: 3, absent: 10 }),
+  attendance: Object.freeze({ graceMinutes: 3, late: 45, absent: 150 }),
   // A relevant social post scores post, a substantial one (a launch, an announcement, an evidenced demo) substantial.
   social: Object.freeze({ dailyCap: 2, post: 2, substantial: 5 }),
   // The points table for pipeline stages: the judge only classifies a stage (valid or not), and a valid one scores these
   // points, read when its award is settled, so an edit never reprices past awards.
-  outreach: Object.freeze({ outreach: 1, reply: 3, meeting: 8, qualified: 15, deal: 40 }),
+  outreach: Object.freeze({ outreach: 1, reply: 4, meeting: 12, qualified: 25, deal: 60 }),
   dealBankMinUsd: 1000,
   // PvP: head-to-head duels. Every scored piece of work adds its points to the player's game day (from the week-close time
   // to the same time the next day, weekends included), linearly and with no cap. Each day every player duels every
@@ -25,7 +25,7 @@ export const DEFAULT_RULES = Object.freeze({
   // The day's value is the mean of the duels. On each of the player's events LP moves by the change in that value since
   // their previous event today; at the close one line moves the day to its final value. scale is s, par is p, duelK is k,
   // duelLossWeight is λ. LP starts each season at 0 and never goes below 0.
-  scale: 10.4,
+  scale: 180,
   par: 60,
   duelK: 0.5,
   duelLossWeight: 0.5,
@@ -37,13 +37,13 @@ export const DEFAULT_RULES = Object.freeze({
   // first days of 1.0. Play is normal (losses apply) with the duels unweighted by MMR (k = 0), and MMR keeps updating.
   placement: 14,
   // A raid win adds this to every player's LP on the day it pays.
-  raid: 110,
+  raid: 1600,
   // A 100-point week, for the raid bosses that count good weeks.
   target: 100,
-  // Promotion is immediate; you only drop a rank once you're more than 5 LP below its floor.
-  demotionBuffer: 5,
-  // Upper bound of each rank but the last, in LP.
-  bands: Object.freeze([45, 70, 90, 110, 140, 165, 195]),
+  // Promotion is immediate; you only drop a rank once you're more than 75 LP below its floor.
+  demotionBuffer: 75,
+  // Upper bound of each rank but the last, in LP (400 LP per rank = 4 divisions × 100 LP).
+  bands: Object.freeze([400, 800, 1200, 1600, 2000, 2400, 2800]),
   ranks: Object.freeze(['Wood', 'Iron', 'Bronze', 'Silver', 'Gold', 'Platinum', 'Diamond', 'Challenger']),
 });
 

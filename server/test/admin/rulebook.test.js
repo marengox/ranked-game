@@ -35,7 +35,7 @@ test('the stage points table and the duel table come from the rules', () => {
   assert.match(renderRuleBook({ scoring: { duelLossWeight: 0.25 } }), /\*\*Losses count less\*\*: a duel lost by some points costs 25% of what/);
   assert.match(renderRuleBook({ scoring: { duelLossWeight: 0 } }), /\*\*Losses cost nothing\*\*/);
   // the card example is an L-sized PR with every teammate on zero
-  assert.match(renderRuleBook({ bundled: true }), /like \*\*L PR \+3\.0 LP\*\*/);
+  assert.match(renderRuleBook({ bundled: true }), /like \*\*L PR \+51\.8 LP\*\*/);
   // The defaults fill the bundled book.
   const d = renderRuleBook();
   assert.match(d, new RegExp(`^\\| Deal \\| ${DEFAULT_RULES.outreach.deal} \\|`, 'm'));

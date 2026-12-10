@@ -118,11 +118,11 @@ test('late and absent are negative LP awards, on-time is not; evidence is JSON',
   const result = await h.sync();
   assert.equal(result.awarded, 2);
   assert.deepEqual(awards(h).map(({ player, points, kind }) => ({ player, points, kind })), [
-    { player: 'one', points: -3, kind: 'attendance' }, { player: 'two', points: -10, kind: 'attendance' },
+    { player: 'one', points: -45, kind: 'attendance' }, { player: 'two', points: -150, kind: 'attendance' },
   ]);
   for (const award of awards(h)) {
     const note = JSON.parse(award.note);
-    assert.equal(note.outcome, award.points === -3 ? 'late' : 'absent');
+    assert.equal(note.outcome, award.points === -45 ? 'late' : 'absent');
     assert.equal(note.calendar, series.calendar); assert.equal(note.seriesId, series.seriesId);
     assert.equal(note.snapshot.observedAt, iso(START - 5 * MINUTE));
     assert.equal(note.meetingCode, 'abc-defg-hij');
@@ -142,7 +142,7 @@ test('the three-minute grace boundary is inclusive and first join wins over reco
     { startTime: iso(START - MINUTE), endTime: iso(START + MINUTE) },
   ]]);
   await h.before(); await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['two', -3]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['two', -45]]);
 });
 test('Calendar, conference records, participants and sessions all follow pagination', async () => {
   const h = setup();
@@ -172,14 +172,14 @@ test('reused Meet codes cannot use yesterday or tomorrow as today’s evidence',
   assert.equal(h.calls.filter((c) => c.url.pathname.endsWith('/participants')).length, 0);
   conference(h);
   await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3], ['two', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -45], ['two', -150]]);
 });
 test('all overlapping conferences contribute to first join; duplicate participants are combined', async () => {
   const h = setup();
   conference(h, 'first', [['111', 1], ['333', 1]]);
   conference(h, 'restart', [['111', 8], ['222', 9]]);
   await h.before(); await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['two', -3]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['two', -45]]);
 });
 test('RSVP polls are persistent; an unverified later transition is pending, never an exemption', async () => {
   const h = setup(); conference(h);
@@ -203,13 +203,13 @@ test('needsAction, tentative and accepted invitees are expected; uninvited playe
   ];
   conference(h, 'today', [['999', 0]]);
   await h.before(); await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -10], ['two', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -150], ['two', -150]]);
 });
 test('a player organizing the series is expected even when omitted from attendees', async () => {
   const h = setup({ players: [{ id: 'one', email: series.calendar }] });
   h.events[0].attendees = []; conference(h, 'today', [['999', 0]]);
   await h.before(); await h.sync();
-  assert.equal(awards(h)[0].points, -10);
+  assert.equal(awards(h)[0].points, -150);
 });
 test('RSVP may be captured exactly at start, but never fabricated after start', async () => {
   const h = setup(); conference(h);
@@ -356,7 +356,7 @@ test('joining anonymously or by telephone does not count as linked-account atten
     delete participants[0].signedinUser; Object.assign(participants[0], identity);
     await h.before(); const result = await h.sync();
     assert.equal(result.pending, 0);
-    assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -10], ['two', -10]]);
+    assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -150], ['two', -150]]);
   }
 });
 test('two linked accounts on time plus an anonymous notetaker leave only the missing player absent', async () => {
@@ -366,7 +366,7 @@ test('two linked accounts on time plus an anonymous notetaker leave only the mis
   await h.before(); const result = await h.sync();
   assert.equal(result.pending, 0);
   assert.equal(result.awarded, 1);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['three', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['three', -150]]);
   const note = JSON.parse(awards(h)[0].note);
   assert.equal(note.identityPolicy, 'linked_google_account_only');
   assert.equal(note.firstJoin, null);
@@ -383,7 +383,7 @@ test('anonymous names cannot supply an earlier arrival for a late linked player'
   });
   await h.before(); const result = await h.sync();
   assert.equal(result.pending, 0);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3], ['two', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -45], ['two', -150]]);
   assert.equal(JSON.parse(awards(h)[0].note).firstJoin, iso(START + 4 * MINUTE));
 });
 test('unlinked guests do not require sessions, even when an extra identity exists outside the player roster', async () => {
@@ -392,7 +392,7 @@ test('unlinked guests do not require sessions, even when an extra identity exist
   participants.unshift({ name: record.name + '/participants/guest', signedinUser: { user: 'users/999', displayName: players[0].email } });
   await h.before(); const result = await h.sync();
   assert.equal(result.pending, 0);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3], ['two', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -45], ['two', -150]]);
   assert.ok(!h.calls.some((c) => c.url.pathname.includes('/participants/guest/')));
 });
 test('an ended conference with only unlinked participants establishes no linked-account attendance', async () => {
@@ -401,7 +401,7 @@ test('an ended conference with only unlinked participants establishes no linked-
     participants.push({ name: record.name + '/participants/guest', ...identity });
     await h.before(); const result = await h.sync();
     assert.equal(result.pending, 0);
-    assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -10], ['three', -10], ['two', -10]]);
+    assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -150], ['three', -150], ['two', -150]]);
   }
 });
 test('joining only after the scheduled occurrence ended is not attendance', async () => {
@@ -411,7 +411,7 @@ test('joining only after the scheduled occurrence ended is not attendance', asyn
   h.sessions.get(participant.name)[0][0].endTime = iso(START + 25 * MINUTE);
   participant.latestEndTime = iso(START + 25 * MINUTE);
   await h.before(); await h.sync(START + 31 * MINUTE);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -150]]);
 });
 test('a session ending before the occurrence starts is not attendance', async () => {
   const h = setup(); const { record, participants } = conference(h, 'today', [['111', -10], ['222', 1], ['333', 1]]);
@@ -419,7 +419,7 @@ test('a session ending before the occurrence starts is not attendance', async ()
   h.sessions.get(participants[0].name)[0][0].endTime = iso(START - MINUTE);
   participants[0].latestEndTime = iso(START - MINUTE);
   await h.before(); await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -10]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -150]]);
 });
 test('penalties are final and idempotent across repeats and process restart; no corrections', async () => {
   const h = setup(); conference(h); await h.before(); await h.sync();
@@ -446,7 +446,7 @@ test('text state and negative attendance ledger rows work with the real Store', 
   const { store } = await testStore(t, iso(START + 20 * MINUTE)); h.store = store;
   await h.before(); await h.sync(); h.restart(); await h.sync();
   const rows = await store.ledgerRows();
-  assert.deepEqual(rows.map((r) => [r.player, r.points, r.kind]), [['one', -3, 'attendance'], ['two', -10, 'attendance']]);
+  assert.deepEqual(rows.map((r) => [r.player, r.points, r.kind]), [['one', -45, 'attendance'], ['two', -150, 'attendance']]);
 });
 
 test('a Calendar poll finishing after start never fabricates a pre-start snapshot', async () => {
@@ -511,7 +511,7 @@ test('a failed later Calendar page cannot discard a pre-start decline across res
   assert.ok(incomplete.pending > 0); assert.equal(awards(h).length, 0);
   h.restart(); h.failure = null; h.calendarPages = null; // current RSVP is accepted again, but after start
   await h.sync();
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -45]]);
 });
 
 test('a decline made before start but between polls cannot receive an absence penalty', async () => {
@@ -556,7 +556,7 @@ test('title resolution tracks all recurring series with the same title, even wit
   await h.before();
   const result = await h.sync();
   assert.equal(result.pending, 0);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -45]]);
 });
 
 test('Meet conference records are read via the connected event organizer when standupCalendar is an attendee', async () => {
@@ -581,6 +581,6 @@ test('Meet conference records are read via the connected event organizer when st
   await h.before();
   const result = await h.sync();
   assert.equal(result.pending, 0);
-  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['three', -3]]);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['three', -45]]);
   assert.ok(h.calls.some((c) => c.url.hostname === 'meet.googleapis.com' && c.subject === 'two@example.com'));
 });

@@ -169,6 +169,6 @@ test('history shows penalty totals, negative event styling, evidence links and n
 
 test('rule-book source documents active defaults and evidence safeguards without manual scoring', () => {
   const source = readFileSync(new URL('../src/hud/rules/rules.md', import.meta.url), 'utf8');
-  for (const idea of [/attendance defaults/i, /3-minute grace/i, /-3 LP/, /-10 LP/, /never both/i, /declin\w* before.*start/i, /unknown.*pending/i, /no penalty/i, /personal.*original.*relevant/i, /\*\*\+2\*\* points/, /\*\*\+5\*\*/, /two.*game day/i, /cross.?posts.*once/i, /thread.*once/i]) assert.match(source, idea);
+  for (const idea of [/attendance defaults/i, /3-minute grace/i, /-45 LP/, /-150 LP/, /never both/i, /declin\w* before.*start/i, /unknown.*pending/i, /no penalty/i, /personal.*original.*relevant/i, /\*\*\+2\*\* points/, /\*\*\+5\*\*/, /two.*game day/i, /cross.?posts.*once/i, /thread.*once/i]) assert.match(source, idea);
   assert.doesNotMatch(source, /Nothing you do can lower it/);
 });
