@@ -14,20 +14,70 @@ export async function eventLabels(db) {
   return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.title])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
 }
 
+const nameTokens = (value) => String(value ?? '').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+const fullNameTokens = (value) => {
+  const tokens = nameTokens(value);
+  return tokens.filter((t) => t.length >= 2).length >= 2 ? tokens : null;
+};
+// Matches full person names across channels while tolerating credentials ("Kevin Britton" <-> "Kevin Britton P.E.").
+// Requires at least two multi-character tokens so single first names never cross-link unrelated people.
+function samePersonName(a, b) {
+  const ta = fullNameTokens(a), tb = fullNameTokens(b);
+  if (!ta || !tb) return false;
+  const sa = new Set(ta), sb = new Set(tb);
+  return ta.every((t) => sb.has(t)) || tb.every((t) => sa.has(t));
+}
+
 // ref: the event's own '<source>:<ref>', whose rows (its reply and its ':outreach') are left out: the history is what
 // came before it elsewhere. Rows are keyed per party, so the event's own rows are found by source and ref.
-export async function prospectHistory(db, { parties = [], before = null, ref = '' }) {
+// names: optional { [party]: string[] } for cross-channel person matching (e.g. a Calendar booking with a personal
+// email matching an earlier counted LinkedIn outreach/reply labelled with that person's full name).
+export async function prospectHistory(db, { parties = [], names = {}, before = null, ref = '' }) {
   if (!parties.length) return {};
   const at = String(ref).indexOf(':');
   const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), String(ref).slice(at + 1).replace(/:outreach$/, '')];
-  const { rows } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title,
-      l.player
-    FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
+  const { rows } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title, o.source, o.ref, o.label,
+      l.player, v.category, v.rationale
+    FROM outreach o
+    JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
+    LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
     WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
       AND ($3 = '' OR o.source IS DISTINCT FROM $4 OR regexp_replace(COALESCE(o.ref, ''), ':outreach$', '') <> $3)
     ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, own, source]);
   const found = {};
-  for (const row of rows) (found[row.prospect] ??= []).push({ stage: row.stage, at: row.at, title: row.title, player: row.player });
+  const seen = new Map();
+  const add = (key, row) => {
+    const id = `${row.source ?? ''}:${row.ref ?? ''}:${row.stage}:${row.at}`;
+    const bag = seen.get(key) ?? seen.set(key, new Set()).get(key);
+    if (bag.has(id)) return;
+    bag.add(id);
+    (found[key] ??= []).push({
+      stage: row.stage, at: row.at, title: row.title, player: row.player,
+      ...(row.source ? { source: row.source } : {}),
+      ...(row.category ? { category: row.category } : {}),
+      ...(row.rationale ? { rationale: row.rationale } : {}),
+    });
+  };
+  for (const row of rows) add(row.prospect, row);
+
+  const named = Object.entries(names ?? {}).map(([party, list]) => [party, (list ?? []).filter((n) => fullNameTokens(n))])
+    .filter(([, list]) => list.length);
+  if (named.length) {
+    const { rows: labelled } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title, o.source, o.ref, o.label,
+        l.player, v.category, v.rationale
+      FROM outreach o
+      JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
+      LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
+      WHERE o.status = 'counted' AND o.label IS NOT NULL AND ($1::timestamptz IS NULL OR o.occurred_at < $1)
+        AND ($2 = '' OR o.source IS DISTINCT FROM $3 OR regexp_replace(COALESCE(o.ref, ''), ':outreach$', '') <> $2)
+      ORDER BY o.occurred_at DESC LIMIT 1000`, [before, own, source]);
+    for (const [party, candidateNames] of named) {
+      for (const row of labelled) {
+        if (candidateNames.some((n) => samePersonName(n, row.label))) add(party, row);
+      }
+    }
+  }
   return found;
 }
 

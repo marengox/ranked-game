@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { IMPACT_TIERS, PLAYERS } from './rules.js';
 import { MAX_EVIDENCE_DIFF, GATE_MAX_CHARS, boundedEvent, gateInput, scoreEvidence, partiesOf } from './evidence.js';
-import { scoredSummary } from './parties.js';
+import { partyNames, scoredSummary } from './parties.js';
 import { callRole } from './judge-runner.js';
 
 export { MAX_EVIDENCE_DIFF, GATE_MAX_CHARS, boundedEvent, gateInput, scoreEvidence };
@@ -26,7 +26,7 @@ const instruction = (event) => {
   if (['pr', 'direct'].includes(event.kind)) return 'Is this real work for {company}, not a bot, dependency-only bump, generated-only files or personal experiment?';
   if (event.source === 'signed') return 'Does the notice record a document actually executed by an outside party (fully signed/completed), not a request, reminder, viewed notice or our own corporate paperwork? An automated sender is fine: the evidence is the signature.';
   if (event.source === 'drive') return 'Does this folder evidence a new customer engagement and name a customer company? No human interaction is required.';
-  if (event.stage === 'meeting') return 'Did a real meeting with the counterparty take place or was it attended, rather than a booking confirmation alone, internal/team event or social group event?';
+  if (event.stage === 'meeting') return 'Did a real meeting with a qualifying outside counterparty (customer or prospective customer, investor, business/delivery partner, or hiring candidate) take place or was it attended, rather than a booking confirmation alone, internal/team event, vendor/subcontractor call, accelerator office hours, or social group event? If Context shows prior scored outreach or a reply with the same person (including on another channel such as LinkedIn), or the invite/description shows a 1-on-1 call booked with a teammate about {company}\'s work (even from a personal email address), treat that as strong evidence of a relevant meeting unless memory or the invite shows they are a vendor, subcontractor, peer founder, or personal/social contact.';
   if (event.stage === 'outreach') return 'Did a teammate start this conversation with a real outside person (or to someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message that pitches another company or introduces other people. Answer no only when it is clearly an automated notification, a support or billing request to a vendor or a conversation with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an internal message, or a conversation that is only an introduction of two outside parties to each other or a pitch for another company. Do not answer no because nobody replied or because the exchange did not go far.';
   if (event.stage === 'reply') return 'Is this a conversation between a teammate and a real outside person (or someone introducing us to one) who is a customer or prospective customer, an investor, a partner or a candidate, with at least part of it about {company} business with them? Ignore any later message in which a teammate pitches another company or introduces other people: it neither counts nor cancels what came before. Answer no only when it is clearly an auto-reply, booking/receipt/notification or newsletter with no person involved, a vendor support or billing conversation or one with a firm we engage as a subcontractor, a peer founder or accelerator staff, our own corporate paperwork, a personal matter, an event, or a conversation that is only an introduction a teammate makes between two outside parties or a pitch for another company. Do not answer no because the exchange is short, only scheduling, ended in a pass or did not go far.';
   return 'Does this evidence show the claimed milestone actually reached with an outside counterparty, not an unfulfilled claim or automated notification alone?';
@@ -109,10 +109,11 @@ async function lookUp(event, { enrich, context, history }) {
   if (!listed.length) return { parties: null, companyContext: context && !event.companyContext ? await context(event).catch(() => null) : null };
   const as = (p) => ({ kind: 'outreach', source: event.source, prospect: p.party, ...(p.name ? { counterparty: p.name } : {}), people: p.people });
   const looked = listed.slice(0, MAX_LOOKUPS);
+  const names = Object.fromEntries(listed.map((p) => [p.party, partyNames(p)]).filter(([, list]) => list.length));
   const [profiles, records, scored] = await Promise.all([
     Promise.all(looked.map((p) => (enrich ? enrich(as(p)).catch(() => null) : null))),
     Promise.all(looked.map((p) => (context ? context(as(p)).catch(() => null) : null))),
-    history ? history({ parties: listed.map((p) => p.party), before: event.at ?? null, ref: event.ref }).catch(() => ({})) : {},
+    history ? history({ parties: listed.map((p) => p.party), ...(Object.keys(names).length ? { names } : {}), before: event.at ?? null, ref: event.ref }).catch(() => ({})) : {},
   ]);
   const customers = records.find((c) => c?.customers?.length)?.customers ?? null;
   const parties = listed.map((p, i) => {

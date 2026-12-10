@@ -9,6 +9,37 @@ import { prospectOf, isOwnAddress } from './counterparty-intake.js';
 export const MAX_PARTIES = 6;
 const clip = (text, max) => { const s = String(text ?? ''); return s.length <= max ? s : `${s.slice(0, max)} [${s.length - max} more characters not shown]`; };
 
+const cleanSpace = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+const stripTags = (text) => String(text ?? '').replace(/<[^>]+>/g, '\n');
+const SKIP_PAREN = /^(virtual|online|phone|zoom|meet|google meet|call|in person|remote|tentative|optional|s\d+|w\d+|f\d+)$/i;
+
+// Google Calendar appointment bookings often omit attendee.displayName and put the guest's name in
+// "Booked by\n<Name>\n<email>" or in the trailing parenthetical of the title ("30 min with Zeno (Ajay Kumar)").
+function calendarAttendeeName(event, address, outsideCount) {
+  const desc = stripTags(event?.description);
+  if (desc) {
+    const lines = desc.split(/\r?\n/).map(cleanSpace).filter(Boolean);
+    const at = lines.findIndex((line) => line.toLowerCase() === address);
+    if (at >= 2 && /^booked by:?$/i.test(lines[at - 2])) return lines[at - 1];
+    if (at >= 1 && /^booked by\b/i.test(lines[at - 1])) {
+      const inline = cleanSpace(lines[at - 1].replace(/^booked by:?\s*/i, ''));
+      if (inline) return inline;
+    }
+  }
+  if (outsideCount !== 1) return '';
+  const title = cleanSpace(event?.title);
+  if (!title) return '';
+  const parens = [...title.matchAll(/\(([^()]{2,80})\)/g)].map((m) => cleanSpace(m[1])).filter((s) => !SKIP_PAREN.test(s));
+  const last = parens.at(-1);
+  if (last && last.split(' ').length >= 2) return last;
+  const split = /(?:<>|\bx\b)\s*([^()<>]{3,80})$/i.exec(title);
+  if (split) {
+    const candidate = cleanSpace(split[1]);
+    if (candidate.split(' ').length >= 2) return candidate;
+  }
+  return '';
+}
+
 // The prospect key a party is grouped under: a company's email domain, a free-mail address, or a LinkedIn profile.
 const partyKey = (channel, identity) => (channel === 'email' ? prospectOf(identity) : identity);
 
@@ -39,11 +70,15 @@ export function partiesOf(event) {
   } else if (Array.isArray(event.attendees)) {
     // A calendar event: the adapter marks attendees that are machines (booking tools, group calendars) as automated.
     const organizer = String(event.organizer?.email ?? '').toLowerCase();
-    for (const attendee of event.attendees) {
-      if (!attendee?.email || attendee.self || attendee.resource || attendee.automated) continue;
+    const outside = event.attendees.filter((attendee) => {
+      if (!attendee?.email || attendee.self || attendee.resource || attendee.automated) return false;
       const address = String(attendee.email).toLowerCase();
-      if (!address.includes('@') || isOwnAddress(address)) continue;
-      const party = add(prospectOf(address), address, attendee.displayName ?? '');
+      return address.includes('@') && !isOwnAddress(address);
+    });
+    for (const attendee of outside) {
+      const address = String(attendee.email).toLowerCase();
+      const name = cleanSpace(attendee.displayName) || calendarAttendeeName(event, address, outside.length);
+      const party = add(prospectOf(address), address, name);
       party.status ??= attendee.responseStatus ?? null;
       if (address === organizer) party.started = true;
     }
@@ -75,6 +110,21 @@ export function partyLabel({ source, party, conversation } = {}) {
   return name ? name.slice(0, 200) : null;
 }
 
+// Clean person names from a party's people list ("Sharmila Bokka <sharmila@gmail.com>" -> "Sharmila Bokka"), for
+// cross-channel history lookup (e.g. matching a LinkedIn contact to a Calendar meeting booked with a personal email).
+export function partyNames(party) {
+  const names = new Set();
+  if (party?.name) names.add(cleanSpace(party.name));
+  for (const person of party?.people ?? []) {
+    const m = /^([^<>]+?)\s*<[^<>]+>$/.exec(String(person ?? ''));
+    if (m) {
+      const name = cleanSpace(m[1]);
+      if (name) names.add(name);
+    }
+  }
+  return [...names];
+}
+
 // What the funnel already counted for a party, for the models: how many of each stage and the weightiest few.
 const STAGE_ORDER = ['deal', 'qualified', 'meeting', 'reply', 'outreach'];
 export function scoredSummary(rows) {
@@ -82,6 +132,14 @@ export function scoredSummary(rows) {
   const counts = {};
   for (const row of rows) counts[row.stage] = (counts[row.stage] ?? 0) + 1;
   const recent = [...rows].sort((a, b) => STAGE_ORDER.indexOf(a.stage) - STAGE_ORDER.indexOf(b.stage) || new Date(b.at) - new Date(a.at)).slice(0, 4)
-    .map((row) => ({ stage: row.stage, on: new Date(row.at).toISOString().slice(0, 10), ...(row.title ? { title: clip(row.title, 100) } : {}), ...(row.player ? { by: row.player } : {}) }));
+    .map((row) => ({
+      stage: row.stage,
+      on: new Date(row.at).toISOString().slice(0, 10),
+      ...(row.title ? { title: clip(row.title, 100) } : {}),
+      ...(row.player ? { by: row.player } : {}),
+      ...(row.source ? { source: row.source } : {}),
+      ...(row.category ? { category: row.category } : {}),
+      ...(row.rationale ? { rationale: clip(row.rationale, 240) } : {}),
+    }));
   return { counts, recent };
 }

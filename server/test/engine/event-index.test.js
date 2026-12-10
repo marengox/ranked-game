@@ -63,3 +63,28 @@ test('bulk counts retain the player, week and stage, including take-backs in a l
   assert.ok(bulk.some(r => r.player === 'ada' && r.week === '2026-11-20' && r.n === -1 && r.points === -4));
 });
 const byWeek = (a, b) => a.week.localeCompare(b.week);
+
+test('prospectHistory links a calendar email party to prior scored LinkedIn outreach/reply by person name with verdict context', async (t) => {
+  const { store, db } = await testStore(t, '2026-11-20');
+  await db.exec(`
+    INSERT INTO outreach (entry_key, prospect, label, stage, status, occurred_at, source, ref, title)
+      VALUES ('acoaa-kevin', 'acoaa-kevin', 'Kevin Britton P.E.', 'reply', 'counted', '2026-11-18T10:00:00Z', 'linkedin', 'chat-k', ''),
+             ('acoaa-other', 'acoaa-other', 'Kevin', 'outreach', 'counted', '2026-11-18T09:00:00Z', 'linkedin', 'chat-o', '');
+    INSERT INTO ledger (player, week, points, kind, ref, event_at)
+      VALUES ('ada', '2026-11-20', 4, 'outreach', 'acoaa-kevin:reply', '2026-11-18T10:00:00Z'),
+             ('ada', '2026-11-20', 1, 'outreach', 'acoaa-other:outreach', '2026-11-18T09:00:00Z');
+    INSERT INTO verdicts (kind, ref, tier, gate_version, gate_model, gate_answers, relevant, category, points, rationale, evidence)
+      VALUES ('outreach', 'linkedin:chat-k', 'none', 'v1', 'm', '[]', true, 'customer', 0, 'Emil invited Kevin, a professional engineer, to discuss data center design.', '{}');
+  `);
+  const history = await store.prospectHistory({
+    parties: ['kfbritton@gmail.com'],
+    names: { 'kfbritton@gmail.com': ['Kevin Britton'] },
+    before: '2026-11-19T12:00:00Z',
+    ref: 'calendar:evt-1',
+  });
+  assert.equal(history['kfbritton@gmail.com']?.length, 1, 'matches full name with credentials, skips single-word "Kevin"');
+  assert.deepEqual(
+    { stage: history['kfbritton@gmail.com'][0].stage, source: history['kfbritton@gmail.com'][0].source, category: history['kfbritton@gmail.com'][0].category, rationale: history['kfbritton@gmail.com'][0].rationale },
+    { stage: 'reply', source: 'linkedin', category: 'customer', rationale: 'Emil invited Kevin, a professional engineer, to discuss data center design.' },
+  );
+});

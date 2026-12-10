@@ -118,6 +118,27 @@ test('code is checked as work, without the outreach counterparty rules', () => {
   assert.match(pr.input, /"base":"main"/);
 });
 
+test('meeting gate passes attendee names to history lookup and instructs the judge to weigh prior cross-channel outreach', async () => {
+  const seenQueries = [];
+  const runner = fakeRunner({ gate: () => ({ category: 'customer', category_probability: 0.95, real_probability: 0.95, reason: 'Prior LinkedIn customer discovery.' }) });
+  const evaluator = createEvaluator({
+    runner, prompts, company: 'Northwind Labs',
+    history: async (q) => {
+      seenQueries.push(q);
+      return { 'ajay99@gmail.com': [{ stage: 'reply', at: '2026-11-18T10:00:00Z', player: 'ada', source: 'linkedin', category: 'customer', rationale: 'Customer discovery call.' }] };
+    },
+  });
+  await evaluator.evaluate({
+    kind: 'outreach', source: 'calendar', stage: 'meeting', ref: 'calendar:evt-1', at: '2026-11-19T12:00:00Z',
+    prospect: 'ajay99@gmail.com', title: '30 min with Ada (Ajay Kumar)', description: '',
+    organizer: { email: 'ada@northwind.example' },
+    attendees: [{ email: 'ada@northwind.example', self: true, responseStatus: 'accepted' }, { email: 'ajay99@gmail.com', responseStatus: 'accepted' }],
+  });
+  assert.deepEqual(seenQueries[0].names, { 'ajay99@gmail.com': ['Ajay Kumar'] });
+  assert.match(runner.calls[0].prompt, /prior scored outreach or a reply with the same person/i);
+  assert.match(runner.calls[0].prompt, /Customer discovery call\./);
+});
+
 test('a giant PR stays inside both models\' limits: the gate gets a summary without diffs, the scorer the judge\'s budgeted text', async () => {
   const files = Array.from({ length: 3000 }, (_, i) => ({ status: 'modified', filename: `src/module${i % 40}/file${i}.js`, additions: 500, deletions: 20, changes: 520, patch: '+'.repeat(1100) }));
   const pr = { kind: 'pr', ref: 'example/project#446', repo: 'example/project', number: 446, title: 'Synthetic rewrite', author: 'example', body: 'x'.repeat(50_000), commits: Array(400).fill('Commit message'), issues: [], files, totals: { changedFiles: 3000 } };
@@ -178,7 +199,7 @@ test('the gate reads every outside party with its profile, memory and history, o
   } };
   const verdict = await evaluator.evaluate(thread);
   assert.deepEqual(looked, ['intro.example', 'contoso.example']); assert.deepEqual(asked, ['intro.example', 'contoso.example']);
-  assert.deepEqual(histories, [{ parties: ['intro.example', 'contoso.example'], before: '2026-11-02T10:00:00Z', ref: 'email:t1' }]);
+  assert.deepEqual(histories, [{ parties: ['intro.example', 'contoso.example'], names: { 'intro.example': ['Iva'], 'contoso.example': ['Ana Lee'] }, before: '2026-11-02T10:00:00Z', ref: 'email:t1' }]);
   const contoso = verdict.parties.find((p) => p.party === 'contoso.example');
   assert.deepEqual(contoso, { party: 'contoso.example', people: ['Ana Lee <ana@contoso.example>'], role: 'wrote 1 of 2 messages', profile, memory: [{ title: 'Contoso', type: 'company', text: 'Prospect met in October.' }],
     scored: { counts: { meeting: 1 }, recent: [{ stage: 'meeting', on: '2026-10-20', title: 'Contoso intro call', by: 'ben' }] } });

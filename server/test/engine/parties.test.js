@@ -80,3 +80,29 @@ test('a party\'s history is summed by stage, the weightiest stages first', () =>
     { stage: 'deal', on: '2026-10-20', title: 'Order form signed' }, { stage: 'meeting', on: '2026-10-10', by: 'ada' },
     { stage: 'reply', on: '2026-11-03', title: 'Re: drawings', by: 'ben' }, { stage: 'reply', on: '2026-11-01', title: 'Re: pilot', by: 'ada' }] });
 });
+
+test('a calendar booking without displayName extracts the attendee name from description or title, and scoredSummary keeps source, category and rationale', () => {
+  const fromDesc = partiesOf({
+    kind: 'outreach', source: 'calendar', stage: 'meeting', prospect: 'sharmila@gmail.com',
+    title: '20-30 min chat with Emil (Marengo) (Sharmila  Bokka)',
+    description: '<b>Booked by</b>\nSharmila  Bokka\nsharmila@gmail.com\n<br>Quick chat about data center design.',
+    organizer: { email: 'ada@northwind.example' },
+    attendees: [{ email: 'ada@northwind.example', self: true, responseStatus: 'accepted' }, { email: 'sharmila@gmail.com', responseStatus: 'accepted' }],
+  });
+  assert.deepEqual(fromDesc, [{ party: 'sharmila@gmail.com', people: ['Sharmila Bokka <sharmila@gmail.com>'], role: 'invited, accepted' }]);
+
+  const fromTitle = partiesOf({
+    kind: 'outreach', source: 'calendar', stage: 'meeting', prospect: 'ajay99@gmail.com',
+    title: '30 min with Zeno (Ajay Kumar)',
+    description: '',
+    organizer: { email: 'ada@northwind.example' },
+    attendees: [{ email: 'ada@northwind.example', self: true, responseStatus: 'accepted' }, { email: 'ajay99@gmail.com', responseStatus: 'accepted' }],
+  });
+  assert.deepEqual(fromTitle, [{ party: 'ajay99@gmail.com', people: ['Ajay Kumar <ajay99@gmail.com>'], role: 'invited, accepted' }]);
+
+  const summary = scoredSummary([{ stage: 'reply', at: '2026-11-02T10:00:00Z', title: '', player: 'ada', source: 'linkedin', category: 'customer', rationale: 'Customer discovery about electrical design.' }]);
+  assert.deepEqual(summary, {
+    counts: { reply: 1 },
+    recent: [{ stage: 'reply', on: '2026-11-02', by: 'ada', source: 'linkedin', category: 'customer', rationale: 'Customer discovery about electrical design.' }],
+  });
+});
