@@ -140,7 +140,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   const to = new Date(now), from = new Date(+to - span * DAY_MS);
   const store = new Store(db, { now: () => to });
   const since = historyStart();
-  const [players, ledger, lines, candidates, prs, verdicts, signals, pto, excluded, settings] = await Promise.all([
+  const [players, ledger, lines, candidates, allCandidateRefs, prs, verdicts, signals, pto, excluded, settings] = await Promise.all([
     db.query('SELECT id, name, active FROM players ORDER BY position, created_at, id'),
     store.ledgerRows(),
     lpLines(store, to),
@@ -154,6 +154,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
       LEFT JOIN outreach o ON o.source = c.source AND o.ref = c.ref AND o.stage = c.stage
       LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = c.source || ':' || c.ref
       WHERE c.occurred_at >= $1 AND c.occurred_at < $2`, [from, to]),
+    db.query("SELECT DISTINCT source, regexp_replace(ref, ':outreach$', '') AS base_ref FROM outreach_candidates"),
     db.query(`SELECT p.repo, p.number, p.player, p.title, p.url, p.merged_at, p.size, p.judge_size, p.reason, p.summary, p.judge_error, p.reverted_at, p.override_by,
         v.kind AS v_kind, v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM prs p LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE v.ref = p.repo || '#' || p.number AND v.kind IN ('pr', 'direct') ORDER BY v.decided_at DESC LIMIT 1) v ON true
@@ -209,11 +210,11 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     }
   }
 
-  const candidateRefs = new Set(candidates.rows.flatMap((c) => [c.ref, c.ref.replace(/:outreach$/, '')]));
+  const candidateRefs = new Set(allCandidateRefs.rows.map((c) => `${c.source}\u0001${c.base_ref}`));
   for (const s of await storedConversations(db)) {
     const c = s.conversation;
     const at = c?.at ?? c?.messages?.at(-1)?.at;
-    if (!at || at < iso(from) || at >= iso(to) || candidateRefs.has(String(c.ref))) continue;
+    if (!at || at < iso(from) || at >= iso(to) || candidateRefs.has(`${s.channel}\u0001${String(c.ref)}`)) continue;
     const others = (c.participants ?? []).filter((p) => p.role === 'party').map((p) => p.name ?? p.identity);
     out.push(entry({
       id: logId('r', s.channel, s.store, String(c.ref)), type: 'read', player: s.player, at, source: s.channel, sourceLabel: sourceLabel(s.channel),

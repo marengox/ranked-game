@@ -46,10 +46,14 @@ export function mailboxesOf(header) {
 
 const header = (message, name) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
 
-// Mailing lists, bulk mail and auto-replies say so in their headers, whoever sends them.
-const isAutomatedMail = (message) => /^auto-/i.test(header(message, 'Auto-Submitted'))
+// Mailing lists, bulk mail, auto-replies and Google Calendar appointment-scheduling notices (which Google sends From
+// the calendar owner's own address without Auto-Submitted/Precedence headers).
+const isCalendarBookingNotice = (subject, text) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(subject ?? '').trim())
+  && /Powered by Google Calendar appointment scheduling/i.test(text);
+const isAutomatedMail = (message, subject, text) => /^auto-/i.test(header(message, 'Auto-Submitted'))
   || /^(bulk|auto_reply|list)$/i.test(header(message, 'Precedence'))
-  || Boolean(header(message, 'List-Id'));
+  || Boolean(header(message, 'List-Id'))
+  || isCalendarBookingNotice(subject, text);
 
 const decode = (data) => Buffer.from(data ?? '', 'base64url').toString('utf8');
 export function plainText(part) {
@@ -76,12 +80,16 @@ export function ownText(text) {
 }
 
 // Mail as the conversation builder reads it: { from, to, cc, subject, at, text, automated } with raw header values.
-const mailOf = (message) => ({
-  from: header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'), subject: header(message, 'Subject'),
-  at: Number(message.internalDate) ? new Date(Number(message.internalDate)).toISOString() : null,
-  text: plainText(message.payload) || message.snippet || '',
-  automated: isAutomatedMail(message),
-});
+const mailOf = (message) => {
+  const subject = header(message, 'Subject');
+  const text = plainText(message.payload) || message.snippet || '';
+  return {
+    from: header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'), subject,
+    at: Number(message.internalDate) ? new Date(Number(message.internalDate)).toISOString() : null,
+    text,
+    automated: isAutomatedMail(message, subject, text),
+  };
+};
 
 function buildConversation(ref, mails, owner) {
   const participants = new Map();

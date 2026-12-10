@@ -33,6 +33,21 @@ const iso = (at) => new Date(at).toISOString();
 const q = (params) => new URLSearchParams(Object.entries(params).filter(([, v]) => v !== null && v !== undefined)).toString();
 const path = (id) => encodeURIComponent(id);
 
+// Unipile account statuses -> player connection state: null clears an error, a string is the error the player sees,
+// undefined leaves the connection alone (transient or informational). Shared by the account-status webhook and the
+// reconcile pass's live account check.
+export const ACCOUNT_STATUS = Object.freeze({
+  OK: null,
+  SYNC_SUCCESS: null,
+  CREATION_SUCCESS: null,
+  RECONNECTED: null,
+  CREDENTIALS: 'LinkedIn signed this session out of Unipile: reconnect LinkedIn.',
+  ERROR: 'Unipile stopped reading your LinkedIn account after an error: reconnect LinkedIn.',
+  STOPPED: 'Unipile stopped reading your LinkedIn account: reconnect LinkedIn.',
+  PERMISSIONS: 'Unipile lacks permissions on your LinkedIn account: reconnect LinkedIn.',
+  DELETED: 'Your LinkedIn account was removed from Unipile: connect LinkedIn again.',
+});
+
 // Unipile's adapter for one account. The cursor is the newest chat activity (ISO time) Unipile reported. A full scan
 // lists every chat active since `since`; a change scan lists the chats active since the cursor. Items are chat ids.
 // teammates: the other players' LinkedIn ids, players rather than parties in a shared chat.
@@ -49,9 +64,10 @@ export function unipileAdapter({ account, owner, teammates = [], now = () => new
       const floor = cursor ? Date.parse(cursor) - OVERLAP_MS : Date.parse(since);
       const listed = await list(request, page);
       const items = listed?.items ?? [];
-      const recent = items.filter((chat) => Date.parse(chat.timestamp ?? '') >= floor);
+      const dated = items.filter((chat) => Number.isFinite(Date.parse(chat.timestamp ?? '')));
+      const recent = dated.filter((chat) => Date.parse(chat.timestamp) >= floor);
       const newest = Math.max(0, ...recent.map((chat) => Date.parse(chat.timestamp)));
-      const exhausted = recent.length < items.length;
+      const exhausted = recent.length < dated.length;
       return {
         ids: recent.map((chat) => String(chat.id)),
         next: exhausted ? null : listed?.cursor || null,
@@ -159,6 +175,29 @@ export async function teamOf(ctx, accounts, { me, via }) {
   return [...ids];
 }
 
+// Checks each connected Unipile account's live source status on reconcile so a missed account-status webhook cannot
+// leave a signed-out LinkedIn session looking connected while /chats serves stale cached history.
+async function checkAccountHealth(ctx, accounts) {
+  let listed;
+  try { listed = await unipile(ctx, 'GET', '/api/v1/accounts?limit=250'); } catch { return; }
+  if (!Array.isArray(listed?.items)) return;
+  const byId = new Map(listed.items.map((a) => [String(a.id), a]));
+  const complete = !listed.cursor;
+  for (const a of accounts) {
+    const remote = byId.get(String(a.account));
+    if (!remote) {
+      if (complete) await ctx.markConnection(a.userId, { error: ACCOUNT_STATUS.DELETED }).catch(() => {});
+      continue;
+    }
+    const sources = Array.isArray(remote.sources) ? remote.sources : [];
+    const failed = sources.map((s) => ACCOUNT_STATUS[s?.status]).find((e) => typeof e === 'string');
+    if (failed) await ctx.markConnection(a.userId, { error: failed }).catch(() => {});
+    else if (a.status === 'error' && sources.length && sources.every((s) => ACCOUNT_STATUS[s?.status] === null)) {
+      await ctx.markConnection(a.userId, { syncedAt: ctx.now() }).catch(() => {});
+    }
+  }
+}
+
 // The 'unipile' source: 'unipile:scan' (the reconcile pass) fans out to one job per connected player; 'unipile:<player>'
 // syncs that player's account and offers its recent conversations to the pipeline. A pending or cooling-down sync
 // still offers what was published before, and retries later.
@@ -166,6 +205,7 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
   return async (payload = {}) => {
     const accounts = await accountsOf(ctx);
     if (!payload.player) {
+      await checkAccountHealth(ctx, accounts);
       for (const a of accounts) await ctx.request(`unipile:${a.player}`, { player: a.player });
       return {};
     }
@@ -206,7 +246,9 @@ export function unipileSource(ctx, { pipeline = null } = {}) {
     const receipt = await offer.offer(items);
     if (!failed) {
       await ctx.store.setState(key, iso(at));
-      await ctx.markConnection(mine.userId, { syncedAt: at }).catch(() => {});
+      // Never clear an error status just because /chats answered 200: Unipile keeps serving cached chats after
+      // LinkedIn signs the session out. Only an account status update (webhook or live account check) or reconnect clears it.
+      if (mine.status !== 'error') await ctx.markConnection(mine.userId, { syncedAt: at }).catch(() => {});
     }
     const waiting = receipt.waiting ? [{ waitingCount: receipt.waiting }] : [{}];
     return retryResult(waiting, [await feed.status()], ctx.now);

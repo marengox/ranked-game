@@ -491,3 +491,69 @@ test('a LinkedIn profile is stored as its public identifier, however it is typed
     assert.equal(publicIdentifierOf(typed), 'zeno-de-angeli', typed);
   }
 });
+
+test('a reconcile pass never clears an error status when cached chats still answer 200', async (t) => {
+  const w = await world(t);
+  w.api.chat('chat-pat', 'acc-ada', ADA, ['Ada', 'Pat'], PAT);
+  w.api.message('chat-pat', { sender: ADA, mine: true, at: iso(plus(-60)), text: 'Hi Pat' });
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+
+  // Unipile reports the LinkedIn session signed out; subsequent polls still get 200 from cached /chats.
+  await accountHook(w, 'CREDENTIALS');
+  const readStatus = async () => (await w.db.query("SELECT status, last_error FROM connections WHERE connector = 'unipile' AND user_id = $1", [w.users.ada])).rows[0];
+  assert.equal((await readStatus()).status, 'error');
+
+  w.clock.at = plus(300);
+  await w.processing().request('unipile:ada', { player: 'ada' });
+  await w.run();
+  const after = await readStatus();
+  assert.equal(after.status, 'error', 'reconcile must keep the connection in error until Unipile reports it healthy');
+  assert.match(after.last_error, /reconnect LinkedIn/);
+});
+
+test('changes pagination does not stop early on a chat with a missing timestamp', async () => {
+  const { unipileAdapter } = await import('../../src/connectors/unipile/messages.js');
+  const pages = {
+    '': { items: [{ id: 'c-null', timestamp: null }, { id: 'c-1', timestamp: '2026-11-18T11:59:00.000Z' }], cursor: 'p2' },
+    p2: { items: [{ id: 'c-2', timestamp: '2026-11-18T11:58:00.000Z' }, { id: 'c-old', timestamp: '2026-11-18T10:00:00.000Z' }], cursor: 'p3' },
+  };
+  const adapter = unipileAdapter({ account: 'acc-ada', owner: ADA });
+  const req = async (url) => pages[new URL(`https://x${url}`).searchParams.get('cursor') ?? ''];
+  const first = await adapter.changes(req, { cursor: '2026-11-18T11:55:00.000Z', page: null, since: '2026-11-01T00:00:00.000Z' });
+  assert.deepEqual(first.ids, ['c-1']);
+  assert.equal(first.next, 'p2', 'null timestamp must not prematurely exhaust pagination');
+  const second = await adapter.changes(req, { cursor: '2026-11-18T11:55:00.000Z', page: first.next, since: '2026-11-01T00:00:00.000Z' });
+  assert.deepEqual(second.ids, ['c-2']);
+  assert.equal(second.next, null);
+});
+
+test('unipile:scan flags a signed-out LinkedIn account from GET /api/v1/accounts even if the webhook was missed', async (t) => {
+  const w = await world(t);
+  let accountStatus = 'CREDENTIALS';
+  const baseFetch = w.api.fetch;
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    if (u.pathname === '/api/v1/accounts') {
+      return new Response(JSON.stringify({ object: 'AccountList', items: [
+        { id: 'acc-ada', type: 'LINKEDIN', sources: [{ id: 's1', status: accountStatus }] },
+        { id: 'acc-cleo', type: 'LINKEDIN', sources: [{ id: 's2', status: 'OK' }] },
+      ], cursor: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return baseFetch(url, init);
+  };
+  const { ctx } = await connectorContext({ connector: unipileConnector, settings: SETTINGS, secrets: SECRETS, fetch, now: () => w.clock.at, db: w.db,
+    request: (...args) => w.processing().request(...args) });
+  const source = unipileConnector.sources(ctx).unipile;
+  const readStatus = async (userId) => (await w.db.query("SELECT status, last_error FROM connections WHERE connector = 'unipile' AND user_id = $1", [userId])).rows[0];
+
+  await source({});
+  assert.equal((await readStatus(w.users.ada)).status, 'error');
+  assert.match((await readStatus(w.users.ada)).last_error, /reconnect LinkedIn/);
+  assert.equal((await readStatus(w.users.cleo)).status, 'connected');
+
+  // Once Unipile reports the source healthy again, the next scan clears the error.
+  accountStatus = 'OK';
+  await source({});
+  assert.deepEqual(await readStatus(w.users.ada), { status: 'connected', last_error: null });
+});

@@ -88,6 +88,10 @@ test('the mailbox keeps a thread as a conversation only when the owner wrote in 
   assert.deepEqual(extractThreadEvidence(unanswered, owner).conversations, [], 'the owner never wrote');
   const newsletter = { id: 'n2', messages: [gmail('l', '2026-11-11T10:00:00Z', { From: owner, To: 'list@acme.com', 'List-Id': '<news>' }, 'News')] };
   assert.deepEqual(extractThreadEvidence(newsletter, owner).conversations, [], 'only bulk mail from the owner');
+  const booking = { id: 'n3', messages: [gmail('bk', '2026-11-11T10:00:00Z', {
+    From: `Ada <${owner}>`, To: `${owner}, buyer@fabrikam.example`, Subject: 'Appointment booked: 30 min with Ada (Buyer) @ Fri Nov 13, 2026 9:30am - 10am (GMT) (Ada)',
+  }, '30 min with Ada (Buyer)\nBooked by\nBuyer\nbuyer@fabrikam.example\n\n~~//~~\n\nPowered by Google Calendar appointment scheduling.')] };
+  assert.deepEqual(extractThreadEvidence(booking, owner).conversations, [], 'Google Calendar appointment confirmation is automated, not outreach');
   const evidence = extractThreadEvidence({ id: 's1', messages: [gmail('s', '2026-11-12T10:00:00Z', { From: 'DocuSign <dse@docusign.net>', To: owner, Subject: 'Completed: Order Form with Globex Ltd' }, 'All parties have signed.')] }, owner);
   assert.deepEqual(evidence.conversations, []);
   assert.deepEqual(evidence.signed.map((s) => [s.ref, s.document, s.sender, s.body]), [['gmail:s', 'gmail:s', 'dse@docusign.net', 'All parties have signed.']]);

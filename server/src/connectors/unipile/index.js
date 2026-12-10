@@ -6,25 +6,12 @@
 import { timingSafeEqual } from 'node:crypto';
 import { field } from '../fields.js';
 import { unipile, apiUrlOf, configured, UnipileError } from './api.js';
-import { messageHint, publicIdentifierOf, requestFullRead, unipileSource } from './messages.js';
+import { ACCOUNT_STATUS, messageHint, publicIdentifierOf, requestFullRead, unipileSource } from './messages.js';
 
 const LINKEDIN = 'LINKEDIN';
 const ACCOUNT_WEBHOOK = 'accounts';
 const MESSAGE_WEBHOOK = 'messages';
 
-// Account status messages (Unipile's account status webhook) -> the player's connection: null clears an error,
-// a string is the error the player sees, undefined leaves the connection alone (transient or informational).
-const STATUS = {
-  OK: null,
-  SYNC_SUCCESS: null,
-  CREATION_SUCCESS: null,
-  RECONNECTED: null,
-  CREDENTIALS: 'LinkedIn signed this session out of Unipile: reconnect LinkedIn.',
-  ERROR: 'Unipile stopped reading your LinkedIn account after an error: reconnect LinkedIn.',
-  STOPPED: 'Unipile stopped reading your LinkedIn account: reconnect LinkedIn.',
-  PERMISSIONS: 'Unipile lacks permissions on your LinkedIn account: reconnect LinkedIn.',
-  DELETED: 'Your LinkedIn account was removed from Unipile: connect LinkedIn again.',
-};
 // Statuses after which Unipile may have imported LinkedIn history dated before the account's checkpoint: the account is
 // read in full again (messages.js, requestFullRead).
 const HISTORY_ARRIVED = new Set(['SYNC_SUCCESS', 'CREATION_SUCCESS', 'RECONNECTED']);
@@ -48,7 +35,7 @@ function verified(ctx, req, body) {
 async function accountStatus(ctx, req, body) {
   const event = verified(ctx, req, body)?.AccountStatus;
   const accountId = event?.account_id;
-  const error = STATUS[event?.message];
+  const error = ACCOUNT_STATUS[event?.message];
   if (!accountId || error === undefined) return { status: 200, body: { ok: true, ignored: true } };
   const connection = (await ctx.connections()).find((c) => c.externalId === String(accountId));
   if (!connection) return { status: 200, body: { ok: true, ignored: true } };

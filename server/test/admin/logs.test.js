@@ -58,3 +58,22 @@ test('the log shows each player\'s incoming events with what became of them and 
   await assert.rejects(logEntry(db, 'nonsense'), /No such log entry/);
   await assert.rejects(listLogs(db, { days: 90 }), /must be 1 to 31/);
 });
+
+test('a conversation already offered before the log window is not listed as ignored when a follow-up lands inside the window', async (t) => {
+  const { store, clock, db } = await testStore(t, AT);
+  const pipeline = createOutreachPipeline({ store, now: () => clock.at });
+  // Outreach and reply happened 5 days ago (outside a 3-day window), then a follow-up arrived today.
+  const conv = conversation('t-old-scored', 'ada', [
+    { from: 'ada@northwind.example', to: ['pat@acme.example'], at: '2026-11-13T09:00:00Z' },
+    { from: 'pat@acme.example', to: ['ada@northwind.example'], at: '2026-11-13T10:00:00Z' },
+    { from: 'ada@northwind.example', to: ['pat@acme.example'], at: '2026-11-18T08:00:00Z' },
+  ]);
+  await pipeline.offer([{ ...conv, player: 'ada', owner: 'ada@northwind.example', at: '2026-11-18T08:00:00Z' }]);
+  await db.query("INSERT INTO gmail_mailboxes (owner) VALUES ('ada@northwind.example')");
+  await db.query("INSERT INTO gmail_evidence (owner, kind, ref, occurred_at, payload) VALUES ('ada@northwind.example', 'conversations', 't-old-scored', '2026-11-18T08:00:00Z', $1)",
+    [JSON.stringify({ ...conv, owner: 'ada@northwind.example', at: '2026-11-18T08:00:00Z' })]);
+
+  const log = await listLogs(db, { days: 3, now: clock.at });
+  const adaIgnored = log.players.find((p) => p.id === 'ada').entries.filter((e) => e.type === 'read' && e.outcome === 'ignored');
+  assert.deepEqual(adaIgnored, [], 'already-offered conversation must not show as "not offered yet"');
+});

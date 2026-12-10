@@ -149,18 +149,40 @@ export function createAttendance({ google, series: configured = [], userIds = {}
     return { firstJoins, conferences: conferences.map(({ name, space, startTime, endTime }) => ({ name, space, startTime, endTime })), sessions };
   }
 
-  // A title names the series: the recurring event whose instances in the coming or past week carry that title.
-  async function resolveTitle(store, { calendar, title: wanted }, at) {
+  const parseKnownTitles = (raw) => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed.filter((id) => typeof id === 'string' && id);
+    } catch { /* legacy single seriesId string */ }
+    return typeof raw === 'string' && raw.trim() ? [raw.trim()] : [];
+  };
+
+  async function hasUnresolved(store, calendar, seriesId) {
+    const raw = await store.getState('ranked_attendance:v1:' + encode([calendar, seriesId]));
+    if (!raw) return false;
+    try {
+      const st = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      return Object.values(st?.occurrences ?? {}).some((entry) => !entry.cancelled && !players.every((p) => entry.done?.[p.id]));
+    } catch { return false; }
+  }
+
+  // A title names every active recurring series whose instances in the past or coming week carry that exact title,
+  // plus any previously tracked series that still has an unresolved occurrence.
+  async function resolveTitles(store, { calendar, title: wanted }, at) {
     const key = 'ranked_attendance:title:' + encode([calendar, wanted.toLowerCase()]);
-    const known = await store.getState(key);
-    if (known) return known;
+    const previous = parseKnownTitles(await store.getState(key));
     const events = await list(calendar, calendarScope, 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(calendar) + '/events', 'items', {
       singleEvents: 'true', maxResults: '250', q: wanted, timeMin: iso(at - 7 * DAY), timeMax: iso(at + 7 * DAY),
     });
-    const match = events.find((e) => e.recurringEventId && String(e.summary ?? '').trim().toLowerCase() === wanted.toLowerCase());
-    if (!match) return null;
-    await store.setState(key, match.recurringEventId);
-    return match.recurringEventId;
+    const active = [...new Set(events
+      .filter((e) => e.recurringEventId && e.status !== 'cancelled' && String(e.summary ?? '').trim().toLowerCase() === wanted.toLowerCase())
+      .map((e) => e.recurringEventId))];
+    const carry = [];
+    for (const id of previous) if (!active.includes(id) && await hasUnresolved(store, calendar, id)) carry.push(id);
+    const resolved = [...active, ...carry];
+    if (resolved.length) await store.setState(key, JSON.stringify(resolved));
+    return resolved;
   }
 
   async function sync({ store, now = new Date(), log = () => {} }) {
@@ -178,14 +200,26 @@ export function createAttendance({ google, series: configured = [], userIds = {}
       entry.pending = why; result.pending++;
       log('ranked_attendance_pending', { ...detail, reason: why });
     };
+    const targets = [];
+    const seenTargets = new Set();
     for (const configuredSeries of series) {
       const { calendar } = configuredSeries;
-      let seriesId = configuredSeries.seriesId;
-      if (!seriesId) {
-        try { seriesId = await resolveTitle(store, configuredSeries, at); }
+      let idsToSync;
+      if (configuredSeries.seriesId) {
+        idsToSync = [configuredSeries.seriesId];
+      } else {
+        try { idsToSync = await resolveTitles(store, configuredSeries, at); }
         catch (error) { result.pending++; log('ranked_attendance_pending', { calendar, reason: error.message, status: error.status }); continue; }
-        if (!seriesId) { result.pending++; log('ranked_attendance_pending', { calendar, reason: 'No recurring event with that title' }); continue; }
+        if (!idsToSync.length) { result.pending++; log('ranked_attendance_pending', { calendar, reason: 'No recurring event with that title' }); continue; }
       }
+      for (const seriesId of idsToSync) {
+        const pair = encode([calendar, seriesId]);
+        if (seenTargets.has(pair)) continue;
+        seenTargets.add(pair);
+        targets.push({ calendar, seriesId });
+      }
+    }
+    for (const { calendar, seriesId } of targets) {
       const key = 'ranked_attendance:v1:' + encode([calendar, seriesId]);
       const raw = await store.getState(key);
       const state = raw == null ? { version: 1, enabledAt: iso(at), occurrences: {} } : typeof raw === 'string' ? json(raw, key) : structuredClone(raw);
@@ -276,8 +310,17 @@ export function createAttendance({ google, series: configured = [], userIds = {}
         }
         if (!candidates.length) continue;
         let proof;
-        try { proof = await evidence(calendar, snap, at); }
-        catch (error) { pending(entry, error.message, { calendar, seriesId, occurrence: id, status: error.status }); continue; }
+        // Meet conference records belong to the event's organizer; if standupCalendar is an attendee and the organizer
+        // is a connected player, read Meet through the organizer first so declined/absent standupCalendar days still work.
+        const organizer = email(event.organizer?.email);
+        const meetSubjects = organizer && organizer !== calendar && players.some((p) => email(p.email) === organizer)
+          ? [organizer, calendar] : [calendar];
+        let evidenceError;
+        for (const subject of meetSubjects) {
+          try { proof = await evidence(subject, snap, at); evidenceError = null; break; }
+          catch (error) { evidenceError = error; }
+        }
+        if (evidenceError) { pending(entry, evidenceError.message, { calendar, seriesId, occurrence: id, status: evidenceError.status }); continue; }
         // A late cancellation is an exemption, including one which arrived
         // while we were reading Meet. Recheck immediately before finalization.
         let finalResponses;

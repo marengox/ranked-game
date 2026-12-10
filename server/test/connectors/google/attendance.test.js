@@ -531,3 +531,56 @@ test('an unverified acceptance after a declined snapshot is not finalized as exe
   const state = JSON.parse([...h.state.values()][0]);
   assert.equal(Object.values(state.occurrences)[0].done.two, undefined);
 });
+
+test('title resolution tracks all recurring series with the same title, even with a legacy single-ID cache', async () => {
+  const h = setup({ env: { ...env, series: [{ calendar: 'organizer@example.com', title: 'Standup' }] } });
+  const weekly = occurrence(START - 2 * DAY, { id: 'weekly_old', recurringEventId: 'weekly-series', summary: 'Standup', hangoutLink: 'https://meet.google.com/aaa-bbbb-ccc' });
+  const daily = occurrence(START, { id: 'daily_today', recurringEventId: 'daily-series', summary: 'Standup', hangoutLink: 'https://meet.google.com/abc-defg-hij' });
+  const bySeries = { 'weekly-series': [weekly], 'daily-series': [daily] };
+  // Legacy cache already pinned to the older weekly series (the exact production failure mode).
+  await h.store.setState('ranked_attendance:title:' + encodeURIComponent('organizer@example.com') + ':standup', 'weekly-series');
+  const baseGet = h.google.get;
+  h.google.get = async (subject, scope, raw) => {
+    const url = new URL(raw);
+    if (url.hostname === 'www.googleapis.com' && url.pathname.endsWith('/events')) {
+      return { items: [weekly, daily] };
+    }
+    const inst = /\/events\/([^/]+)\/instances$/.exec(url.pathname);
+    if (url.hostname === 'www.googleapis.com' && inst) {
+      return { items: structuredClone(bySeries[decodeURIComponent(inst[1])] || []) };
+    }
+    if (url.hostname === 'www.googleapis.com' && url.pathname.endsWith('/daily_today')) return structuredClone(daily);
+    return baseGet(subject, scope, raw);
+  };
+  conference(h, 'today', [['111', 5], ['222', 1], ['333', 1]], START);
+  await h.before();
+  const result = await h.sync();
+  assert.equal(result.pending, 0);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['one', -3]]);
+});
+
+test('Meet conference records are read via the connected event organizer when standupCalendar is an attendee', async () => {
+  const attendeeSeries = { calendar: 'one@example.com', seriesId: 'standup-series' };
+  const h = setup({ env: { ...env, series: [attendeeSeries] } });
+  h.events = [occurrence(START, {
+    organizer: { email: 'two@example.com' },
+    attendees: [
+      { email: 'one@example.com', responseStatus: 'declined' },
+      { email: 'two@example.com', responseStatus: 'accepted' },
+      { email: 'three@example.com', responseStatus: 'accepted' },
+    ],
+  })];
+  conference(h, 'today', [['222', 1], ['333', 6]], START);
+  const baseGet = h.google.get;
+  h.google.get = async (subject, scope, raw) => {
+    const url = new URL(raw);
+    // Attendee one@example.com declined and cannot see Meet records; organizer two@example.com can.
+    if (url.hostname === 'meet.googleapis.com' && subject !== 'two@example.com') return { conferenceRecords: [] };
+    return baseGet(subject, scope, raw);
+  };
+  await h.before();
+  const result = await h.sync();
+  assert.equal(result.pending, 0);
+  assert.deepEqual(awards(h).map((a) => [a.player, a.points]), [['three', -3]]);
+  assert.ok(h.calls.some((c) => c.url.hostname === 'meet.googleapis.com' && c.subject === 'two@example.com'));
+});
