@@ -166,7 +166,7 @@ test('GitHub end to end: admin setup, player links, signed webhook, judged and o
   assert.equal(row.player, 'cleo');
   assert.ok(calls.includes('decisions') && calls.includes('judge'));
   const score = await until(async () => (await engine.store.weeklyScores()).find((s) => s.player === 'cleo' && s.score > 0));
-  assert.equal(score.score, 3);
+  assert.equal(score.score, 2);
   const status = (await admin.get('/api/admin/connectors')).data.connectors.find((c) => c.id === 'github').status;
   assert.ok(status.lastSyncAt);
   assert.ok(status.health.ok);

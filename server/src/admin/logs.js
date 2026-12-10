@@ -275,24 +275,17 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
 
   for (const p of pto.rows) {
     out.push(entry({ id: logId('o', p.player, p.day), type: 'pto', player: p.player, at: iso(closeInstant(p.day) - DAY_MS + 1), source: 'pto', sourceLabel: 'PTO',
-      what: 'PTO day', title: p.day, outcome: 'pto', points: 0, lp: 0, why: p.source === 'calendar' ? 'From the calendar: no duels, LP does not move.' : 'Set by the player: no duels, LP does not move.', detail: false }));
+      what: 'PTO day', title: p.day, outcome: 'pto', points: 0, lp: 0, why: p.source === 'calendar' ? 'From the calendar: PTO day.' : 'Set by the player: PTO day.', detail: false }));
   }
 
-  for (const t of lines.teammates) {
-    if (t.at < iso(from) || t.at >= iso(to)) continue;
-    out.push(entry({ id: `t:${t.player}:${t.at}:${t.ref}`, type: 'teammates', player: t.player, at: t.at, source: 'engine', sourceLabel: 'Scoring engine',
-      what: "Teammates' progress", title: "Teammates' progress", outcome: 'lp', points: 0, lp: round(t.gain), lpAfter: round(t.lp),
-      why: t.after ? 'Settled right after the task, because before it would have taken LP below 0.' : 'What teammates scored since your previous task did to your duels, settled before this task.',
-      ref: t.ref, detail: false }));
-  }
   for (const d of lines.days) {
     if (d.open) continue;
     const at = closeInstant(d.day);
     if (at < from || at >= to) continue;
     out.push(entry({ id: `d:${d.player}:${d.day}`, type: 'close', player: d.player, at: iso(at), source: 'engine', sourceLabel: 'Scoring engine',
-      what: 'Day close', title: `Close of ${d.day}`, outcome: 'lp', points: 0, lp: round((d.close ?? 0) + (d.raid ?? 0)), lpAfter: round(d.lp),
-      why: d.away ? 'PTO day: no duels.' : 'The day settled against where everyone finished.',
-      breakdown: { tasks: round(d.gain), teammates: round(d.drift), close: round(d.close), penalties: round(d.penalty), raid: round(d.raid), net: round(d.delta + (d.raid ?? 0)), lp: round(d.lp), placing: d.placing },
+      what: 'Day close', title: `Close of ${d.day}`, outcome: 'lp', points: 0, lp: round(d.raid ?? 0), lpAfter: round(d.lp),
+      why: d.away ? 'PTO day.' : d.raid ? 'Raid reward paid at day close.' : 'End-of-day summary.',
+      breakdown: { tasks: round(d.gain), penalties: round(d.penalty), raid: round(d.raid), net: round(d.delta + (d.raid ?? 0)), lp: round(d.lp) },
       detail: false }));
   }
 

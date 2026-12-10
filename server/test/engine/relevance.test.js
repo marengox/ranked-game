@@ -81,13 +81,13 @@ test('the gate prompt is picked per kind of event; the classifier reason reaches
 test('scorer uses typed scale, persists all gate answers and maps fixed points', async () => {
   const runner = fakeRunner({ score: () => ({ tier: 'major', rationale: 'Signed NDA' }) });
   const verdict = await createEvaluator({ runner, prompts, effort: 'high' }).evaluate({ kind: 'social', ref: 'synthetic', text: 'We signed an NDA with a customer.' });
-  assert.equal(verdict.points, 20); assert.equal(verdict.tier, 'major');
+  assert.equal(verdict.points, 8); assert.equal(verdict.tier, 'major');
   assert.deepEqual(verdict.gateAnswers.map((a) => a.name), ['real']);
   assert.deepEqual(runner.calls.map((c) => c.role), ['gate', 'score']);
   assert.deepEqual(runner.calls[1].schema, SCORE_SCHEMA());
   assert.match(runner.calls[1].prompt, /^\[impact-scorer\]/);
   assert.equal(verdict.gateModel, 'fake/gate-model'); assert.equal(verdict.scoreModel, 'fake/score-model'); assert.equal(verdict.scoreVersion, 'v-impact-scorer');
-  assert.deepEqual(IMPACT_TIERS.map((t) => t.points), [0, 2, 3, 5, 8, 20]);
+  assert.deepEqual(IMPACT_TIERS.map((t) => t.points), [0, 2, 2, 4, 4, 8]);
   assert.equal(runner.calls[1].effort, 'high');
   assert.throws(() => createEvaluator({ prompts }), /needs a runner/);
   assert.throws(() => createEvaluator({ runner }), /needs prompts/);
@@ -163,7 +163,7 @@ test('personal social posts use their own relevance predicate without counterpar
   assert.equal(mapGateAnswers([{ name: 'real', type: 'predicate', probability: 1 }], 'social').relevant, true);
   const runner = fakeRunner({ gate: () => ({ real_probability: 1, reason: 'ok' }), score: () => ({ tier: 'small', rationale: 'Original relevant post' }) });
   const verdict = await createEvaluator({ runner, prompts }).evaluate({ kind: 'social', ref: 'post', text: 'Our demo' });
-  assert.equal(verdict.points, 3);
+  assert.equal(verdict.points, 2);
 });
 
 test('a reply is qualified like every other stage: a real human is not enough, the counterparty has to matter', () => {
@@ -240,7 +240,7 @@ test('the gate decides every pipeline stage with no scorer call; PRs and social 
     assert.equal(verdict.relevant, true); assert.equal(verdict.scorePending, false); assert.equal(verdict.points, 0); assert.equal(verdict.rationale, 'A prospect picked a time.');
   }
   assert.ok(yes.calls.every((c) => c.role === 'gate'), 'no impact-scorer call for a pipeline stage');
-  for (const event of work) assert.equal((await createEvaluator({ runner: yes, prompts }).evaluate(event)).points, 3);
+  for (const event of work) assert.equal((await createEvaluator({ runner: yes, prompts }).evaluate(event)).points, 2);
   assert.equal(yes.calls.filter((c) => c.role === 'score').length, 2, 'PRs and social posts keep their AI tiers');
 });
 

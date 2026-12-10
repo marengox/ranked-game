@@ -125,7 +125,13 @@ export function bossLine(boss, style) {
 function formatDaily(item, ctx) {
   const style = styleOf(item, ctx);
   const rows = item.players.map((p, i) => {
-    const parts = [p.gain || p.drift || p.close || p.penalty < 0 ? `${p.gain ? `${signedLp(p.gain)} tasks` : 'no tasks'}${p.drift ? ` · ${signedLp(p.drift)} teammates` : ''} · ${signedLp(p.close ?? 0)} close${p.penalty < 0 ? ' · ' + signedLp(p.penalty) + ' attendance' : ''} = *${signedLp(p.delta)}*` : 'quiet day'];
+    const segs = [];
+    if (p.gain) segs.push(`${signedLp(p.gain)} tasks`);
+    else if (p.drift || p.close || p.penalty < 0) segs.push('no tasks');
+    if (p.drift) segs.push(`${signedLp(p.drift)} teammates`);
+    if (p.close) segs.push(`${signedLp(p.close)} close`);
+    if (p.penalty < 0) segs.push(`${signedLp(p.penalty)} attendance`);
+    const parts = [segs.length ? `${segs.join(' · ')} = *${signedLp(p.delta)}*` : 'quiet day'];
     if (p.raid > 0) parts.push(`+${p.raid} raid`);
     const rank = p.from && p.from !== p.rankName ? ` ${p.rankUp ? '⬆️' : '⬇️'} ${esc(p.from)} → *${esc(p.rankName)}*` : ` ${esc(p.rankName)}`;
     return `${MEDALS[i] ?? '▫️'} *${esc(p.name)}*${rank} · ${fmtLp(p.lp)} LP: ${parts.join(' · ')}`;

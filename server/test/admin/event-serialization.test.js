@@ -27,7 +27,7 @@ async function checkTransitions(db, id) {
   assert.deepEqual(new Set([first.to_tier, last.to_tier]), new Set(['significant', 'major']));
   assert.deepEqual([first.from_tier, first.before], ['small', 3]);
   assert.deepEqual([last.from_tier, last.before], [first.to_tier, first.after]);
-  assert.deepEqual([tier, points], [last.to_tier, last.to_tier === 'major' ? 20 : 8]);
+  assert.deepEqual([tier, points], [last.to_tier, last.to_tier === 'major' ? 8 : 4]);
   assert.equal(last.after, points);
 }
 
@@ -42,7 +42,7 @@ test('concurrent corrections at the same timestamp form one chain', async (t) =>
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
   assert.equal(results.find((r) => r.status === 'rejected').reason.status, 409);
   assert.equal((await history(db, 'same')).length, 1);
-  assert.equal((await getEvent(db, same)).points, 20);
+  assert.equal((await getEvent(db, same)).points, 8);
 });
 
 test('a re-score uses the latest tier even when an override lands during evaluation', async (t) => {
@@ -50,10 +50,10 @@ test('a re-score uses the latest tier even when an override lands during evaluat
   const id = await seed(db, 'rescore');
   const result = await rescoreEvent(db, id, { now, evaluate: async () => {
     await correct(db, id, 'significant');
-    return { ...verdict, tier: 'major', points: 20 };
+    return { ...verdict, tier: 'major', points: 8 };
   } });
   assert.equal(result.from, 'significant');
-  assert.equal(result.delta, 12);
+  assert.equal(result.delta, 4);
   await checkTransitions(db, id);
 });
 

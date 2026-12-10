@@ -42,7 +42,7 @@ test('the calendar sync sets and clears only its own days, from the open day on;
   await assert.rejects(store.syncCalendarPto({ player: 'ada', from: '2026-11-17', to: '2026-11-30', days: [] }), (e) => e.status === 400, 'never a closed day');
 });
 
-test('on a PTO day the player has no match: no LP change, and the median leaves them out', async (t) => {
+test('on a PTO day the player has no match: no LP change, marked away', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-17T19:00:00Z');
   const award = (player, at, points, ref) => store.award({ player, eventAt: new Date(at), points, kind: 'pr', ref });
   await award('cleo', '2026-11-17T18:00:00Z', 30, 'example/app#1');
@@ -54,9 +54,8 @@ test('on a PTO day the player has no match: no LP change, and the median leaves 
   const after = new Date('2026-11-19T01:00:00Z'); // the 18th has closed
   const { players } = await readCareer(store, after);
   const day = (id, d) => players.find((p) => p.id === id).days.find((x) => x.day === d);
-  assert.equal(day('ada', '2026-11-18').median, 5, 'the median of Ada and Ben only (2 and 8)');
   const [before, pto] = [day('cleo', '2026-11-17'), day('cleo', '2026-11-18')];
-  assert.ok(before.lp > 0);
+  assert.equal(before.lp, 30);
   assert.deepEqual([pto.away, pto.delta, pto.lp], [true, 0, before.lp]);
   assert.equal(day('ada', '2026-11-18').away, false);
   // The board says it was a PTO day, and nothing else about it.

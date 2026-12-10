@@ -10,11 +10,8 @@ const GROUPS = [
   { key: 'attendance', title: 'Attendance', fields: ['graceMinutes', 'late', 'absent'], labels: { graceMinutes: 'Grace (minutes)', late: 'Late (LP lost)', absent: 'Absent (LP lost)' } },
   { key: 'sizes', title: 'Pull request sizes (legacy buckets)', fields: ['none', 'S', 'M', 'L'] },
 ];
-const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['placement', 'Placement days'], ['demotionBuffer', 'Demotion buffer (LP)']];
-const LADDER = [
-  ['scale', 'Duel stake s (LP)'], ['par', 'Duel width p (points)'], ['duelLossWeight', 'Loss weight'], ['duelK', 'MMR effect on stakes'], ['mmrScale', 'MMR scale'],
-  ['mmrHalfLife', 'MMR half-life (days)'], ['dealBankMinUsd', 'Deal minimum (USD)'],
-];
+const MAIN = [['raid', 'Raid reward (LP per goal beaten)'], ['target', 'A good week (points, for bosses that count weeks)'], ['demotionBuffer', 'Demotion buffer (LP)']];
+const LADDER = [['dealBankMinUsd', 'Deal minimum (USD)']];
 const words = (s) => s.charAt(0).toUpperCase() + s.slice(1).replace(/([A-Z])/g, ' $1').toLowerCase();
 
 function Num({ label, value, onChange }) {
@@ -97,9 +94,9 @@ export default function Rules() {
             </div>
           ))}
           <details>
-            <summary>Advanced: the ladder (the daily duels and ranks)</summary>
+            <summary>Advanced: ranks and thresholds</summary>
             <div className="stack">
-              <p className="muted small">How LP moves: every game day each player duels every teammate playing that day. A duel won by d points pays s × ln(1 + d ÷ p), and a lost one costs the loss weight times that. Each day's LP is the average of its duels, moving on each of the player's events and squared at the day's close. The hidden MMR (a moving average of each player's form, over the half-life) tilts the stakes: beating a stronger player pays more and losing to one costs less, the more so the higher "MMR effect on stakes" (0 turns it off); "MMR scale" is the MMR difference, in points, that counts as one step. s sets how much LP a duel is worth; p sets how many points it takes before a win's worth flattens. Change these only if you know what they do.</p>
+              <p className="muted small">Pure points race: every scored piece of work adds its exact point value straight to the player's LP (1 point = 1 LP), with no duels, no MMR, and no placement period. Attendance penalties deduct flat LP; beaten monthly goals add the raid reward to everyone.</p>
               <div className="grid-3">{LADDER.map(([k, label]) => <Num key={k} label={label} value={scoring[k]} onChange={(v) => setScoring({ ...scoring, [k]: v })} />)}</div>
               <Field label="Rank floors (LP, increasing, one fewer than ranks)"><input value={lists.bands} onChange={(e) => setLists({ ...lists, bands: e.target.value })} /></Field>
               <Field label="Rank names (lowest first)"><input value={lists.ranks} onChange={(e) => setLists({ ...lists, ranks: e.target.value })} /></Field>

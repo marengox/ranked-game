@@ -29,21 +29,21 @@ function runner(real = 0.95) {
 const judgeOn = (run) => ({ evaluator: createEvaluator({ runner: run, prompts: fakePrompts }) });
 const awards = async (store) => (await store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => Number(r.points)).sort((a, b) => a - b);
 
-test('the default points table is 1, 4, 12, 25, 60', () => {
-  assert.deepEqual(DEFAULT_RULES.outreach, { outreach: 1, reply: 4, meeting: 12, qualified: 25, deal: 60 });
+test('the default points table is 1, 4, 8, 10, 50', () => {
+  assert.deepEqual(DEFAULT_RULES.outreach, { outreach: 1, reply: 4, meeting: 8, qualified: 10, deal: 50 });
 });
 
-test('PRs and social posts keep AI tiers: PR S/M/L 3/8/20, a social post 2, a substantial one 5; no tier is outreach', () => {
-  assert.deepEqual(DEFAULT_RULES.sizes, { none: 0, S: 3, M: 8, L: 20 });
-  assert.deepEqual(DEFAULT_RULES.social, { dailyCap: 2, post: 2, substantial: 5 });
-  assert.deepEqual(DEFAULT_IMPACT_TIERS.map((t) => t.points), [0, 2, 3, 5, 8, 20]);
+test('PRs and social posts keep AI tiers: PR S/M/L 2/4/8, a social post 2, a substantial one 4; no tier is outreach', () => {
+  assert.deepEqual(DEFAULT_RULES.sizes, { none: 0, S: 2, M: 4, L: 8 });
+  assert.deepEqual(DEFAULT_RULES.social, { dailyCap: 2, post: 2, substantial: 4 });
+  assert.deepEqual(DEFAULT_IMPACT_TIERS.map((t) => t.points), [0, 2, 2, 4, 4, 8]);
   for (const tier of DEFAULT_IMPACT_TIERS) assert.doesNotMatch(tier.description, /outreach|reply|meeting|qualified|deal|NDA/i, tier.id);
   setRules(DEFAULT_RULES, DEFAULT_IMPACT_TIERS);
   // The scorer's tier sets a PR's points and its size bucket; a social post is bucketed to post or substantial.
   const pr = (id) => impactRuling({ points: DEFAULT_IMPACT_TIERS.find((t) => t.id === id).points }, 'PR');
-  assert.deepEqual(['small', 'significant', 'major'].map(pr).map((r) => [r.size, r.points]), [['S', 3], ['M', 8], ['L', 20]]);
+  assert.deepEqual(['small', 'significant', 'major'].map(pr).map((r) => [r.size, r.points]), [['S', 2], ['M', 4], ['L', 8]]);
   const post = (tier) => pointsFor({ relevant: true, tier, rationale: 'A post.' });
-  assert.deepEqual(['minimal', 'small', 'moderate', 'major'].map(post), [2, 2, 5, 5]);
+  assert.deepEqual(['minimal', 'small', 'moderate', 'major'].map(post), [2, 2, 4, 4]);
 });
 
 test('a pipeline stage is classified on the fast model only and scores its table points', async (t) => {
@@ -52,7 +52,7 @@ test('a pipeline stage is classified on the fast model only and scores its table
   const pipeline = createOutreachPipeline({ store, judge: judgeOn(run), now: () => clock.at });
   const receipt = await pipeline.offer([outbound('opened', 'ada', 'pat@acme.example', AT), meeting('call', 'ada', 'kim@initech.example', AT)]);
   assert.deepEqual(receipt, { counted: 3, rejected: 0, waiting: 0 });
-  assert.deepEqual(await awards(store), [1, 4, 12], 'outreach, reply and meeting score the table');
+  assert.deepEqual(await awards(store), [1, 4, 8], 'outreach, reply and meeting score the table');
   assert.deepEqual(run.calls.map((c) => c.role), ['gate', 'gate', 'gate'], 'no impact-scorer call');
   const verdict = await store.getVerdict('outreach', 'calendar:call');
   assert.equal(verdict.scorePending, false); assert.equal(verdict.rationale, 'A real customer.');

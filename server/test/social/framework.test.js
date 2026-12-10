@@ -38,7 +38,7 @@ test('a player who links their X handle on the dashboard gets their post scored 
   };
   const judged = [];
   const { ctx, db } = await connectorContext({ connector: x, secrets: { bearerToken: 'fw-x-token' }, fetch, now: () => clock.at,
-    judge: { evaluateEvent: async (event) => { judged.push(event); return ruling({ tier: 'moderate', points: 5 }); } } });
+    judge: { evaluateEvent: async (event) => { judged.push(event); return ruling({ tier: 'moderate', points: 4 }); } } });
   t.after(() => db.close());
   const ada = await userOf(db, 'ada');
   await linkIdentity(db, { connector: 'x', field: 'x', userId: ada, value: '@ada_builds' });
@@ -52,7 +52,7 @@ test('a player who links their X handle on the dashboard gets their post scored 
   const awards = await ledger(db);
   assert.equal(awards.length, 1);
   assert.equal(awards[0].player, 'ada');
-  assert.equal(Number(awards[0].points), 5);
+  assert.equal(Number(awards[0].points), 4);
   assert.equal(JSON.parse(awards[0].note).url, 'https://x.com/i/web/status/7');
   assert.ok(calls.every((c) => c.init.headers.Authorization === 'Bearer fw-x-token'));
   assert.equal(calls.filter((c) => c.u.pathname.startsWith('/2/users/by/')).length, 1, 'the handle lookup is cached in connector state');

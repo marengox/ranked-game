@@ -211,7 +211,7 @@ function Detail({ e, threshold, historyStart, onClose }) {
             <div className="log-five">
               <Section title="What">
                 <KV rows={[['Event', e.what], ['Stage', e.stage], ['With', e.party], ['Points', e.points ? signed(e.points, 0) : '0'], ['LP moved', signed(e.lp)], ['LP after', e.lpAfter != null ? e.lpAfter.toFixed(2) : firstLp ? firstLp.lp.toFixed(2) : null], ['Tier', e.tier]]} />
-                {e.breakdown && <KV rows={[['From tasks', signed(e.breakdown.tasks)], ["Teammates' progress", signed(e.breakdown.teammates)], ['At close', signed(e.breakdown.close)], ['Penalties', signed(e.breakdown.penalties)], ['Raid', signed(e.breakdown.raid)], ['Net', signed(e.breakdown.net)], ['LP at close', e.breakdown.lp?.toFixed(2)], ['Placing', e.breakdown.placing ? 'yes' : 'no']]} />}
+                {e.breakdown && <KV rows={[['From tasks', signed(e.breakdown.tasks)], ['Penalties', signed(e.breakdown.penalties)], ['Raid', signed(e.breakdown.raid)], ['Net', signed(e.breakdown.net)], ['LP at close', e.breakdown.lp?.toFixed(2)]]} />}
               </Section>
               <Section title="When">
                 <Timeline steps={[['Happened', e.at], ['Read by the server', t.seen_at ?? e.seenAt], ['Judged', t.classified_at ?? d.verdict?.decidedAt], ['Awarded', t.awarded_at], ['On the board', t.applied_at], ['Counts for LP at', firstLp?.countedAt]]} />

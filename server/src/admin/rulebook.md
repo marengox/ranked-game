@@ -10,17 +10,17 @@
 
 ### The game in a minute
 
-1. **Work** earns you points the moment it is scored: a merged PR, a reply, a meeting, a deal or a relevant social post. Every kind of work has a known value.
-2. Every **game day** you play a **duel** against each teammate: whoever has more points that day wins it. Win your duels and your LP goes up, lose them and it goes down. Attendance penalties can take LP back. A card shows each change.
+1. **Work** earns you LP the moment it is scored: a merged PR, an outreach, a reply, a meeting, a deal or a relevant social post. Every kind of work has a known, fixed LP value.
+2. It is a **pure points race** to the top: every piece of work adds straight to your season LP, with no daily cap and no hidden modifiers. Attendance penalties can take LP back. A card shows each change.
 3. LP sets your **rank**. Higher ranks unlock gear.
 4. Every goal the team beats hurts that month's **raid boss**, pays **+{{raid}} LP**, and a fallen boss drops loot.
-5. At the end of the season the highest LP wins the **season**. Then LP starts over at 0, after a fresh placement.
+5. At the end of the season the highest LP wins the **season**. Then LP starts over at 0 for the next race.
 
 > You never claim, size or confirm anything. Scoring runs by itself, all day, and the game only shows you the result. See [What's automatic](#auto).
 
 ## How work is scored {#points "Work"}
 
-Everything you ship is scored automatically and earns **points**. Your points for the day, against the team's, move your LP (see [Daily LP](#lp)). The game itself only shows LP and rank, and this book is where the points live.
+Everything you ship is scored automatically and adds **LP** directly to your season total (see [Daily LP](#lp)). Every kind of work has a fixed, transparent value.
 
 **There is one normal day, the same for everyone.** Any work counts for anyone: a PR counts the same whoever merges it, and a reply counts the same whoever lands it. Nobody is tied to one kind of work.
 
@@ -89,58 +89,38 @@ Attendance is separate from outreach: a standup is not a customer meeting or a t
 - Declining before the meeting's start is exempt.
 - Join using your linked company Google account. Anonymous, telephone and unlinked-account joins do not count as attendance. Other participants, including notetakers, do not block the meeting; display names are never used to identify players.
 - Unknown attendance evidence stays **pending**, with **no penalty** until it is established. An RSVP change between observations also stays pending when its timing cannot be verified; it is not an exemption and does not remove a finalized penalty.
-- Penalties are automatic, flat and separate from your points: they never change who wins a duel. They cannot take LP below zero. The list shows the actual LP lost, which may be less than the nominal penalty near zero.
+- Penalties are automatic, flat deductions from your LP. They cannot take LP below zero. The list shows the actual LP lost, which may be less than the nominal penalty near zero.
 - There is no manual submission, correction control or shadow mode in the game.
 
 ## How LP moves {#lp "Daily LP"}
 
 ![fig:clock](Game day: {{closeTime}} to {{closeTime}})
 
-Every game day you play a **duel** against each teammate. Your work earns **points**, and whoever has more points that day wins the duel. How much you win or lose by, and against whom, moves your LP. Attendance penalties come off separately.
+{{product}} is a **pure points race** to the top. Every scored piece of work adds its exact LP straight to your season total — no duels, no hidden ratings, no placement phase, and no daily cap. Attendance penalties come off separately.
 
-### Points add up
+### Direct LP
 
-- Every scored piece of work adds its points to your day (see [Work](#points)). Your tenth task is worth as much as your first, and there is no daily cap.
+- Every scored piece of work adds straight to your LP (see [Work](#points)). Your tenth task is worth as much as your first, and every player earns the exact same LP for the same work.
 - A **game day** runs from {{closeTime}} to {{closeTime}} in the company's time zone, the same for everyone wherever they are. Weekends are game days like any other.
-
-### Daily duels
-
-- Every game day you duel **each teammate** playing that day, counting everyone still on zero. More points than them wins the duel, fewer loses it, and the same is a draw worth nothing.
-- Your day is the **average of your duels**, so each one counts the same whether the team is small or large. On a quiet day, such as a weekend, most teammates sit on zero, so any work wins duels and resting loses nothing to them.
-
-### Winning by more
-
-A duel won by more points pays more LP, but each extra point is worth a little less than the one before, so one huge day can't swing your LP without limit. {{lossRule}}
-
-{{strengthRule}}
-
-One duel, by the points it was decided by:
-
-{{duelTable}}
 
 ### When LP moves
 
-- **Only when you score.** Each time a piece of your work is scored, your LP moves to match your duels at that moment, and a card says by how much, like **{{cardExample}}**. Your teammates' work never moves your LP during the day.
-- **Teammates' progress.** If teammates scored since your last task, what that did to your duels shows as its own line, **Teammates' progress**, right before your task's line. Your task's own line is only what your work added, so it never shows a loss, and never nothing: when teammates' progress would take you below zero, it comes right after your task's line instead, so the task still shows what it earned.
-- **One close line.** At {{closeTime}} one line settles your duels with the day's final points. If teammates caught up after your last task, it takes some back; if they slowed down, it adds.
+- **Instant and fixed.** Each time a piece of your work is scored, your LP moves up by that task's exact value, and a card says by how much, like **{{cardExample}}**. Your teammates' work never reduces your LP.
 - **Late work counts today.** Work the judge rules on after its day has closed counts toward the day then open, so a closed day never changes.
 - **Imported history keeps its day.** Mail, meetings and LinkedIn messages Ranked reads after the fact (when you first connect Google or LinkedIn, or LinkedIn finishes importing your history) count on the day they happened. That is the one way a closed day changes.
 - LP never goes below zero.
 
 ### PTO
 
-- Mark a day as **PTO** on your dashboard, today or any day after. On a PTO day you have no duels: your LP does not move, and your teammates do not duel you that day.
+- Mark a day as **PTO** on your dashboard, today or any day after. On a PTO day your LP does not move.
 - When the admins turn it on, an out-of-office event in your company calendar marks the days it covers as PTO for you.
 
-### Placement and new seasons
+### New seasons
 
-- **Every season starts with placement.** Its first {{placement}} days are played as normal, losses included, but who you beat does not matter yet: every duel is worth the same against anyone, so everyone starts on equal terms. The game marks you as PLACING until it ends.
-- **New players get their own placement:** their first {{placement}} days, counted from their first scored work.
-- **A new season resets your LP to zero**, but the game remembers everyone's recent form, so after placement beating a strong player still pays more.
-- When these rules arrived mid-season, everyone kept their LP and a placement began for everyone.
+- **A new season resets everyone's LP to zero** and the race to {{lastRank}} starts fresh.
 - Won raids add LP on top (see [Raid bosses](#raids)).
 
-Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks (what each task added to your duels), the close line, attendance penalties, raid wins, the net, and each event with its signed LP, teammates' progress lines included. The daily and weekly totals include penalties in the net only once.
+Your **match history** (WORK on a player card opens directly to MATCH HISTORY) lists every day: LP from your tasks, attendance penalties, raid wins, the net, and each event with its signed LP. The daily and weekly totals include penalties in the net only once.
 
 ## Ranks {#ranks "Ranks"}
 
@@ -206,7 +186,7 @@ New items carry a NEW badge until you look at them in the wardrobe.
 
 ## Seasons {#seasons "Seasons"}
 
-{{seasonIntro}} LP starts at 0 with a fresh placement and the climb begins; your recent form carries over, so strong players climb back fast.
+{{seasonIntro}} LP starts at 0 and the race to the top begins fresh each season.
 
 | Season | World and raid bosses | Gear |
 | --- | --- | --- |
@@ -255,7 +235,7 @@ Every player has a home. Choose **Home** on your card, or **Visit** on someone e
 - **As it happens** the app hears about merged PRs, email and LinkedIn messages, meetings and signed documents from GitHub, Google and LinkedIn (when your admins have turned those notifications on) and scores them straight away, usually within a minute. New rewards are granted the moment LP moves.
 - **Every five minutes** a full sweep collects anything a notification missed and checks the month's goals for the raid boss.
 - **The judge** checks relevance before work scores and sizes PRs and social posts. For outreach it only decides whether it counts and which stage it reached, and rules on signed-document notices.
-- **All day** your LP moves as your work is scored, and once more at the close line. The game day turns over at {{closeTime}}, company time.
+- **All day** your LP moves the moment your work is scored. The game day turns over at {{closeTime}}, company time.
 - **Every {{closeDay}} at {{closeTime}}**, company time, the week closes.
 - **Late work lands on the day it is scored.** A PR the judge rules on after its day closed counts toward the day then open, so a closed day never changes.
 

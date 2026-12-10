@@ -181,7 +181,7 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   const ben = await join('ben@northwind.example', 'Ben');
   let r = await admin.get('/api/admin/rules');
   assert.equal(r.status, 200);
-  assert.equal(r.data.scoring.raid, 1600);
+  assert.equal(r.data.scoring.raid, 100);
   assert.equal(r.data.tiers.length, 6);
   assert.equal((await ben.get('/api/admin/rules')).status, 403);
 
@@ -190,22 +190,22 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(book.status, 200);
   assert.match(book.headers.get('content-type'), /^text\/markdown/);
   assert.match(book.data, /^# Welcome to Ranked \{#start "Start"\}/);
-  assert.match(book.data, /pays \*\*\+1600 LP\*\*/);
-  assert.match(book.data, /\| Major \| 20 \| A large shipped change \(L\): a big piece of work\. \|/);
+  assert.match(book.data, /pays \*\*\+100 LP\*\*/);
+  assert.match(book.data, /\| Major \| 8 \| A large shipped change \(L\): a big piece of work\. \|/);
   assert.equal((await app.client().get('/play/api/rules')).status, 401);
 
   const tiers = r.data.tiers.map((x) => (x.id === 'major' ? { ...x, label: 'Legendary', points: 40, description: 'A new product line.' } : x));
   // The points table for pipeline stages is part of the scoring rules: the admin sees the defaults and edits them.
-  assert.deepEqual(r.data.scoring.outreach, { outreach: 1, reply: 4, meeting: 12, qualified: 25, deal: 60 });
-  const scoring = { ...r.data.scoring, raid: 1700, placement: 10, outreach: { ...r.data.scoring.outreach, reply: 5 } };
+  assert.deepEqual(r.data.scoring.outreach, { outreach: 1, reply: 4, meeting: 8, qualified: 10, deal: 50 });
+  const scoring = { ...r.data.scoring, raid: 150, demotionBuffer: 50, outreach: { ...r.data.scoring.outreach, reply: 5 } };
   // Invalid values are refused with the validator's reason.
   assert.match((await admin.put('/api/admin/rules', { tiers: tiers.filter((x) => x.id !== 'none') })).data.error.fields['rules.tiers'], /'none'/);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, par: 0 } })).data.error.fields['rules.scoring'], /par/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...scoring, raid: -1 } })).data.error.fields['rules.scoring'], /raid/);
   assert.match((await admin.put('/api/admin/rules', { other: 1 })).data.error.fields.other, /not part/);
   // The preview renders a draft without saving it.
   r = await admin.post('/api/admin/rules/preview', { tiers });
   assert.match(r.data.markdown, /\| Legendary \| 40 \| A new product line\. \|/);
-  assert.match((await ben.get('/play/api/rules')).data, /\| Major \| 20 \|/);
+  assert.match((await ben.get('/play/api/rules')).data, /\| Major \| 8 \|/);
 
   r = await admin.put('/api/admin/rules', { tiers, scoring });
   assert.equal(r.status, 200);
@@ -214,37 +214,35 @@ test('rules: edit tiers and ladder, validation, reset, and the rule book in the 
   assert.equal(r.data.history.length, 2);
   await admin.patch('/api/admin/settings', { values: { 'company.weekClose': { day: 'thursday', time: '16:30' } } });
   book = await ben.get('/play/api/rules');
-  assert.match(book.data, /pays \*\*\+1700 LP\*\*/);
-  assert.match(book.data, /Its first 10 days are played as normal/);
+  assert.match(book.data, /pays \*\*\+150 LP\*\*/);
+  assert.match(book.data, /more than 50 LP below its floor/);
   assert.match(book.data, /\*\*Every Thursday at 4:30 pm\*\*/);
   assert.match(book.data, /\| Legendary \| 40 \|/);
   // The engine scores with the new tiers.
   await loadEngine(app.db);
   const { IMPACT_TIERS, RULES } = await import('../src/engine/rules.js');
   assert.equal(IMPACT_TIERS.find((x) => x.id === 'major').points, 40);
-  assert.equal(RULES.raid, 1700);
+  assert.equal(RULES.raid, 150);
   assert.equal(RULES.outreach.reply, 5);
 
   // Reset tiers only, then everything.
   r = await admin.del('/api/admin/rules?part=tiers');
   assert.deepEqual(r.data.changed, ['rules.tiers']);
-  assert.equal(r.data.tiers.find((x) => x.id === 'major').points, 20);
-  assert.equal(r.data.scoring.raid, 1700);
+  assert.equal(r.data.tiers.find((x) => x.id === 'major').points, 8);
+  assert.equal(r.data.scoring.raid, 150);
   r = await admin.del('/api/admin/rules');
-  assert.equal(r.data.scoring.raid, 1600);
+  assert.equal(r.data.scoring.raid, 100);
   assert.equal((await admin.del('/api/admin/rules?part=nope')).status, 400);
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.tiers')));
   assert.ok((await audits(app, 'settings.update')).some((a) => a.details.keys.includes('rules.scoring')), 'a points table edit is audited');
 
-  // Rules saved before a parameter existed show its default, and a retired one (the old MMR weight) is dropped, so they
-  // can be saved again.
-  await app.db.query(`UPDATE settings SET value = (value - 'duelK' - 'duelLossWeight' - 'mmrScale') || '{"mmrWeight": 1}'::jsonb WHERE key = 'rules.scoring'`);
+  // Rules saved under retired models (duels/MMR/placement) drop those keys on load, so they can be saved again.
+  await app.db.query(`UPDATE settings SET value = value || '{"mmrWeight": 1, "scale": 180, "par": 60, "duelK": 0.5, "placement": 14}'::jsonb WHERE key = 'rules.scoring'`);
   r = await admin.get('/api/admin/rules');
-  assert.deepEqual([r.data.scoring.duelK, r.data.scoring.duelLossWeight, r.data.scoring.mmrScale], [0.5, 0.5, 60]);
-  assert.ok(!('mmrWeight' in r.data.scoring));
+  for (const gone of ['mmrWeight', 'scale', 'par', 'duelK', 'placement']) assert.ok(!(gone in r.data.scoring), gone);
   assert.equal((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, raid: 130 } })).status, 200);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, mmrScale: 0 } })).data.error.fields['rules.scoring'], /mmrScale/);
-  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, duelLossWeight: -1 } })).data.error.fields['rules.scoring'], /duelLossWeight/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, demotionBuffer: -1 } })).data.error.fields['rules.scoring'], /demotionBuffer/);
+  assert.match((await admin.put('/api/admin/rules', { scoring: { ...r.data.scoring, bands: [400, 300] } })).data.error.fields['rules.scoring'], /bands/);
 });
 
 test('rule book renderer: every placeholder filled, renamed ranks, seasons and clock times', () => {
@@ -311,35 +309,35 @@ test('events: list and filter, override a tier (audited, through the ledger), re
   assert.deepEqual([r.data.verdict.gateAnswers, r.data.verdict.evidence.title, r.data.ledger.length], [{ real: 0.9 }, 'Post x:100', 1]);
   assert.equal((await admin.get('/api/admin/events/bm9wZQ')).status, 404);
 
-  // Override: small (3) -> significant (8) adds +5 to the ledger as a correction, and the verdict takes the tier.
+  // Override: small (3 seeded) -> significant (4) adds +1 to the ledger as a correction, and the verdict takes the tier.
   assert.equal((await admin.post(`/api/admin/events/${post.id}/override`, { tier: 'significant' })).status, 400, 'a reason is required');
   assert.equal((await admin.post(`/api/admin/events/${post.id}/override`, { tier: 'huge', reason: 'x' })).status, 400);
   r = await admin.post(`/api/admin/events/${post.id}/override`, { tier: 'significant', reason: 'It launched the product' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.deepEqual([r.data.delta, r.data.event.points, r.data.event.tier, r.data.event.overridden], [5, 8, 'significant', true]);
-  assert.deepEqual(r.data.ledger.map((l) => [l.kind, l.points]), [['social', 3], ['override', 5]]);
+  assert.deepEqual([r.data.delta, r.data.event.points, r.data.event.tier, r.data.event.overridden], [1, 4, 'significant', true]);
+  assert.deepEqual(r.data.ledger.map((l) => [l.kind, l.points]), [['social', 3], ['override', 1]]);
   assert.match(r.data.ledger[1].ref, /^social:x:100@admin@/);
   assert.equal((await store.getVerdict('social', 'x:100')).tier, 'significant');
   assert.equal((await admin.post(`/api/admin/events/${post.id}/override`, { tier: 'significant', reason: 'again' })).status, 409);
   assert.equal((await audits(app, 'event.override'))[0].details.reason, 'It launched the product');
   assert.equal((await app.db.query('SELECT to_value FROM judge_feedback')).rows[0].to_value, 'significant');
-  // The board counts it: Ben's points this week are 8.
+  // The board counts it: Ben's points this week are 4.
   const board = (await ben.get('/play/api/board')).data;
   assert.ok(board.players.find((p) => p.id === 'ben').rating > board.players.find((p) => p.id === 'ada').rating);
 
   // Re-score without an AI key is refused; with a judge it applies the judge's new tier.
   r = await admin.post(`/api/admin/events/${post.id}/rescore`, {});
   assert.deepEqual([r.status, r.data.error.code], [409, 'not_configured']);
-  const fresh = { kind: 'social', ref: 'x:100', gateModel: 'fake/gate', gateVersion: 'g2', relevant: true, gateAnswers: { real: 0.8 }, scoreModel: 'fake/score', scoreVersion: 's2', tier: 'moderate', points: 5, rationale: 'A launch post.' };
+  const fresh = { kind: 'social', ref: 'x:100', gateModel: 'fake/gate', gateVersion: 'g2', relevant: true, gateAnswers: { real: 0.8 }, scoreModel: 'fake/score', scoreVersion: 's2', tier: 'minimal', points: 2, rationale: 'A launch post.' };
   const seen = [];
   const result = await rescoreEvent(app.db, post.id, { evaluate: async (e) => { seen.push(e); return fresh; }, actor: { id: 1, email: 'ada@northwind.example' } });
-  assert.deepEqual([result.from, result.to, result.delta], ['significant', 'moderate', -3]);
+  assert.deepEqual([result.from, result.to, result.delta], ['significant', 'minimal', -2]);
   assert.equal(seen[0].title, 'Post x:100', 'the judge reads the stored evidence');
   const v = await store.getVerdict('social', 'x:100');
-  assert.deepEqual([v.tier, v.points, v.rationale, v.gateVersion], ['moderate', 5, 'A launch post.', 'g2']);
+  assert.deepEqual([v.tier, v.points, v.rationale, v.gateVersion], ['minimal', 2, 'A launch post.', 'g2']);
   r = await admin.get(`/api/admin/events/${post.id}`);
-  assert.equal(r.data.event.points, 5);
-  assert.deepEqual(r.data.overrides.map((o) => [o.source, o.to_tier]), [['override', 'significant'], ['rescore', 'moderate']]);
+  assert.equal(r.data.event.points, 2);
+  assert.deepEqual(r.data.overrides.map((o) => [o.source, o.to_tier]), [['override', 'significant'], ['rescore', 'minimal']]);
 
   // Disputes: Ben sees his events (not Ada's) and disputes one; Cleo (not a player) has none.
   r = await ben.get('/api/me/events');
@@ -355,14 +353,14 @@ test('events: list and filter, override a tier (audited, through the ledger), re
   r = await admin.get('/api/admin/disputes');
   assert.equal(r.data.disputes.length, 1);
   const dispute = r.data.disputes[0];
-  assert.deepEqual([dispute.player, dispute.fromTier, dispute.eventId], ['ben', 'moderate', post.id]);
+  assert.deepEqual([dispute.player, dispute.fromTier, dispute.eventId], ['ben', 'minimal', post.id]);
   // Accept with a new tier: the event gets it as an audited dispute override.
   assert.equal((await admin.post(`/api/admin/disputes/${dispute.id}/resolve`, { action: 'accept', tier: 'nope' })).status, 400);
   r = await admin.post(`/api/admin/disputes/${dispute.id}/resolve`, { action: 'accept', tier: 'major', reply: 'Agreed, it qualified two leads.' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual(r.data.disputes, []);
   r = await ben.get('/api/me/events');
-  assert.deepEqual([r.data.events[0].tier, r.data.events[0].points, r.data.events[0].dispute.status, r.data.events[0].dispute.reply], ['major', 20, 'accepted', 'Agreed, it qualified two leads.']);
+  assert.deepEqual([r.data.events[0].tier, r.data.events[0].points, r.data.events[0].dispute.status, r.data.events[0].dispute.reply], ['major', 8, 'accepted', 'Agreed, it qualified two leads.']);
   assert.equal((await admin.post(`/api/admin/disputes/${dispute.id}/resolve`, { action: 'reject', reply: 'x' })).status, 409);
   // Reject needs a reply, which the player then sees.
   await ben.post(`/api/me/events/${post.id}/dispute`, { note: 'Should be exceptional.' });
@@ -379,7 +377,7 @@ test('events: list and filter, override a tier (audited, through the ledger), re
   const rejected = eventId('v', 'social', 'x:200');
   r = await admin.post(`/api/admin/events/${rejected}/override`, { tier: 'small', reason: 'Relevant after all' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
-  assert.deepEqual([r.data.event.points, r.data.event.tier, r.data.ledger.map((l) => l.points)], [3, 'small', [3]]);
+  assert.deepEqual([r.data.event.points, r.data.event.tier, r.data.ledger.map((l) => l.points)], [2, 'small', [2]]);
 });
 
 test('API tokens: create with scopes, read /api/v1, scope checks, revoke; never shown again', async (t) => {

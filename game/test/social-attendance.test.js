@@ -151,8 +151,8 @@ test('the exported penalty-aware readout handles any selected day, placement and
   assert.match(text, /−11.8 penalties · net −9.6/);
   assert.doesNotMatch(penaltyReadout(player, board, '2026-12-14'), /penalt/);
   assert.equal(penaltyReadout(player, board, '2026-12-01'), '');
-  const p = { ...player, days: [{ ...player.days[1], placing: true, close: 0, raid: 110, change: 102.4 }] };
-  assert.match(penaltyReadout(p, board, day).replace(/\u00a0/g, ' '), /±0.0 at the close · −11.8 penalties · raid \+110 · net \+102.4/);
+  const p = { ...player, days: [{ ...player.days[1], placing: false, close: 0, raid: 100, change: 92.4 }] };
+  assert.match(penaltyReadout(p, board, day).replace(/\u00a0/g, ' '), /−11\.8 penalties · raid \+100 · net \+92\.4/);
 });
 
 test('history shows penalty totals, negative event styling, evidence links and no false positive-task summary', () => {
@@ -169,6 +169,6 @@ test('history shows penalty totals, negative event styling, evidence links and n
 
 test('rule-book source documents active defaults and evidence safeguards without manual scoring', () => {
   const source = readFileSync(new URL('../src/hud/rules/rules.md', import.meta.url), 'utf8');
-  for (const idea of [/attendance defaults/i, /3-minute grace/i, /-45 LP/, /-150 LP/, /never both/i, /declin\w* before.*start/i, /unknown.*pending/i, /no penalty/i, /personal.*original.*relevant/i, /\*\*\+2\*\* points/, /\*\*\+5\*\*/, /two.*game day/i, /cross.?posts.*once/i, /thread.*once/i]) assert.match(source, idea);
+  for (const idea of [/attendance defaults/i, /3-minute grace/i, /-25 LP/, /-50 LP/, /never both/i, /declin\w* before.*start/i, /unknown.*pending/i, /no penalty/i, /personal.*original.*relevant/i, /\*\*\+2\*\* points/, /\*\*\+4\*\*/, /two.*game day/i, /cross.?posts.*once/i, /thread.*once/i]) assert.match(source, idea);
   assert.doesNotMatch(source, /Nothing you do can lower it/);
 });

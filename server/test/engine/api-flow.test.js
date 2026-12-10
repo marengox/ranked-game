@@ -25,7 +25,7 @@ test('API PR flow is gate then scorer then tier points; overlap never rejudges',
   const github = { prDetails: async () => ({ title: 'Feature', body: 'For a customer', files: [{ filename: 'main.js', additions: 3 }] }) };
   assert.deepEqual(await judgePrs({ store, github, judge }), { judged: 1, failed: 0 });
   assert.deepEqual(calls.map((c) => c.path), ['decisions', 'judge']);
-  assert.equal((await store.ledgerRows())[0].points, 3);
+  assert.equal((await store.ledgerRows())[0].points, 2);
   assert.equal((await store.getVerdict('pr', 'example/project#1')).tier, 'small');
   await judgePrs({ store, github, judge }); assert.equal(calls.length, 2);
 });
@@ -42,7 +42,7 @@ test('each direct feature gets a gate, tier score and verdict', async (t) => {
   await store.upsertPr(pr(-10, { commits: ['sha1'] }));
   await judgePrs({ store, judge, github: { commitDetails: async () => ({ repo: 'example/project', author: 'example', perCommit: [{ sha: 'sha1', message: 'Feature', files: [] }] }) } });
   assert.deepEqual(calls.map((c) => c.path), ['judge', 'decisions', 'judge']); // the split, the gate, the score
-  assert.equal((await store.ledgerRows())[0].points, 8);
+  assert.equal((await store.ledgerRows())[0].points, 4);
   assert.equal((await store.getVerdict('direct', `example/project#${featureNumber(-10, 0)}`)).tier, 'significant');
 });
 // The outreach half of this test (durable candidates across source windows) moves with the Gmail connector (wave 2).
@@ -68,7 +68,7 @@ test('scorer usage limit saves the gate and resumes only the score on retry', as
   assert.equal((await judgePrs({ store, judge, github })).judged, 1);
   assert.deepEqual(paths, ['decisions', 'judge', 'judge']); // the gate once, the score retried on the Codex judge
   const verdict = await store.getVerdict('pr', 'example/project#4');
-  assert.equal(verdict.scorePending, false); assert.equal(verdict.points, 20);
+  assert.equal(verdict.scorePending, false); assert.equal(verdict.points, 8);
   assert.equal((await store.getPr('example/project', 4)).size, 'L');
   const { readPlayerWeek, readBoard } = await import('../../src/engine/view.js');
   const item = (await readPlayerWeek(store, 'cleo', '2026-11-20')).items[0];
@@ -77,7 +77,7 @@ test('scorer usage limit saves the gate and resumes only the score on retry', as
   const event = board.players.find((p) => p.id === 'cleo').events.find((e) => e.ref === 'example/project#4');
   assert.equal(event.tier, 'major'); assert.equal(event.tierLabel, 'Major');
   await store.applyRevert('example/project#4', { repo: 'example/project', number: 5, mergedAt: at });
-  assert.equal((await store.ledgerRows()).find((row) => row.kind === 'revert').points, -20);
+  assert.equal((await store.ledgerRows()).find((row) => row.kind === 'revert').points, -8);
 });
 test('a direct-feature scoring retry reuses the original split and gate evidence', async (t) => {
   const { store } = await testStore(t, at); await store.upsertPr(pr(-20, { commits: ['sha1'] }));
@@ -94,6 +94,6 @@ test('a direct-feature scoring retry reuses the original split and gate evidence
   assert.equal(splits, 1); assert.equal(gates, 1);
   const ref = `example/project#${featureNumber(-20, 0)}`;
   assert.equal((await store.getVerdict('direct', ref)).evidence.title, 'Original feature');
-  assert.equal((await store.ledgerRows())[0].points, 5);
+  assert.equal((await store.ledgerRows())[0].points, 4);
   assert.equal((await store.getPr('example/project', featureNumber(-20, 0))).size, 'M');
 });

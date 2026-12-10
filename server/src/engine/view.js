@@ -171,10 +171,10 @@ export function stagesByWeek(rows) {
   return out;
 }
 
-// Pure: the rules the pages print. The duels' p, loss weight and MMR weighting, and the MMR, are not among them.
+// Pure: the rules the pages print.
 export const publicRules = () => ({
   ranks: RULES.ranks, bands: RULES.bands, raid: RULES.raid, sizes: RULES.sizes, outreach: RULES.outreach, target: RULES.target,
-  scale: RULES.scale, placement: RULES.placement, demotionBuffer: RULES.demotionBuffer,
+  demotionBuffer: RULES.demotionBuffer,
 });
 
 // Everything the scoring needs from the store, through a moment.

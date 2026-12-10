@@ -50,7 +50,7 @@ export function weekLp(player, board, week) {
 // What a week was: what LP did over it (tasks, the close lines, net) and the LP it closed on.
 export function weekSummary(player, board, week) {
   const row = weekRow(player, week), w = weekLp(player, board, week);
-  const parts = w.gain === null ? [] : [`${signed(w.gain)} from tasks`, ...(Math.abs(w.drift) >= 0.05 ? [`${signed(w.drift)} from teammates' progress`] : []), `${signed(w.close ?? 0)} at the close`, ...(w.penalty < 0 ? [`${signed(w.penalty)} penalties`] : []), ...(w.raid > 0 ? [`raid +${f1(w.raid)}`] : [])];
+  const parts = w.gain === null ? [] : [`${signed(w.gain)} from tasks`, ...(Math.abs(w.drift) >= 0.05 ? [`${signed(w.drift)} from teammates' progress`] : []), ...(Math.abs(w.close ?? 0) >= 0.005 ? [`${signed(w.close)} at the close`] : []), ...(w.penalty < 0 ? [`${signed(w.penalty)} penalties`] : []), ...(w.raid > 0 ? [`raid +${f1(w.raid)}`] : [])];
   const text = w.net === null ? (week === board.openWeek ? 'LP moves all day, as you work.' : '') : `${parts.length ? `${parts.join(' · ')} · ` : ''}net ${signed(w.net)}${week === board.openWeek ? ' so far' : ''}`;
   return { text, value: `${rn(row ? row.lp : player.rating)} LP` };
 }

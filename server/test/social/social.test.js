@@ -256,7 +256,7 @@ test('the company day turns at the week-close time (16:00 Pacific), not UTC midn
   assert.deepEqual(rows.map((r) => dayOf(r.event_at)), ['2026-11-18', '2026-11-18', '2026-11-19']);
 });
 
-test('scores are baseline 2 and bounded to 5; an invalid or incomplete verdict cannot award', async (t) => {
+test('scores are baseline 2 and bounded to 4; an invalid or incomplete verdict cannot award', async (t) => {
   const f = await setup(t);
   f.setRoute(() => xPage([tweet(1)]));
   for (const verdict of [{ points: 8 }, { relevant: true }, ruling({ scorePending: true }), ruling({ relevant: 'true' })]) {
@@ -264,9 +264,9 @@ test('scores are baseline 2 and bounded to 5; an invalid or incomplete verdict c
     await f.sync();
     assert.equal((await f.ledger()).length, 0);
   }
-  f.setJudge({ evaluateEvent: async () => ruling({ tier: 'major', points: 20 }) });
+  f.setJudge({ evaluateEvent: async () => ruling({ tier: 'major', points: 8 }) });
   await f.sync();
-  assert.equal(Number((await f.ledger())[0].points), 5);
+  assert.equal(Number((await f.ledger())[0].points), 4);
 });
 
 test('HTTP timeouts, partial errors and looping pagination fail closed without moving the watermark', async (t) => {
@@ -334,19 +334,19 @@ test('unlinking drops the source; relinking starts a new activation', async (t) 
   assert.equal((await f.ledger()).length, 0);
 });
 
-test('tiers map to 2 and 5 points and the X window starts at activation', async (t) => {
+test('tiers map to 2 and 4 points and the X window starts at activation', async (t) => {
   const f = await setup(t);
   const values = [
     { id: 1, at: '2026-11-18T01:00:00Z', until: NOW, tier: 'minimal', points: 2 },
-    { id: 2, at: '2026-11-19T01:00:00Z', until: '2026-11-19T12:00:00Z', tier: 'moderate', points: 5 },
-    { id: 3, at: '2026-11-20T01:00:00Z', until: '2026-11-20T12:00:00Z', tier: 'major', points: 20 },
+    { id: 2, at: '2026-11-19T01:00:00Z', until: '2026-11-19T12:00:00Z', tier: 'moderate', points: 4 },
+    { id: 3, at: '2026-11-20T01:00:00Z', until: '2026-11-20T12:00:00Z', tier: 'major', points: 8 },
   ];
   for (const value of values) {
     f.setRoute(() => xPage([tweet(value.id, `Original work ${value.id}`, value.at)]));
     f.setJudge({ evaluateEvent: async () => ruling({ tier: value.tier, points: value.points }) });
     await f.sync(value.until);
   }
-  assert.deepEqual((await f.ledger()).map((r) => Number(r.points)), [2, 5, 5]);
+  assert.deepEqual((await f.ledger()).map((r) => Number(r.points)), [2, 4, 4]);
   const calls = f.apiCalls();
   assert.equal(calls[0].url.searchParams.get('start_time'), '2026-11-18T00:00:00Z');
   assert.equal(calls[0].url.searchParams.get('end_time'), '2026-11-18T12:00:00Z');
@@ -426,9 +426,9 @@ test('an unjudged thread takes in new posts before a verdict is cached', async (
   const report = await f.sync();
   assert.equal(report.players.ada.x.status, 'deferred');
   later = true;
-  f.setJudge({ evaluateEvent: async (event) => { assert.equal(event.posts.length, 2); return ruling({ tier: 'moderate', points: 5 }); } });
+  f.setJudge({ evaluateEvent: async (event) => { assert.equal(event.posts.length, 2); return ruling({ tier: 'moderate', points: 4 }); } });
   await f.sync();
-  assert.equal(Number((await f.ledger())[0].points), 5);
+  assert.equal(Number((await f.ledger())[0].points), 4);
 });
 
 test('the engine relevance evaluator gates social evidence and resumes a cached gate after a scorer outage', async (t) => {
@@ -451,7 +451,7 @@ test('the engine relevance evaluator gates social evidence and resumes a cached 
   await f.sync();
   assert.equal(gates, 1);
   assert.equal(scores, 2);
-  assert.equal(Number((await f.ledger())[0].points), 5);
+  assert.equal(Number((await f.ledger())[0].points), 4);
 });
 
 test('real self-replies form one thread and de-duplicate its LinkedIn cross-post', async (t) => {

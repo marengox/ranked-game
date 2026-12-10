@@ -114,5 +114,5 @@ test('GET /api/v1/standings before the season\'s first close: no week, so the we
   assert.deepEqual([r.data.week, r.data.weekNumber, r.data.bestWeek, r.data.highlights], [null, 0, null, { biggestPr: null, deals: [] }]);
   assert.equal(r.data.weeksLeft, r.data.totalWeeks);
   assert.equal(r.data.standings.length, 3);
-  for (const row of r.data.standings) assert.deepEqual([row.lp, row.weekChange, row.weekPoints, row.excused, row.awayDays, row.placing], [0, null, null, false, 0, true]);
+  for (const row of r.data.standings) assert.deepEqual([row.lp, row.weekChange, row.weekPoints, row.excused, row.awayDays, row.placing], [0, null, null, false, 0, false]);
 });
