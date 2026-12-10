@@ -7,8 +7,10 @@ import './event-cards.css';
 import { esc, UP, wait } from './dom.js';
 
 export const lpText = (lp) => {
-  const n = Math.round(Number(lp) * 10) / 10;
-  return `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(1)}`;
+  const x = Number(lp) || 0, a = Math.abs(x);
+  if (a < 0.005) return '+0.0';
+  const body = a < 0.995 ? a.toFixed(2) : a.toFixed(1);
+  return `${x < 0 ? '−' : '+'}${body}`;
 };
 
 export function cardHtml(c) {

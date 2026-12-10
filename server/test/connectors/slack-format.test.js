@@ -103,6 +103,10 @@ test('only LP is shown, never points', () => {
   }
   assert.equal(fmtLp(6.7345), '6.7');
   assert.equal(fmtLp(0.04), '0.04');
+  assert.equal(fmtLp(0.055), '0.06');
+  assert.equal(fmtLp(0.224), '0.22');
+  assert.equal(fmtLp(0.996), '1.0');
+  assert.equal(fmtLp(0.004), '0.0');
   assert.equal(whatOf({ kind: 'pr', ref: 'a/b#9', size: 'L' }), 'an *L PR*');
   assert.equal(whatOf({ kind: 'pr', ref: 'a/b#-9', size: 'M' }), 'an *M feature*');
   assert.equal(whatOf({ kind: 'outreach', ref: 'x:deal', stage: 'deal' }), 'a *deal*');
@@ -154,12 +158,16 @@ test('social posts and attendance penalties are not announced as positive PR awa
   const attendance = formatItem({ ...item, event: { kind: 'attendance', ref: 'standup', title: 'Daily standup', lp: -3 } }, ctx);
   assert.match(attendance.text, /attendance penalty.*−3\.0 LP/);
   assert.doesNotMatch(attendance.text, /\+3\.0|PR/);
+  const tinyLoss = formatItem({ ...item, event: { kind: 'outreach', stage: 'outreach', ref: 'x:outreach', title: 'Test', lp: -0.031 } }, ctx);
+  assert.match(tinyLoss.text, /−0\.03 LP/);
+  const smallGain = formatItem({ ...item, event: { kind: 'outreach', stage: 'outreach', ref: 'x:outreach', title: 'Test', lp: 0.055 } }, ctx);
+  assert.match(smallGain.text, /\+0\.06 LP/);
 });
 
 test('the daily recap shows teammates\' progress lines apart from the tasks, only when there are some', () => {
   const ctx = sampleContext('glacier'), item = sampleItems('glacier').daily;
   const players = item.players.map((p, i) => (i === 0 ? { ...p, gain: p.gain + 0.4, drift: -0.4 } : p));
   const all = formatItem({ ...item, players }, ctx).blocks.map((b) => b.text?.text ?? b.elements?.map((e) => e.text).join(' ')).join('\n');
-  assert.match(all, /tasks · −0\.4 teammates · [+−][\d.]+ close = /);
+  assert.match(all, /tasks · −0\.40 teammates · [+−][\d.]+ close = /);
   assert.equal((all.match(/teammates/g) ?? []).length, 1, 'a day without the lines has no part for them');
 });

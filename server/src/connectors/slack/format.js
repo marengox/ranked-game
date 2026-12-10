@@ -20,9 +20,12 @@ const plain = (s) => String(s).replace(/[*_~`]/g, '');
 export const pick = (pool, key, salt = '') => pool[createHash('sha256').update(`${key}|${salt}`).digest().readUInt32BE(0) % pool.length];
 const fill = (template, values) => template.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? `{${name}}`);
 
-export const fmtLp = (x) => (Math.abs(x) > 0 && Math.abs(x) < 0.05 ? Math.abs(x).toFixed(2) : Math.abs(x).toFixed(1));
+export const fmtLp = (x) => {
+  const a = Math.abs(Number(x)) || 0;
+  return a >= 0.005 && a < 0.995 ? a.toFixed(2) : a.toFixed(1);
+};
 const gainLp = (x) => `+${fmtLp(x)}`;
-const signedLp = (x) => (x < 0 && Math.abs(x) >= 0.05 ? `−${fmtLp(x)}` : `+${fmtLp(x)}`);
+const signedLp = (x) => (x < 0 && Math.abs(x) >= 0.005 ? `−${fmtLp(x)}` : `+${fmtLp(x)}`);
 const MEDALS = ['🥇', '🥈', '🥉'];
 const bold = (s) => `*${esc(s)}*`;
 const section = (text) => ({ type: 'section', text: { type: 'mrkdwn', text } });

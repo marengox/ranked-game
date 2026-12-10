@@ -12,12 +12,13 @@
 // Boards without event lines carry no events or gain/close: everything below then degrades to the plain day-by-day line.
 
 export const f1 = (x) => (Math.round(Number(x) * 10) / 10).toString();
-// A signed LP figure with one decimal: +6.7, −1.0. A real move under 0.05 keeps two decimals (+0.04), so a small task never
-// reads as nothing; only under 0.005 is ±0.0.
+// A signed LP figure: two decimals under 1 LP (+0.04, +0.06, +0.22) so small moves avoid a 0.05→0.1 rounding cliff,
+// one decimal at/above 1 LP (+6.7, −1.0); only under 0.005 is ±0.0.
 export const signed = (x) => {
-  const a = Math.abs(Number(x)) || 0, n = Math.round(a * 10) / 10;
-  if (n === 0 && a >= 0.005) return `${x > 0 ? '+' : '−'}${a.toFixed(2)}`;
-  return `${n === 0 ? '±' : x > 0 ? '+' : '−'}${n.toFixed(1)}`;
+  const a = Math.abs(Number(x)) || 0;
+  if (a < 0.005) return '±0.0';
+  const body = a < 0.995 ? a.toFixed(2) : a.toFixed(1);
+  return `${x > 0 ? '+' : '−'}${body}`;
 };
 
 // In the company's zone (src/data/zone.js; the name PT below is historical: it is whatever zone the board set).
