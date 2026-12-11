@@ -25,11 +25,11 @@ const lower = (v) => String(v ?? '').trim().toLowerCase();
 // Calendar event ids are lowercase base32hex (recurring series ids are 26 characters); anything else is a title.
 export const isEventId = (v) => /^[a-v0-9]{20,1024}$/.test(String(v ?? ''));
 
-// What each player grants: always Gmail and Calendar read-only; Meet only when standup attendance is on (the organizer's
-// account reads the conference records) and Drive metadata only when a customers folder is set.
+// What each player grants: always Gmail and Calendar read-only; Meet when Calendar meetings or standup attendance are
+// on (verifies Meet attendance and standup joins); Drive metadata only when a customers folder is set.
 export function scopesFor(settings = {}) {
   return ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE,
-    ...(settings.standupSeries ? [MEET_SCOPE] : []), ...(settings.customersFolder ? [DRIVE_SCOPE] : [])];
+    ...(settings.calendar || settings.standupSeries ? [MEET_SCOPE] : []), ...(settings.customersFolder ? [DRIVE_SCOPE] : [])];
 }
 
 // A public origin: https and not loopback. Google cannot reach anything else, so push stays off.

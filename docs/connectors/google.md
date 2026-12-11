@@ -5,7 +5,7 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 | What | Becomes | Needs |
 | --- | --- | --- |
 | Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) | Gmail read |
-| A meeting that ended, which the player and an outside person attended (or did not decline) | an `outreach` event (stage `meeting`) | Calendar read |
+| A meeting that ended, which the player and an outside person attended (verified via Google Meet when the event has a Meet link; otherwise Calendar RSVP) | an `outreach` event (stage `meeting`) | Calendar read (+ Meet read for Google Meet calls) |
 | A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a signal the judge classifies as `qualified` or `deal`, once per signed document | Gmail read |
 | A new item in the customers folder | a `qualified` signal, never a deal | Drive metadata read, a folder id |
 | A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
@@ -41,7 +41,7 @@ Scopes each player grants (read-only):
 | `openid`, `email`, `profile` | who connected: the mailbox address, and the Google account id Meet reports | always |
 | `gmail.readonly` | outreach, replies, signed notices | always |
 | `calendar.readonly` | meetings, standup RSVPs | always |
-| `meetings.space.readonly` | who joined the standup and when | a standup series is set |
+| `meetings.space.readonly` | verify both sides joined Google Meet calls, and check standup joins | Calendar meetings or a standup series is on |
 | `drive.metadata.readonly` | new items in the customers folder (names and dates only) | a customers folder is set |
 
 Changing the standup or customers settings changes the scopes; players reconnect once to grant the new ones.

@@ -5,6 +5,7 @@ import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
 import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
 import { isAutomatedAddress, conversationOf, extractThreadEvidence } from './gmail.js';
+import { filterAttendedMeetings } from './meet.js';
 
 export { GMAIL_SCOPE };
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users';
@@ -85,14 +86,23 @@ export class MailboxPass {
     } while (pageToken && ids.length < limit);
     return ids;
   }
-  async meetings(since, now) {
+  async meetings(since, now, { verifyMeet = false, players = [], ownerGoogleId = null, onRetry = null } = {}) {
     const events = []; let pageToken;
     do {
       const page = await this.google.listEvents(this.owner, { pageToken, timeMin: new Date(since).toISOString(), timeMax: new Date(now).toISOString() });
       events.push(...(page.items ?? []));
       pageToken = page.nextPageToken;
     } while (pageToken);
-    return meetingsFromEvents(events, this.owner, now);
+    const items = meetingsFromEvents(events, this.owner, now);
+    if (!verifyMeet || !items.length) return items;
+    const byId = new Map(events.map((e) => [e.id, e]));
+    const candidates = items.map((item) => byId.get(item.ref)).filter(Boolean);
+    const { kept, retry } = await filterAttendedMeetings({
+      google: this.google, events: candidates, owner: this.owner, ownerGoogleId, players, store: this.store, now, log: this.log,
+    });
+    if (retry) onRetry?.();
+    const allowed = new Set(kept.map((e) => e.id));
+    return items.filter((item) => allowed.has(item.ref));
   }
   // A claim's evidence: the conversations with the prospect in the last 120 days, and the meetings with them.
   async evidence(prospect, now) {
@@ -131,10 +141,14 @@ export class OutreachSource {
     const status = async () => Promise.all(passes.map(async ({ player, pass }) => ({ player, ...(pass.store ? await pass.cache().status() : unread) })));
     return { passes, tag, status };
   }
-  // One player's ended meetings in a window, as calendar items.
-  async meetings(player, since, now) {
+  // One player's ended meetings in a window, as calendar items. Events with a Google Meet link are verified
+  // against Meet conference records so no-shows do not score.
+  async meetings(player, since, now, { store = null, log = () => {}, verifyMeet = true, onRetry = null } = {}) {
     const p = this.players.find((x) => x.id === player);
-    return p ? this.pass(p, { since }).meetings(since, now) : [];
+    if (!p) return [];
+    return this.pass(p, { store, since, log }).meetings(since, now, {
+      verifyMeet, players: this.players, ownerGoogleId: p.googleId ?? null, onRetry,
+    });
   }
   // A claim's evidence across every mailbox. With a store, mailbox reads share the ingestion lease and cooldown.
   async evidence(prospect, now, { store = null } = {}) {

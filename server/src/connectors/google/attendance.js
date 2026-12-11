@@ -3,6 +3,7 @@
 // start and Google Meet's conference records, read through the organizer's account.
 import { RULES } from '../../engine/rules.js';
 import { CALENDAR_SCOPE, MEET_SCOPE } from './client.js';
+import { meetingCode } from './meet.js';
 
 const DAY = 86400_000;
 const MEET = 'https://meet.googleapis.com/v2';
@@ -41,17 +42,6 @@ export function identities(userIds = {}) {
     result.set(player, id); used.add(id);
   }
   return result;
-}
-function meetingCode(event) {
-  const links = [event.hangoutLink, ...(event.conferenceData?.entryPoints || []).filter((p) => p.entryPointType === 'video').map((p) => p.uri)];
-  for (const link of links) {
-    try {
-      const url = new URL(link), code = url.pathname.slice(1).toLowerCase();
-      if (url.hostname === 'meet.google.com' && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(code)) return code;
-    } catch { /* Not a Meet URL. */ }
-  }
-  const code = event.conferenceData?.conferenceId;
-  return event.conferenceData?.conferenceSolution?.key?.type === 'hangoutsMeet' && /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(code) ? code : null;
 }
 function schedule(event) {
   return { start: event.start?.dateTime, end: event.end?.dateTime, meetingCode: meetingCode(event) };
