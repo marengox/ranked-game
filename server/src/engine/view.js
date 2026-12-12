@@ -102,7 +102,11 @@ export function recentEvents(events, labels = { prs: new Map(), outreach: new Ma
     const tier = labels.tiers?.get(`${e.kind}:${key}`);
     if (e.kind === TEAMMATES) { out.push({ at: e.at, kind: e.kind, ref: e.ref, title: TEAMMATES_TITLE, lp: round2(e.gain), ...(e.after ? { after: true } : {}) }); continue; }
     const item = { at: e.at, kind: e.kind, ref: e.ref, ...(tier ? tierFields(tier) : {}) };
-    if (e.kind === 'social' || e.kind === 'attendance') {
+    if (e.kind === 'attendance-refund') {
+      item.kind = 'attendance';
+      item.ref = 'refund:' + e.ref;
+      item.title = 'Attendance refund';
+    } else if (e.kind === 'social' || e.kind === 'attendance') {
       const evidence = eventEvidence(e.note);
       item.title = evidence.title ?? (e.kind === 'attendance' ? 'Daily standup' : 'Social post');
       item.url = evidence.url;
@@ -133,7 +137,12 @@ function eventEvidence(note) {
   try { const value = JSON.parse(note); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
   catch { return {}; }
 }
+const automaticEvent = (row) => ['attendance', 'attendance-refund', 'social'].includes(row.kind);
 function workItem(row) {
+  if (row.kind === 'attendance-refund') {
+    return { kind: 'attendance', ref: 'refund:' + row.ref, player: row.player, title: 'Attendance refund',
+      type: 'Refund', reason: 'Dispute accepted', points: 0, at: row.event_at };
+  }
   if (row.kind === 'social' || row.kind === 'attendance') {
     const evidence = eventEvidence(row.note), attendance = row.kind === 'attendance';
     return {
@@ -264,12 +273,12 @@ export function readSeasons(all, currentSeason, { goals = [], current = null } =
 
 export async function readPlayerWeek(store, playerId, week, now = new Date()) {
   const rows = (await store.weekItems(week, { player: playerId })).filter((r) => r.player === playerId);
-  const automatic = rows.some((r) => r.kind === 'social' || r.kind === 'attendance');
+  const automatic = rows.some(automaticEvent);
   const history = automatic ? (store.boardSnapshot ? (await store.boardSnapshot(now)).career : await career(store, now)) : null;
   const scored = history?.players.find((p) => p.id === playerId)?.events ?? [];
   const lpByRef = new Map(scored.map((e) => [e.kind + ":" + e.ref, round2(e.gain)]));
   return { week, items: rows.map((row) => ({
-    ...workItem(row), ...(row.kind === 'social' || row.kind === 'attendance' ? { lp: lpByRef.get(row.kind + ":" + row.ref) ?? 0 } : {}),
+    ...workItem(row), ...(automaticEvent(row) ? { lp: lpByRef.get(row.kind + ":" + row.ref) ?? 0 } : {}),
   })), waiting: await store.waiting(playerId) };
 }
 

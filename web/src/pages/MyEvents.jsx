@@ -13,6 +13,7 @@ function Event({ event, onDisputed }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const d = event.dispute;
+  const attendance = event.kind === 'attendance';
   const send = async (e) => {
     e.preventDefault();
     setBusy(true); setError(null);
@@ -28,14 +29,14 @@ function Event({ event, onDisputed }) {
       <div className="stack" style={{ flex: 1 }}>
         <div>
           <strong>{event.url ? <a href={event.url} target="_blank" rel="noreferrer">{event.title}</a> : event.title}</strong>
-          {' '}<Badge tone="accent">{event.tierLabel ?? (event.size ? `size ${event.size}` : event.kind)}</Badge> <span className="muted small">{pts(event.points)} points · {event.kind} · {when(event.at)}</span>
+          {' '}<Badge tone="accent">{event.tierLabel ?? (event.size ? `size ${event.size}` : event.kind)}</Badge> <span className="muted small">{pts(event.points)} {attendance ? 'LP' : 'points'} · {event.kind} · {when(event.at)}</span>
           {event.overridden && <> <Badge>changed by an admin</Badge></>}
         </div>
         {event.rationale && <div className="small">{event.rationale}</div>}
         {d && <div className="small"><Badge tone={DISPUTE[d.status][0]}>{DISPUTE[d.status][1]}</Badge> {d.reply && <span className="muted">{d.reply}</span>}</div>}
         {open && (
           <form className="stack" onSubmit={send}>
-            <textarea rows={3} required maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What did the judge miss? Links and facts help." />
+            <textarea rows={3} required maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What happened? Links and facts help." />
             {error && <ErrorNote error={error} />}
             <div className="row-end">
               <Button kind="ghost" type="button" onClick={() => setOpen(false)}>Cancel</Button>
@@ -44,7 +45,7 @@ function Event({ event, onDisputed }) {
           </form>
         )}
       </div>
-      {!open && d?.status !== 'open' && event.kind !== 'attendance' && <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => setOpen(true)}>Dispute</Button>}
+      {!open && d?.status !== 'open' && !(attendance && d?.status === 'accepted') && <Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={() => setOpen(true)}>Dispute</Button>}
     </li>
   );
 }
@@ -57,7 +58,7 @@ export default function MyEvents() {
   if (error) return <Card title="My events"><ErrorNote error={error} /></Card>;
   if (!data.player) return <Card title="My events"><p className="muted">You are not a player yet. An admin adds players under Players.</p></Card>;
   return (
-    <Card title="My events" description="Your work as the judge scored it, with its reasoning. If the judge got one wrong, dispute it: the admins decide.">
+    <Card title="My events" description="Your scored work and attendance penalties. Dispute anything that looks wrong for an admin to review.">
       {data.events.length === 0 ? <p className="muted">Nothing scored yet.</p> : (
         <ul className="list">{data.events.map((e) => <Event key={e.id} event={e} onDisputed={reload} />)}</ul>
       )}

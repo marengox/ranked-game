@@ -280,6 +280,35 @@ async function seedEvents(app) {
   return store;
 }
 
+test('late meeting: a player can dispute the LP penalty and an admin can waive it without a tier', async (t) => {
+  const { app, admin, join } = await setup(t);
+  const ben = await join('ben@northwind.example', 'Ben');
+  await admin.post('/api/admin/players', { name: 'Ben', userId: await userId(app, 'ben@northwind.example') });
+  await loadEngine(app.db);
+  const store = new Store(app.db);
+  await store.award({ player: 'ben', eventAt: new Date(), kind: 'attendance', ref: 'standup', points: -25,
+    note: JSON.stringify({ title: 'Standup', outcome: 'late', reason: 'Joined late' }) });
+  const event = async () => (await ben.get('/api/me/events')).data.events[0];
+  const path = `/api/me/events/${(await event()).id}/dispute`;
+  const dispute = () => ben.post(path, { note: 'Joined from the conference room' });
+  assert.equal((await dispute()).status, 200);
+  const resolve = async (body) => {
+    const [d] = (await admin.get('/api/admin/disputes')).data.disputes;
+    return admin.post(`/api/admin/disputes/${d.id}/resolve`, body);
+  };
+  assert.equal((await resolve({ action: 'reject', reply: 'Please provide evidence' })).status, 200);
+  assert.equal((await event()).points, -25);
+  assert.equal((await dispute()).status, 200);
+  const result = await resolve({ action: 'accept' });
+  assert.equal(result.status, 200, JSON.stringify(result.data));
+  assert.equal((await event()).dispute.status, 'accepted');
+  assert.equal((await event()).points, 0);
+  assert.equal((await event()).rationale, 'Joined late');
+  assert.deepEqual((await store.ledgerRows()).map((r) => [r.kind, r.points]), [['attendance', -25], ['attendance-refund', 0]]);
+  assert.equal((await dispute()).status, 409);
+});
+
+
 test('events: list and filter, override a tier (audited, through the ledger), re-score, disputes', async (t) => {
   const { app, admin, join } = await setup(t);
   const ben = await join('ben@northwind.example', 'Ben');

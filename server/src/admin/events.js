@@ -18,7 +18,7 @@ import { Store } from '../engine/store.js';
 import { IMPACT_TIERS, PLAYERS } from '../engine/rules.js';
 import { weekOf } from '../engine/weeks.js';
 
-export const CORRECTION_KINDS = ['override', 'revert', 'outreach-reversal', 'ship'];
+export const CORRECTION_KINDS = ['override', 'attendance-refund', 'revert', 'outreach-reversal', 'ship'];
 const PAGE = 100;
 const MAX_EVIDENCE = 20_000;
 
@@ -69,18 +69,20 @@ const tierLabel = (id) => IMPACT_TIERS.find((t) => t.id === id)?.label ?? id;
 
 function ledgerEvent(r, corrections, latest, disputes) {
   const key = eventKey('l', r.kind, r.ref);
+  const dispute = disputes.get(`${r.kind}\u0001${r.ref}`);
+  const waived = r.kind === 'attendance' && dispute?.status === 'accepted';
   const note = r.kind === 'social' || r.kind === 'attendance' ? evidenceNote(r.note) : {};
   const title = r.pr_title ?? (r.o_label || r.o_title || r.prospect || null) ?? note.title ?? (r.kind === 'attendance' ? 'Standup' : null) ?? r.ref;
   const tier = latest.get(key)?.to_tier ?? r.v_tier ?? null;
   return {
     id: eventId('l', r.kind, r.ref), scored: true, kind: r.kind, ref: r.ref, player: r.player, playerName: playerName(r.player),
     at: r.event_at, week: r.week, title, url: r.pr_url ?? note.url ?? null, stage: r.o_stage ?? null, size: r.pr_size ?? null,
-    points: Math.round((r.base_points + (corrections.get(key) ?? 0)) * 100) / 100, basePoints: r.base_points,
+    points: waived ? 0 : Math.round((r.base_points + (corrections.get(key) ?? 0)) * 100) / 100, basePoints: r.base_points,
     tier, tierLabel: tier ? tierLabel(tier) : null, judgeTier: r.v_tier ?? null,
-    rationale: r.rationale ?? r.pr_reason ?? r.o_reason ?? null, summary: r.pr_summary ?? null,
+    rationale: r.rationale ?? r.pr_reason ?? r.o_reason ?? note.reason ?? null, summary: r.pr_summary ?? null,
     relevant: r.relevant ?? null, category: r.category ?? null, judgedBy: r.score_model ?? r.gate_model ?? null, judgedAt: r.decided_at ?? null,
     verdict: r.v_kind ? { kind: r.v_kind, ref: r.v_ref } : null, rescorable: Boolean(r.has_evidence),
-    overridden: latest.has(key), reverted: Boolean(r.reverted_at), dispute: disputes.get(`${r.kind}\u0001${r.ref}`) ?? null,
+    overridden: latest.has(key), reverted: Boolean(r.reverted_at), dispute: dispute ?? null,
   };
 }
 function verdictEvent(r, latest, disputes) {
@@ -180,7 +182,7 @@ export async function eventDetail(db, id) {
   const key = eventKey(ev.type, ev.kind, ev.ref);
   const [ledger, overrides, disputes] = await Promise.all([
     db.query(`SELECT id, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger
-      WHERE (kind = $1 AND ref = $2 AND $3) OR (kind = 'override' AND split_part(ref, '@', 1) = $4) ORDER BY id`, [ev.kind, ev.ref, ev.type === 'l', key]),
+      WHERE ((kind = $1 OR ($1 = 'attendance' AND kind = 'attendance-refund')) AND ref = $2 AND $3) OR (kind = 'override' AND split_part(ref, '@', 1) = $4) ORDER BY id`, [ev.kind, ev.ref, ev.type === 'l', key]),
     db.query(`SELECT id, source, from_tier, to_tier, from_points::float8 AS from_points, to_points::float8 AS to_points, reason, by_email, created_at
       FROM event_overrides WHERE event_kind = $1 AND event_ref = $2 ORDER BY id`, [fileKind(ev), ev.ref]),
     db.query(`SELECT d.id, d.status, d.note, d.reply, d.from_tier, d.to_tier, d.created_at, d.resolved_at, u.email AS by_email, r.email AS resolved_by
@@ -278,6 +280,7 @@ export async function openDispute(db, id, { user, player, note }) {
   if (!text || text.length > 1000) throw new ValidationError({ note: 'say what is wrong, in at most 1000 characters' });
   const { _ev: ev, ...event } = await getEvent(db, id);
   if (!player || event.player !== player.id) throw new HttpError(403, 'not_yours', 'You can only dispute your own events');
+  if (event.kind === 'attendance' && event.dispute?.status === 'accepted') throw new HttpError(409, 'conflict', 'This penalty was already waived');
   if (event.dispute?.status === 'open') throw new HttpError(409, 'conflict', 'This event is already disputed');
   await db.tx(async (t) => {
     await t.query('INSERT INTO disputes (event_kind, event_ref, player, user_id, note, from_tier) VALUES ($1, $2, $3, $4, $5, $6)', [fileKind(ev), ev.ref, player.id, user.id, text, event.tier]);
@@ -300,7 +303,7 @@ export async function listDisputes(db, { status = 'open' } = {}) {
   });
 }
 
-// action 'accept' (with a tier: the event gets it, as an audited override) or 'reject' (with a reply to the player).
+// action 'accept' (a tier override or an attendance refund) or 'reject' (with a reply to the player).
 export async function resolveDispute(db, disputeId, { action, tier = null, reply = '' }, actor, now = new Date()) {
   const d = (await db.query('SELECT * FROM disputes WHERE id = $1', [Number(disputeId)])).rows[0];
   if (!d) throw new HttpError(404, 'not_found', 'No such dispute');
@@ -309,14 +312,21 @@ export async function resolveDispute(db, disputeId, { action, tier = null, reply
   if (text.length > 1000) throw new ValidationError({ reply: 'must be at most 1000 characters' });
   if (!['accept', 'reject'].includes(action)) throw new ValidationError({ action: 'must be accept or reject' });
   if (action === 'reject' && !text) throw new ValidationError({ reply: 'tell the player why' });
+  const attendance = d.event_kind === 'attendance';
+  if (attendance && tier !== null) throw new ValidationError({ tier: 'attendance has no tier' });
   const verdictOnly = d.event_kind.startsWith('verdict:');
   const id = eventId(verdictOnly ? 'v' : 'l', verdictOnly ? d.event_kind.slice(8) : d.event_kind, d.event_ref);
   await db.tx(async (t) => {
     const { rows } = await t.query(`UPDATE disputes SET status = $2, reply = $3, to_tier = $4, resolved_by = $5, resolved_at = $6 WHERE id = $1 AND status = 'open' RETURNING id`,
       [d.id, action === 'accept' ? 'accepted' : 'rejected', text || null, action === 'accept' ? tier : null, actor?.id ?? null, now]);
     if (!rows.length) throw new HttpError(409, 'conflict', 'This dispute is already resolved');
-    if (action === 'accept') {
-      await applyTierInTx(new Store(t, { now: () => now, inTx: true }), id,
+    const store = new Store(t, { now: () => now, inTx: true });
+    if (action === 'accept' && attendance) {
+      // One refund per meeting/player. Scoring restores only the LP actually lost, never work points.
+      await store.award({ player: d.player, eventAt: now, kind: 'attendance-refund', ref: d.event_ref, points: 0,
+        note: JSON.stringify({ title: 'Attendance refund', reason: 'Dispute accepted' }) });
+    } else if (action === 'accept') {
+      await applyTierInTx(store, id,
         { tier, reason: `Dispute accepted: ${text || d.note}`.slice(0, 1000), source: 'dispute', actor, now });
     }
     await audit(t, actor, `dispute.${action}`, String(d.id), { player: d.player, event: d.event_ref, tier: action === 'accept' ? tier : null });

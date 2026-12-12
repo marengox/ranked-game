@@ -35,7 +35,7 @@ function Detail({ id, tiers, onChanged, onClose }) {
       actions={<div className="row"><Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={reload}>Refresh</Button><Button kind="ghost" className="btn btn-ghost btn-sm" type="button" onClick={onClose}>Close</Button></div>}>
       <div className="stack">
         <div className="row">
-          <Badge tone="accent">{e.tierLabel ?? 'no tier'}</Badge> <strong>{pts(e.points)} points</strong>
+          <Badge tone="accent">{e.tierLabel ?? 'no tier'}</Badge> <strong>{pts(e.points)} {e.kind === 'attendance' ? 'LP' : 'points'}</strong>
           {e.overridden && <Badge tone="warn">changed by an admin</Badge>}
           {e.reverted && <Badge tone="warn">reverted</Badge>}
           {!e.scored && <Badge>not scored by the judge</Badge>}
@@ -61,7 +61,7 @@ function Detail({ id, tiers, onChanged, onClose }) {
           <div className="field-label">Ledger</div>
           <table className="table">
             <thead><tr><th>Kind</th><th>Week</th><th>Points</th><th>Note</th></tr></thead>
-            <tbody>{data.ledger.map((l) => <tr key={l.id}><td>{l.kind}</td><td>{l.week}</td><td>{pts(l.points)}</td><td className="small">{l.kind === 'social' || l.kind === 'attendance' ? '' : l.note}</td></tr>)}</tbody>
+            <tbody>{data.ledger.map((l) => <tr key={l.id}><td>{l.kind}</td><td>{l.week}</td><td>{pts(l.points)}</td><td className="small">{l.kind === 'social' || l.kind.startsWith('attendance') ? '' : l.note}</td></tr>)}</tbody>
           </table>
         </div>
         {data.overrides.length > 0 && (
@@ -104,9 +104,9 @@ function Detail({ id, tiers, onChanged, onClose }) {
   );
 }
 
-function Disputes({ tiers, onOpen }) {
+function Disputes({ tiers, onOpen, onResolved }) {
   const [status, setStatus] = useState('open');
-  const { data, error, loading, set } = useResource(`/api/admin/disputes?status=${status}`);
+  const { data, error, loading, set, reload } = useResource(`/api/admin/disputes?status=${status}`);
   const toast = useToast();
   const [forms, setForms] = useState({});
   if (loading && !data) return <Loading />;
@@ -116,11 +116,13 @@ function Disputes({ tiers, onOpen }) {
     try {
       const r = await api(`/api/admin/disputes/${d.id}/resolve`, { method: 'POST', body: { action, tier: form(d.id).tier || null, reply: form(d.id).reply } });
       if (status === 'open') set(r);
+      else reload();
+      onResolved();
       toast(action === 'accept' ? 'Accepted' : 'Rejected');
     } catch (err) { toast(err.message, 'error'); }
   };
   return (
-    <Card title="Disputes" description="Players dispute their own events from their dashboard. Accept with a new tier (applied as an override) or reject with a reply; the player sees the outcome."
+    <Card title="Disputes" description="Players dispute their own events from their dashboard. Change the tier, waive an attendance penalty, or reject with a reply; the player sees the outcome."
       actions={(
         <select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Status">
           {['open', 'accepted', 'rejected', 'all'].map((s) => <option key={s} value={s}>{s}</option>)}
@@ -136,13 +138,15 @@ function Disputes({ tiers, onOpen }) {
                 <div className="muted small">{d.by} · {when(d.at)}{d.reply ? ` · reply: ${d.reply}` : ''}{d.toTier ? ` · new tier ${d.toTier}` : ''}</div>
                 {d.status === 'open' && (
                   <div className="grid-3">
-                    <select value={form(d.id).tier} onChange={(e) => setForms({ ...forms, [d.id]: { ...form(d.id), tier: e.target.value } })} aria-label="New tier">
-                      <option value="">New tier (to accept)</option>
-                      {tiers.map((t) => <option key={t.id} value={t.id}>{t.label} ({t.points})</option>)}
-                    </select>
+                    {d.kind === 'attendance' ? <span>Waive attendance penalty</span> : (
+                      <select value={form(d.id).tier} onChange={(e) => setForms({ ...forms, [d.id]: { ...form(d.id), tier: e.target.value } })} aria-label="New tier">
+                        <option value="">New tier (to accept)</option>
+                        {tiers.map((t) => <option key={t.id} value={t.id}>{t.label} ({t.points})</option>)}
+                      </select>
+                    )}
                     <input placeholder="Reply to the player" value={form(d.id).reply} onChange={(e) => setForms({ ...forms, [d.id]: { ...form(d.id), reply: e.target.value } })} />
                     <div className="row">
-                      <Button type="button" className="btn btn-primary btn-sm" disabled={!form(d.id).tier} onClick={() => resolve(d, 'accept')}>Accept</Button>
+                      <Button type="button" className="btn btn-primary btn-sm" disabled={d.kind !== 'attendance' && !form(d.id).tier} onClick={() => resolve(d, 'accept')}>Accept</Button>
                       <Button kind="ghost" type="button" className="btn btn-ghost btn-sm" disabled={!form(d.id).reply.trim()} onClick={() => resolve(d, 'reject')}>Reject</Button>
                     </div>
                   </div>
@@ -178,7 +182,7 @@ export default function Events() {
         <Button type="button" kind={tab === 'events' ? 'secondary' : 'ghost'} onClick={() => setTab('events')}>Events</Button>
         <Button type="button" kind={tab === 'disputes' ? 'secondary' : 'ghost'} onClick={() => setTab('disputes')}>Disputes{disputes.data?.disputes.length ? ` (${disputes.data.disputes.length})` : ''}</Button>
       </div>
-      {tab === 'disputes' ? <Disputes tiers={tiers} onOpen={open} /> : (
+      {tab === 'disputes' ? <Disputes tiers={tiers} onOpen={open} onResolved={() => { reload(); disputes.reload(); setSelected(null); }} /> : (
         <>
           <Card>
             <div className="grid-3">
@@ -217,7 +221,7 @@ export default function Events() {
                         <td>{e.kind}{e.stage ? ` · ${e.stage}` : ''}</td>
                         <td>{e.title} {e.overridden && <Badge tone="warn">changed</Badge>} {e.dispute?.status === 'open' && <Badge tone="warn">disputed</Badge>}</td>
                         <td>{e.tierLabel ?? (e.size ? `size ${e.size}` : '-')}</td>
-                        <td className="right">{pts(e.points)}</td>
+                        <td className="right">{pts(e.points)}{e.kind === 'attendance' && ' LP'}</td>
                       </tr>
                     ))}
                   </tbody>

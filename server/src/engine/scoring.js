@@ -82,7 +82,13 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
       if (!playing.has(s)) continue;
       const row = day_.get(s), points = Number(e.points) || 0;
       let gain = 0;
-      if (e.kind === 'attendance') {
+      if (e.kind === 'attendance-refund') {
+        // Restore the actual loss after the LP floor, without carrying LP across seasons.
+        const original = s.scored.find((x) => x.kind === 'attendance' && x.ref === e.ref && x.season === season);
+        gain = -(original?.gain ?? 0) || 0;
+        s.lp += gain;
+        row.penalty += gain;
+      } else if (e.kind === 'attendance') {
         gain = -Math.min(s.lp, Math.max(0, -points)) || 0;
         s.lp += gain;
         row.penalty += gain;

@@ -25,6 +25,19 @@ export function sprite(rows, pal) {
   return { w, h, col };
 }
 
+const settings = () => sprite([
+  '....HH....',
+  '.HH.HH.HH.',
+  '.HMMMMMMH.',
+  '..MH..HM..',
+  'HHM....MHH',
+  'MMS....SMM',
+  '..SM..MS..',
+  '.MSSSSSSM.',
+  '.MM.SS.MM.',
+  '....SS....',
+], { H: '#f1f6ff', M: '#a7bbd3', S: '#657a9b' });
+
 const work = () => sprite([
   '...mMMMm...',
   '.BBBMMMBBB.',
@@ -144,7 +157,7 @@ const refresh = () => sprite([
   '...aaaaa...',
 ], { a: '#ffe08a' });
 
-export const UI_ICONS = { work, refresh, home, visit, dress, back, guestbook, edit, rules, chevronL, chevronR };
+export const UI_ICONS = { work, refresh, home, visit, dress, back, guestbook, edit, rules, settings, chevronL, chevronR };
 
 const cache = new Map();
 // The icon as markup for a button: a box of whole sprite pixels (`--u` CSS px each, set on the button; 2px by default),

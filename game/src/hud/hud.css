@@ -90,11 +90,11 @@ html[data-theme=light] .rp-find{background:color-mix(in srgb,var(--panel-solid) 
 .h-nav a,.h-nav button{font:inherit;color:var(--ink);background:none;border:0;padding:8px 8px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .h-nav a:hover,.h-nav button:hover,.h-nav a:focus-visible,.h-nav button:focus-visible{color:var(--accent);outline:none;text-decoration:underline}
 .h-nav .brand{color:var(--ink2);flex:1 1 auto;justify-content:center}
-.h-nav .h-info{--u:2px;flex:none;padding:4px 6px;margin-left:auto;line-height:0;border:2px solid transparent}
-.h-nav .h-info:hover,.h-nav .h-info:focus-visible{border-color:var(--accent);text-decoration:none}
-.h-nav .h-info .ui-ic{display:block}
-.h-nav::before{content:"";flex:none;width:40px} /* as wide as the rule-book button, so the name stays centred */
-.h-nav .h-info .px{width:100%;height:100%}.h-nav .brand b{color:var(--ink);font-weight:400}
+.h-nav .h-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.h-nav :is(.h-info,.h-settings){--u:2px;flex:none;padding:4px 6px;line-height:0;border:2px solid transparent}
+.h-nav :is(.h-info,.h-settings):is(:hover,:focus-visible){border-color:var(--accent);text-decoration:none}
+.h-nav :is(.h-info,.h-settings) .ui-ic{display:block}
+.h-nav :is(.h-info,.h-settings) .px{width:100%;height:100%}.h-nav .brand b{color:var(--ink);font-weight:400}
 .h-nav .brand .logo{width:16px;height:16px;object-fit:contain;image-rendering:auto}
 .h-nav .brand .mark{width:10px;height:10px;background:var(--brand,var(--accent));transform:rotate(45deg)}
 .h-nav .demo{color:var(--accent);white-space:nowrap}

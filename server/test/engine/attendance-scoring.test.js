@@ -34,6 +34,15 @@ test('attendance does not distort the next event\'s line or reward positive atte
   assert.equal(scoreMatch([{ at, kind: 'attendance', points: 100 }], opts).days[0].lp, 0);
 });
 
+test('attendance refunds restore only LP actually lost, on the resolution day', () => {
+  const scored = scoreMatch([
+    { at, points: 8, kind: 'social' },
+    { at, points: -25, kind: 'attendance', ref: 'late' },
+    { at: '2026-11-18T18:00:00Z', points: 0, kind: 'attendance-refund', ref: 'late' },
+  ], { now: '2026-11-18T19:00:00Z' });
+  assert.deepEqual(scored.days.map((d) => [d.lp, d.points, d.penalty]), [[0, 8, -8], [8, 0, 8]]);
+});
+
 test('real ledger: attendance is visible with evidence but excluded from weekly work scores', async (t) => {
   const { store, clock } = await testStore(t, '2026-11-17T20:00:00Z');
   await store.award({ player: 'cleo', eventAt: at, points: 50, kind: 'social', ref: 'post', note: JSON.stringify({ title: 'Northwind launch', url: 'https://x.com/cleo/status/1', reason: 'Product demo', source: 'x' }) });
@@ -51,5 +60,13 @@ test('real ledger: attendance is visible with evidence but excluded from weekly 
   assert.equal(attendance.penalty, -3);
   assert.equal(attendance.lp, -3);
   assert.equal(attendance.reason, 'Joined 5 minutes late');
+  await store.award({ player: 'cleo', eventAt: clock.at, points: 0, kind: 'attendance-refund', ref: 'standup' });
+  const updated = (await readBoard(store, clock.at)).players.find((p) => p.id === 'cleo');
+  assert.equal(updated.today.penalty, 0);
+  assert.equal(updated.events[0].lp, 3);
+  const corrected = await readPlayerWeek(store, 'cleo', board.openWeek, clock.at);
+  const refund = corrected.items.find((i) => i.type === 'Refund');
+  assert.deepEqual([refund.kind, refund.lp, refund.points], ['attendance', 3, 0]);
+  assert.equal((await store.weeklyScores()).find((r) => r.player === 'cleo').score, 50);
   assert.equal(week.items.find((i) => i.kind === 'social').url, 'https://x.com/cleo/status/1');
 });
