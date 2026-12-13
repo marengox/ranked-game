@@ -94,6 +94,17 @@ test('a first read of Gmail and of the calendar counts what it finds on the days
   assert.ok((await store.ledgerRows()).every((r) => r.history), 'each is a history row');
 });
 
+test('a failed mailbox does not delay another player’s Gmail', async (t) => {
+  const { ctx, db, users, store } = await setup(t);
+  await saveConnection(db, keys, { connector: 'google', userId: users.ben, scopes: scopesFor(ctx.settings),
+    profile: { externalId: '1002', email: 'ben@northwind.example', label: 'Ben' },
+    tokens: { access_token: 'rejected' } });
+  const sources = google.sources(ctx);
+  assert.ok((await sources.gmail({ player: 'ben' })).retryAt);
+  assert.deepEqual(await sources.gmail({ player: 'ada' }), {});
+  assert.ok(await store.getState('outreach_synced_at:ada'));
+});
+
 test('the reconcile pass fans out to one durable job per connected mailbox; nothing reads an unconnected player', async (t) => {
   const { ctx, requested, g } = await setup(t);
   assert.deepEqual(google.reconcile(ctx), [['gmail:scan', {}], ['calendar:scan', {}], ['claims:pending', {}], ['outreach:retry', {}]]);
