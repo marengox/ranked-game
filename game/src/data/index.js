@@ -34,9 +34,9 @@ export async function loadData({ search = location.search, fetchFn = (...a) => f
   if (query.get('fixture') === '1') return fromFixture();
   try {
     const board = await getJson(`api/board${preview}`, fetchFn);
-    // /me only names the player behind the request; the game still works without it.
-    const me = await getJson(`api/me${preview}`, fetchFn).then((m) => m.player ?? null, () => null);
-    return { me, board, demo: Boolean(board.demo), source: 'api' };
+    // Personal settings never go on the shared board. The game still works without them.
+    const account = await getJson(`api/me${preview}`, fetchFn).catch(() => null);
+    return { me: account?.player ?? null, googleWarning: account?.googleWarning === true, board, demo: Boolean(board.demo), source: 'api' };
   } catch (error) {
     if (dev && (!error.status || error.status >= 502)) return fromFixture(); // the dev server has no app behind it (the proxy answers 502)
     if (error.status === 404) return fromFixture(); // a server without the game API yet: show the demo company instead of an error

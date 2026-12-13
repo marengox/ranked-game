@@ -122,7 +122,7 @@ async function start() {
   // The HUD measures its panels and tells the scene how much of the canvas it covers, so the stage is framed in the free area.
   const hud = createHud(hudRoot, { onSelect: select, onLayout: (insets) => scene?.setInsets(insets) });
   document.querySelector('.loading')?.remove();
-  hud.render(s, { game, me: data.me, demo: data.demo, branding });
+  hud.render(s, { game, me: data.me, demo: data.demo, googleWarning: data.googleWarning, branding });
   push();
   const wireScene = () => {
     if (scene) labels = createLabels(document.getElementById('tags'), scene, s, { me: data.me });
@@ -154,7 +154,7 @@ async function start() {
     usePlayers(board);
     s = next;
     root.dataset.art = s.theme;
-    hud.render(s, { game, me: data.me, demo: data.demo, branding });
+    hud.render(s, { game, me: data.me, demo: data.demo, googleWarning: data.googleWarning, branding });
     if (scene && labels) { labels.destroy(); labels = createLabels(document.getElementById('tags'), scene, s, { me: data.me }); labels.select(selected); }
     push();
     window.__ranked.s = s;

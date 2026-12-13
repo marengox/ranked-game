@@ -24,6 +24,13 @@ export default function Overview() {
         <h1>{setup.companyName || 'Overview'}</h1>
         <p className="muted">{setup.members} member{setup.members === 1 ? '' : 's'}, {setup.invites} pending invite{setup.invites === 1 ? '' : 's'}</p>
       </div>
+      {data.googleWarnings?.length > 0 && (
+        <div className="note note-error" role="alert">
+          <strong>Google needs reconnecting</strong>
+          <p>Ask these players to reconnect Google under Connections so their activity can sync:</p>
+          <ul>{data.googleWarnings.map(({ id, name }) => <li key={id}>{name} ({id})</li>)}</ul>
+        </div>
+      )}
       <Card title="Getting started" description={`${items.filter(([done]) => done).length} of ${items.length} steps complete`}>
         <ul className="checklist">
           {items.map(([done, label, to]) => (
@@ -43,7 +50,9 @@ export default function Overview() {
               <div className="muted">{c.lastSyncAt ? `Last sync: ${when(c.lastSyncAt)}` : 'No sync recorded'}</div>
               {c.lastError && <div>Last error: {c.lastError}</div>}
             </div>
-            <span className="badge badge-neutral">{!c.health ? 'Not checked' : c.health.ok ? 'Working' : 'Not working'}</span>
+            {c.id === 'google' && data.googleWarnings?.length > 0
+              ? <span className="badge badge-warn">Needs attention</span>
+              : <span className="badge badge-neutral">{!c.health ? 'Not checked' : c.health.ok ? 'Working' : 'Not working'}</span>}
           </div>
         ))}
       </Card>

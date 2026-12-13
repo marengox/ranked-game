@@ -117,7 +117,12 @@ export function createHud(root, { onSelect, onLayout }) {
 
   // The way back: the company's back link (Admin > Branding, e.g. its intranet) or this app's home (the site root), under
   // the company's product name and logo (src/data/branding.js).
-  const nav = (demo, brand = {}) => `<nav class="box h-nav" aria-label="Sections"><a class="brand" href="${esc(brand.homeUrl ?? '/')}" title="${brand.homeUrl ? 'Back to the dashboard' : `Back to the ${esc(brand.productName ?? 'Ranked')} dashboard`}"${brand.accentColor ? ` style="--brand:${esc(brand.accentColor)}"` : ''}>${brand.logoUrl ? `<img class="logo" src="${esc(brand.logoUrl)}" alt="" width="16" height="16">` : '<i class="mark" aria-hidden="true"></i>'}<b>${esc(brand.productName ?? 'Ranked')}</b></a>${demo ? '<span class="demo">DEMO DATA</span>' : ''}<span class="h-actions"><a class="h-settings" href="/" aria-label="Settings" title="Settings">${uiIcon('settings')}</a><button type="button" class="h-info" data-act="rules" title="Rule book: how points, LP, ranks, raids and rewards work" aria-label="Open the rule book">${uiIcon('rules')}</button></span></nav>`;
+  const settingsLink = () => {
+    const warning = ctx.googleWarning;
+    const label = warning ? 'Settings: reconnect Google' : 'Settings';
+    return `<a class="h-settings" href="${warning ? '/me/connections' : '/'}" aria-label="${label}" title="${label}">${uiIcon('settings')}${warning ? '<span class="h-warning" aria-hidden="true">!</span>' : ''}</a>`;
+  };
+  const nav = (demo, brand = {}) => `<nav class="box h-nav" aria-label="Sections"><a class="brand" href="${esc(brand.homeUrl ?? '/')}" title="${brand.homeUrl ? 'Back to the dashboard' : `Back to the ${esc(brand.productName ?? 'Ranked')} dashboard`}"${brand.accentColor ? ` style="--brand:${esc(brand.accentColor)}"` : ''}>${brand.logoUrl ? `<img class="logo" src="${esc(brand.logoUrl)}" alt="" width="16" height="16">` : '<i class="mark" aria-hidden="true"></i>'}<b>${esc(brand.productName ?? 'Ranked')}</b></a>${demo ? '<span class="demo">DEMO DATA</span>' : ''}<span class="h-actions">${settingsLink()}<button type="button" class="h-info" data-act="rules" title="Rule book: how points, LP, ranks, raids and rewards work" aria-label="Open the rule book">${uiIcon('rules')}</button></span></nav>`;
 
   // How much of the viewport the panels cover, in CSS px. The left column only counts while a selection panel is open (the
   // boss plate alone is a corner badge). Measured on the containers, not the animated panel, so it is stable.

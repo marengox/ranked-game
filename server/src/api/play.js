@@ -9,6 +9,7 @@
 //   GET  /play/api/live | versions | activity
 //   GET  /play/api/game, /play/api/game/events, POST /play/api/game/actions, PUT /play/api/game/loadout (game/http.js)
 //   GET  /play/api/home/<id>, /play/api/portraits/<id>.png
+import { googleWarnings } from '../connectors/connections.js';
 import { SECURITY_HEADERS } from '../http/util.js';
 import { PLAYERS } from '../engine/rules.js';
 import { scoringRoster } from '../engine/config.js';
@@ -52,7 +53,10 @@ const gameArgs = (ctx) => ({ path: ctx.gamePath, url: ctx.url, me: ctx.me, game:
 const demoVersions = { boardVersion: 'demo', gameVersion: 'demo', activityVersion: 'demo' };
 
 export const playRoutes = [
-  route('GET', '/play/api/me', 'user', ({ user, me }) => ({ email: user.email, player: me?.id ?? null, name: me?.name ?? user.name ?? null })),
+  route('GET', '/play/api/me', 'user', async ({ db, user, me }) => ({
+    email: user.email, player: me?.id ?? null, name: me?.name ?? user.name ?? null,
+    googleWarning: (await googleWarnings(db, user.id)).length > 0,
+  })),
   route('GET', '/play/api/board', 'player', async ({ engine, preview, req, res }) => {
     if (preview) return demoBoard();
     const snapshot = await engine.boardSnapshot();
