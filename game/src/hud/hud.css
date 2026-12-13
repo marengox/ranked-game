@@ -91,6 +91,8 @@ html[data-theme=light] .rp-find{background:color-mix(in srgb,var(--panel-solid) 
 .h-nav a:hover,.h-nav button:hover,.h-nav a:focus-visible,.h-nav button:focus-visible{color:var(--accent);outline:none;text-decoration:underline}
 .h-nav .brand{color:var(--ink2);flex:1 1 auto;justify-content:center}
 .h-nav .h-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
+.h-nav .h-settings{position:relative}
+.h-nav .h-settings .h-warning{position:absolute;right:-3px;top:-3px;background:#ffd059;color:#251700;border:1px solid #251700;width:14px;text-align:center;font:bold 13px/14px monospace}
 .h-nav :is(.h-info,.h-settings){--u:2px;flex:none;padding:4px 6px;line-height:0;border:2px solid transparent}
 .h-nav :is(.h-info,.h-settings):is(:hover,:focus-visible){border-color:var(--accent);text-decoration:none}
 .h-nav :is(.h-info,.h-settings) .ui-ic{display:block}

@@ -137,11 +137,12 @@ test('scene state carries each player\'s saved look, so the stage shows it after
 test('loadData: api first, ?demo=1 passed through, fixture only when asked or in dev with no server', async () => {
   const calls = [];
   const ok = (body) => ({ ok: true, status: 200, json: async () => body });
-  const fetchFn = async (url) => { calls.push(url); return url.startsWith('api/me') ? ok({ email: 'z', player: 'cleo' }) : ok({ ...fixture.board, demo: true }); };
+  const fetchFn = async (url) => { calls.push(url); return url.startsWith('api/me') ? ok({ email: 'z', player: 'cleo', googleWarning: true }) : ok({ ...fixture.board, demo: true }); };
   const fixtureFn = async () => fixture;
   const got = await loadData({ search: '?demo=1', fetchFn, dev: false, fixture: fixtureFn });
   assert.deepEqual(calls.sort(), ['api/board?demo=1', 'api/me?demo=1']);
   assert.equal(got.me, 'cleo');
+  assert.equal(got.googleWarning, true);
   assert.equal(got.source, 'api');
   calls.length = 0;
   await loadData({ search: '', fetchFn, dev: false, fixture: fixtureFn });

@@ -20,6 +20,17 @@ export async function listConnections(db, connector) {
   return rows.map(view);
 }
 
+// The admin overview needs player names; personal endpoints expose only a flag for the signed-in user.
+export async function googleWarnings(db, userId = null) {
+  const { rows } = await db.query(`SELECT p.id, p.name FROM connections c
+    JOIN players p ON p.user_id = c.user_id AND p.active
+    JOIN settings s ON s.key = 'connectors.google.enabled' AND s.value = 'true'::jsonb
+    WHERE c.connector = 'google' AND c.status = 'error' AND ($1::integer IS NULL OR c.user_id = $1)
+      AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'connectors.google.auth' AND value = '"serviceAccount"'::jsonb)
+    ORDER BY p.name, p.id`, [userId]);
+  return rows;
+}
+
 export async function userConnections(db, userId) {
   const { rows } = await db.query(`${SELECT} WHERE c.user_id = $1 ORDER BY c.id`, [userId]);
   return rows.map(view);

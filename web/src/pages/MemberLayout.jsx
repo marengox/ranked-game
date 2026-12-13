@@ -6,7 +6,7 @@ import { BrandMark, useBranding } from '../branding.jsx';
 // The member's own pages (everyone, admins included): their profile and events, and the accounts they connect.
 // Team-wide setup (credentials, apps, who plays) stays in the admin dashboard.
 export default function MemberLayout({ children }) {
-  const { user, signOut } = useSession();
+  const { user, signOut, googleWarning } = useSession();
   const { branding } = useBranding();
   return (
     <div className="page-narrow">
@@ -20,7 +20,7 @@ export default function MemberLayout({ children }) {
       </header>
       <nav className="subnav" aria-label="Your account">
         <NavLink to="/me" end>Profile</NavLink>
-        <NavLink to="/me/connections">Connections</NavLink>
+        <NavLink to="/me/connections">Connections{googleWarning && <span className="badge badge-warn" aria-label="Reconnect Google" title="Reconnect Google">!</span>}</NavLink>
       </nav>
       {children}
     </div>

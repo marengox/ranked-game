@@ -166,7 +166,10 @@ function sources(ctx) {
     try {
       const result = await handlers[prefix](payload, info);
       const box = payload.player && rt.mailboxes.find((m) => m.id === payload.player);
-      if (box?.userId && ctx.settings.auth !== 'serviceAccount') await ctx.markConnection(box.userId, { syncedAt: started }).catch(() => {});
+      // Gmail and Calendar return a retry on auth failure. Don't erase the connection error recorded during the read.
+      if (!result.retryAt && box?.userId && ctx.settings.auth !== 'serviceAccount') {
+        await ctx.markConnection(box.userId, { syncedAt: started }).catch(() => {});
+      }
       return result;
     } catch (error) {
       const box = payload.player && rt.mailboxes.find((m) => m.id === payload.player);

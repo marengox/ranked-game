@@ -101,14 +101,16 @@ export function createGoogleHandlers({ store, judge = null, createSource = null,
       if (!p) throw new Error('Unknown mailbox');
       const at = now(), mailboxes = [p.id];
       const pass = createSource().ingestPass({ store, since: historyStart(), now: at, log, mailboxes });
+      // Shared conversations need all caches, but only this mailbox owns the job's backoff.
+      const mailboxStatus = async () => (await pass.status()).filter((r) => r.player === p.id);
       try {
         const { items, read, unread } = await readGmail({ store, pass, mailboxes, log });
         const receipt = await pipeline().offer(items);
         for (const key of read) await store.setState(key, iso(at));
-        return wrapRetry([receiptResult(receipt, unread.length ? { unread } : {})], await pass.status());
+        return wrapRetry([receiptResult(receipt, unread.length ? { unread } : {})], await mailboxStatus());
       } catch (error) {
         log('ranked_gmail_source_failed', { player: p.id, error: error.message });
-        return wrapRetry([{ error: true }], (await pass.status()).filter((r) => r.player === p.id));
+        return wrapRetry([{ error: true }], await mailboxStatus());
       }
     };
     handlers.calendar = async ({ player }) => {

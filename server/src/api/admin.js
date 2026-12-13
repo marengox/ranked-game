@@ -1,4 +1,5 @@
 // Admin overview, settings, secrets, members, invites and audit.
+import { googleWarnings } from '../connectors/connections.js';
 import { HttpError } from '../http/util.js';
 import { readSettings, updateSettings, settingsSchema, ValidationError } from '../core/settings.js';
 import { listSecrets, putSecret, deleteSecret } from '../core/secrets.js';
@@ -22,8 +23,8 @@ async function overview({ db }) {
     monthlyUsage(db),
   ]);
   const enabled = registry.filter(({ id }) => settings[enabledKey(id)]);
-  const [status, { events }] = await Promise.all([
-    readStatus(db, enabled.map((c) => c.id), { errors: 0 }), listEvents(db, { limit: 10 }),
+  const [status, { events }, warnings] = await Promise.all([
+    readStatus(db, enabled.map((c) => c.id), { errors: 0 }), listEvents(db, { limit: 10 }), googleWarnings(db),
   ]);
   return {
     setup: {
@@ -32,6 +33,7 @@ async function overview({ db }) {
       ...counts.rows[0], aiKeyConfigured: secrets.some((s) => s.set && Object.hasOwn(AI_SECRETS, s.name)),
       activePlayers: players.length, seasons: seasons.length, enabledConnectors: enabled.length,
     },
+    googleWarnings: warnings,
     connectors: enabled.map(({ id, label }) => ({
       id, label, enabled: true, health: status[id].health, lastSyncAt: status[id].lastSyncAt, lastError: status[id].lastError,
     })),

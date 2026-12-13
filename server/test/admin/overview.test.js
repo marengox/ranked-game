@@ -66,3 +66,21 @@ test('overview summarizes live settings, enabled connector status, current UTC u
   assert.deepEqual([latest.player, latest.playerName, latest.kind, latest.title, latest.at], ['ada', 'Ada', 'social', 'Post 10', '2026-03-03T09:00:10.000Z']);
   assert.ok(!JSON.stringify(data).includes('test-key'));
 });
+
+test('only the affected player and admins see the Google reconnect warning until recovery', async (t) => {
+  const { app, admin, db } = await setup(t);
+  assert.equal((await admin.patch('/api/admin/connectors/google', { enabled: true })).status, 200);
+  await admin.post('/api/admin/invites', { email: 'ben@northwind.example', role: 'member' });
+  const ben = app.client();
+  assert.equal((await ben.post('/api/auth/dev', { email: 'ben@northwind.example', name: 'Ben' })).status, 200);
+  await db.query("INSERT INTO players (id, name, user_id) SELECT 'ben', 'Ben', id FROM users WHERE email='ben@northwind.example'");
+  await db.query("INSERT INTO connections (user_id, connector, status, last_error) SELECT user_id, 'google', 'error', 'invalid_grant' FROM players WHERE id='ben'");
+  assert.equal((await ben.get('/play/api/me')).data.googleWarning, true);
+  assert.equal((await ben.get('/api/me')).data.googleWarning, true);
+  assert.equal((await admin.get('/play/api/me')).data.googleWarning, false);
+  assert.equal((await ben.get(path)).status, 403);
+  assert.deepEqual((await admin.get(path)).data.googleWarnings, [{ id: 'ben', name: 'Ben' }]);
+  await db.query("UPDATE connections SET status='connected', last_error=NULL WHERE connector='google'");
+  assert.equal((await ben.get('/play/api/me')).data.googleWarning, false);
+  assert.deepEqual((await admin.get(path)).data.googleWarnings, []);
+});
