@@ -27,6 +27,7 @@ function fakeGoogle() {
     const u = new URL(url);
     const auth = init.headers?.Authorization ?? '';
     calls.push(`${u.host}${u.pathname} ${auth}`);
+    if (u.host === 'oauth2.googleapis.com') return json(400, { error: 'invalid_grant' });
     if (auth !== 'Bearer tok-ada') return json(401, { error: { errors: [{ reason: 'authError' }] } });
     if (u.pathname.endsWith('/users/me/profile')) return json(200, { emailAddress: ADA, historyId: '500' });
     if (u.pathname.endsWith('/users/me/messages')) return json(200, { messages: [{ id: 'm1', threadId: 'thread-contoso' }] });
@@ -161,4 +162,24 @@ test('enrichment is off without an Exa key', async (t) => {
   const { ctx } = await setup(t);
   assert.equal(google.enrich(ctx), null);
   assert.equal(typeof google.enrich({ ...ctx, secrets: { ...ctx.secrets, exaApiKey: 'exa-key' } }), 'function');
+});
+
+test('a rejected Google account stays flagged until the player reconnects', async (t) => {
+  const { ctx, db, users } = await setup(t);
+  const ben = { connector: 'google', userId: users.ben, scopes: scopesFor(ctx.settings),
+    profile: { externalId: '1002', email: 'ben@northwind.example', label: 'Ben' } };
+  await db.query("INSERT INTO settings (key, value) VALUES ('auth.google.clientId', $1)", [JSON.stringify('signin-client')]);
+  await db.query('INSERT INTO secrets (name, ciphertext) VALUES ($1, $2)', ['auth.google.clientSecret', keys.encrypt('signin-secret', 'auth.google.clientSecret')]);
+  await saveConnection(db, keys, { ...ben, tokens: { expires_at: 1, refresh_token: 'revoked' } });
+  const sources = google.sources(ctx);
+  const benStatus = async () => (await ctx.connections()).find((c) => c.playerId === 'ben');
+  assert.ok((await sources.gmail({ player: 'ben' })).retryAt);
+  assert.equal((await benStatus()).status, 'error');
+  assert.ok((await sources.calendar({ player: 'ben' })).retryAt);
+  assert.equal((await benStatus()).status, 'error');
+  assert.match((await benStatus()).lastError, /invalid_grant/);
+  assert.equal((await benStatus()).lastSyncAt, null);
+  await saveConnection(db, keys, { ...ben, tokens: { access_token: 'renewed' } });
+  assert.equal((await benStatus()).status, 'connected');
+  assert.equal((await benStatus()).lastError, null);
 });

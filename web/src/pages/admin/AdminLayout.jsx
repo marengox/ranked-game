@@ -24,7 +24,7 @@ const NAV = [
 ];
 
 export default function AdminLayout() {
-  const { user, signOut } = useSession();
+  const { user, signOut, googleWarning } = useSession();
   const { branding } = useBranding();
   const world = WORLDS[document.documentElement.dataset.art] ?? WORLDS[worldOfDate()];
   return (
@@ -40,7 +40,7 @@ export default function AdminLayout() {
           <div className="small"><strong>{user.name || user.email}</strong></div>
           <div className="row">
             <NavLink className="btn btn-ghost btn-sm" to="/me" end>Profile</NavLink>
-            <NavLink className="btn btn-ghost btn-sm" to="/me/connections">My connections</NavLink>
+            <NavLink className="btn btn-ghost btn-sm" to="/me/connections">My connections{googleWarning && <span className="badge badge-warn" aria-label="Reconnect Google" title="Reconnect Google">!</span>}</NavLink>
             <Button kind="ghost" className="btn btn-ghost btn-sm" onClick={signOut}>Sign out</Button>
           </div>
         </div>

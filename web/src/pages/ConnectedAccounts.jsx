@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useSession } from '../session.jsx';
 import { api } from '../api.js';
 import { Badge, Button, Card, ErrorNote, Loading, useResource, useToast } from '../ui.jsx';
 
@@ -47,6 +48,7 @@ function IdentityForm({ c, onDone }) {
 }
 
 export default function ConnectedAccounts({ productName }) {
+  const { refresh } = useSession();
   const { data, error, loading, set, reload } = useResource('/api/me/connections');
   const [params] = useSearchParams();
   const toast = useToast();
@@ -54,7 +56,7 @@ export default function ConnectedAccounts({ productName }) {
   const disconnect = async (c) => {
     if (!window.confirm(`Disconnect ${c.label}? ${productName} stops reading it.`)) return;
     setBusy(c.id);
-    try { set(await api(`/api/me/connections/${c.id}`, { method: 'DELETE' })); toast(`${c.label} disconnected`); } catch (err) { toast(err.message, 'error'); } finally { setBusy(null); }
+    try { set(await api(`/api/me/connections/${c.id}`, { method: 'DELETE' })); await refresh(); toast(`${c.label} disconnected`); } catch (err) { toast(err.message, 'error'); } finally { setBusy(null); }
   };
   const failed = params.get('error');
   const connected = params.get('connected');
@@ -102,7 +104,9 @@ export default function ConnectedAccounts({ productName }) {
                       {when(conn.lastSyncAt) ? <>Last sync {when(conn.lastSyncAt)}.</> : <>Not synced yet.</>}
                     </div>
                   )}
-                  {conn?.lastError && <div className="field-error">{conn.lastError}</div>}
+                  {c.id === 'google' && conn?.status === 'error'
+                    ? <div className="field-error" role="alert">Reconnect Google so Ranked can sync your activity and award points.</div>
+                    : conn?.lastError && <div className="field-error">{conn.lastError}</div>}
                   {!conn && c.kind === 'identity' && <IdentityForm c={c} onDone={set} />}
                   {!conn && c.kind === 'oauth' && c.scopes.length > 0 && <div className="muted small">Asks for: {c.scopes.join(', ')}</div>}
                 </div>

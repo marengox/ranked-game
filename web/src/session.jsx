@@ -9,7 +9,7 @@ export function SessionProvider({ children }) {
   const refresh = useCallback(async () => {
     try {
       const me = await api('/api/me');
-      setState({ user: me.user, signIns: me.signIns });
+      setState({ user: me.user, signIns: me.signIns, googleWarning: me.googleWarning });
     } catch {
       setState({ user: null, signIns: [] });
     }
