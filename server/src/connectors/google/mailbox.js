@@ -149,7 +149,7 @@ export class MailboxCache {
     Object.assign(this, { store, owner });
     const handoff = customerFeed(feedContext, 'gmail', owner, store, (db) => mailboxStorage(db, owner));
     this.storage = handoff.storage;
-    this.activate = handoff.activate;
+    this.sync = handoff.sync;
     const adapter = gmailAdapter((thread) => {
       handoff.capture?.(gmailObservations(thread, owner));
       return extract(thread);
@@ -159,10 +159,7 @@ export class MailboxCache {
   read() { return this.feed.state(); }
   status() { return this.feed.status(); }
   evidence(windows) { return readEvidence(this.storage, this.owner, windows); }
-  async refresh() {
-    await this.activate?.();
-    return this.feed.sync();
-  }
+  refresh() { return this.sync(this.feed.sync); }
   // Evidence lookups share the ingestion lease and cooldown, so a quota failure never overwrites a concurrent
   // ingestion checkpoint with a stale snapshot.
   access(url) { return this.feed.call(url); }

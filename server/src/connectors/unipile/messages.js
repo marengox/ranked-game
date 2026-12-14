@@ -100,13 +100,13 @@ export function unipileAdapter({ account, owner, teammates = [], capture, now = 
 // One account's ingestion: the checkpoint and the conversations in the engine's key-value state.
 // rebootstrapAfter (ms): a feed whose last full scan started before then scans in full again (engine/ingestion.js).
 export function chatFeed(ctx, { account, owner, teammates, maxCalls = 500, rebootstrapAfter = null }) {
-  const { storage, capture, activate } = customerFeed(ctx, 'unipile', account, ctx.store,
+  const { storage, capture, sync } = customerFeed(ctx, 'unipile', account, ctx.store,
     (db) => keyValueStorage(db, `unipile_chats:${account}`, KINDS));
   const feed = createIngestion({
     store: ctx.store, owner: account, adapter: unipileAdapter({ account, owner, teammates, capture, now: ctx.now }),
     request: (url) => unipile(ctx, 'GET', url), storage, since: historyStart(), now: () => +ctx.now(), log: ctx.log, maxCalls, rebootstrapAfter,
   });
-  return { ...feed, async sync() { await activate?.(); return feed.sync(); }, evidence: (windows) => storage.evidence(windows) };
+  return { ...feed, sync: () => sync(feed.sync), evidence: (windows) => storage.evidence(windows) };
 }
 
 // The connected players who can be read: [{ player, userId, account, owner }], owner being their LinkedIn id. A

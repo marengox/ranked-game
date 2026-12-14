@@ -165,7 +165,10 @@ provider identifiers, time, direction, send state, a source link and the origina
 customer work and which messages predate coverage. This is separate from scoring.
 
 A minute job posts batches to `/customer-feed/observations`, retrying with increasing delays up to 64 minutes.
-Only a 200 clears the queued content; the receiver must deduplicate retries and re-reads. Removing a mailbox or
+Even with no messages due, each pass reports coverage for all enabled accounts that have started syncing:
+last successful full or incremental read, last failed read (time and safe error category), and the enqueue time
+of the oldest unacknowledged message, including retries. The last failure stays visible after recovery; compare
+timestamps to determine the latest outcome. Only a 200 clears the queued content; the receiver must deduplicate retries and re-reads. Removing a mailbox or
 unsetting `CUSTOMER_FEED_URL` pauses both capture and delivery, not deletion: existing queued records and coverage
 start survive. A missing token with a configured URL leaves messages queued.
 
