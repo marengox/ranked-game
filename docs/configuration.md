@@ -40,7 +40,7 @@ even a valid database backup cannot recover those credentials; see [Backups](bac
 - **Rules / Seasons & goals**: set the pipeline points table, impact tiers and other points, preview the rule book,
   schedule non-overlapping seasons and define monthly raid goals. A season includes at least one weekly close in the company time zone.
 - **Connectors**: configure sources and follow their account-linking instructions:
-  [GitHub](connectors/github.md) for code, [Google](connectors/google.md) for outreach, attendance and PTO,
+  [GitHub](connectors/github.md) for code, [Google](connectors/google.md) for outreach and attendance,
   [X](connectors/x.md) and [LinkedIn](connectors/linkedin.md) for social posts, and
   [LinkedIn messages](connectors/unipile.md), where players link LinkedIn through Unipile (a paid third-party service
   that holds their LinkedIn sessions). The [Slack feed](connectors/slack.md)

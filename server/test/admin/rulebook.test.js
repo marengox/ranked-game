@@ -37,6 +37,6 @@ test('every number the admins can change is a placeholder in the template', () =
 
 test('the book explains the pure points race in plain words, and the old models are gone', () => {
   const md = renderRuleBook({ bundled: true });
-  for (const idea of [/\*\*pure points race\*\*/, /no duels/, /no hidden ratings/, /no placement phase/, /no daily cap/, /Weekends are game days/, /Late work counts today/, /\*\*PTO\*\*/, /out-of-office/, /Once per party/, /First to reach it/, /Once per signed document/, /LinkedIn/, /never as a deal/, /applies to work scored after it/]) assert.match(md, idea);
+  for (const idea of [/\*\*pure points race\*\*/, /no duels/, /no hidden ratings/, /no placement phase/, /no daily cap/, /Weekends are game days/, /Late work counts today/, /Once per party/, /First to reach it/, /Once per signed document/, /LinkedIn/, /never as a deal/, /applies to work scored after it/]) assert.match(md, idea);
   for (const gone of [/\bmedian\b/i, /\bMMR\b/, /\bduel\b/i, /Teammates' progress/, /One close line/, /Every season starts with placement/, /\bslip/i, /hidden level/i, /cooldown/i]) assert.doesNotMatch(md, gone);
 });

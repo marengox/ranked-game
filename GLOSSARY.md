@@ -36,10 +36,6 @@ _Avoid_: level, rating, Elo
 The first two weeks of every season, and of a new player's first season, during which MMR has no effect on LP.
 _Avoid_: calibration, warm-up
 
-**PTO day**:
-A game day on which a player does not play and their LP does not move.
-_Avoid_: excused day, absence
-
 ## Outreach
 
 **Channel**:

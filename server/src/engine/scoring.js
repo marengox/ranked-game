@@ -25,9 +25,8 @@ export const TEAMMATES_TITLE = "Teammates' progress";
 //   raidDays    the days a raid win pays on (one entry per win), at the day's close
 //   from        the first day to score (default: the day of the first event)
 //   now         the instant to score up to: later events are ignored, and the open day is marked open
-//   away        (player, day) => true when the player is on PTO that day (no LP moves, marked away: true)
 // Returns { [id]: { days, events } }.
-export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES, away = () => false } = {}) {
+export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, now = new Date(), rules = RULES } = {}) {
   const nowMs = new Date(now).getTime();
   const state = players.map((p, index) => {
     const counted = (p.events ?? []).map((e, i) => ({ e, i, t: new Date(e.at).getTime() }))
@@ -69,7 +68,6 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
     if (season == null) continue;
     const end = closeInstant(day).getTime(), closed = nowMs >= end;
     const raid = closed ? raidDays.filter((d) => d === day).length * rules.raid : 0;
-    const playing = new Set(state.filter((s) => rostered(s, day) && !away(s.id, day)));
     const day_ = new Map();
 
     for (const s of state) {
@@ -79,7 +77,7 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
 
     const events = (byDay.get(day) ?? []).sort((a, b) => a.t - b.t || a.s.index - b.s.index || a.i - b.i);
     for (const { s, e, t } of events) {
-      if (!playing.has(s)) continue;
+      if (!rostered(s, day)) continue;
       const row = day_.get(s), points = Number(e.points) || 0;
       let gain = 0;
       if (e.kind === 'attendance-refund') {
@@ -111,7 +109,7 @@ export function scoreRoster(players, { seasonOf = () => 1, raidDays = [], from, 
         gain: row.gain, drift: 0, close: 0, penalty: row.penalty, raid,
         delta: row.gain + row.penalty, lp: s.lp, band: s.band, atRisk: s.band > raw,
         change: s.band > before ? 'up' : s.band < before ? 'down' : null,
-        placing: false, open: !closed, away: rostered(s, day) && !playing.has(s),
+        placing: false, open: !closed,
       });
     }
   }

@@ -29,10 +29,6 @@ const EXCLUDED = 'Excluded';
 // other once per company, so a candidate from before per-party dedup can never score a party twice.
 const legacyEntryKey = ({ prospect, stage, ref, document }) => (['qualified', 'deal'].includes(stage)
   ? `${prospect}#${document ?? ref ?? ''}` : prospect);
-// A PTO day can change only while it is open or still to come.
-function openDay(now, day) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day)) || day < dayOf(now)) throw fail(400, 'Pick today or a later day');
-}
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
 
 export class Store {
@@ -116,41 +112,6 @@ export class Store {
     const info = seasonOf(weekOf(this.now()));
     if (!info) return;
     await this.query('DELETE FROM excused_weeks WHERE player = $1 AND season = $2', [player, info.number]);
-  }
-
-  // PTO days: [{ player, day, source }] for the days a player is away, by day. Only the open game day and later ones can
-  // change, so a closed day never does. A player's own mark or unmark beats the calendar's.
-  async ptoDays({ player = null, from = null } = {}) {
-    return (await this.query(`SELECT player, day::text AS day, source FROM pto_days
-      WHERE away AND ($1::text IS NULL OR player = $1) AND ($2::date IS NULL OR day >= $2) ORDER BY day, player`, [player, from])).rows;
-  }
-  async markPto({ player, day, by = null }) {
-    openDay(this.now(), day);
-    await this.query(`INSERT INTO pto_days (player, day, away, source, set_by) VALUES ($1, $2, true, 'player', $3)
-      ON CONFLICT (player, day) DO UPDATE SET away = true, source = 'player', set_by = $3, updated_at = now()
-      WHERE NOT pto_days.away OR pto_days.source <> 'player'`, [player, day, by]);
-  }
-  // Unmarking a day the calendar set keeps a row saying so; the player's own mark just goes.
-  async unmarkPto({ player, day, by = null }) {
-    openDay(this.now(), day);
-    await this.tx(async (t) => {
-      await t.query("DELETE FROM pto_days WHERE player = $1 AND day = $2 AND source = 'player'", [player, day]);
-      await t.query(`UPDATE pto_days SET away = false, source = 'player', set_by = $3, updated_at = now()
-        WHERE player = $1 AND day = $2 AND source = 'calendar'`, [player, day, by]);
-    });
-  }
-  // The calendar's days for one player from `from` to `to` (both included): marks the new ones, clears the ones it
-  // marked before that are gone. Never touches a day the player set or unmarked.
-  async syncCalendarPto({ player, from, to, days }) {
-    openDay(this.now(), from);
-    const wanted = [...new Set(days)].filter((d) => d >= from && d <= to);
-    return this.tx(async (t) => {
-      const cleared = (await t.query(`DELETE FROM pto_days WHERE player = $1 AND source = 'calendar' AND day BETWEEN $2 AND $3
-        AND NOT (day::text = ANY($4::text[])) RETURNING day`, [player, from, to, wanted])).rows.length;
-      const marked = wanted.length ? (await t.query(`INSERT INTO pto_days (player, day, away, source, set_by)
-        SELECT $1, d::date, true, 'calendar', 'calendar' FROM unnest($2::text[]) AS d ON CONFLICT (player, day) DO NOTHING RETURNING day`, [player, wanted])).rows.length : 0;
-      return { marked, cleared };
-    });
   }
 
   // PRs

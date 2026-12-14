@@ -44,7 +44,7 @@ test('the LP chapters tell the pure points race in plain words: no lanes, no due
   const words = (c) => renderChapter(c, { directive: () => '' }).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const text = words(lp) + ' ' + words(book.chapters.find((c) => c.id === 'points')) + ' ' + words(start);
   assert.doesNotMatch(source, /\blanes?\b|engineers?\b|engineering/i, 'nobody has a lane');
-  for (const idea of [/pure points race/i, /no duels/i, /no hidden ratings/i, /no placement phase/i, /no daily cap/i, /PTO/, /once per party/i]) assert.match(text, idea);
+  for (const idea of [/pure points race/i, /no duels/i, /no hidden ratings/i, /no placement phase/i, /no daily cap/i, /once per party/i]) assert.match(text, idea);
   for (const gone of [/\bmedian\b/i, /\byour gap\b/i, /\bslip/i, /pull(ed)? toward/i, /your level/i, /Teammates' progress/i, /One close line/i, /Every season starts with placement/]) assert.doesNotMatch(source, gone);
   for (const hidden of [/half-life/i, /\bMMR\b/, /multiplier/i, /\bln\b|logarithm/i, /\bpar\b/i, /exponential/i, /target/i]) assert.doesNotMatch(words(lp), hidden);
 });

@@ -48,8 +48,8 @@ test('GET /api/v1/standings carries every field the weekly post and the MCP tool
   await store.applyRuling('northwind/app', 7, { size: 'L', summary: 'Billing', reason: 'A real feature', promptVersion: 'p1', model: 'fake', points: 20 });
   await store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: ADA });
   await store.ruleClaim('acme.com', 'deal', { verdict: 'met', reason: 'Signed', promptVersion: 'v', model: 'm' });
-  // Cleo was on PTO the whole closed week.
-  for (let i = 0; i < 7; i++) await app.db.query("INSERT INTO pto_days (player, day, source) VALUES ('cleo', $1, 'player')", [addDays(lastClosed, -i)]);
+  // Legacy day flags must not suppress scored work or change the v1 compatibility fields.
+  for (let i = 0; i < 7; i++) await app.db.query("INSERT INTO pto_days (player, day, source) VALUES ('ben', $1, 'player')", [addDays(lastClosed, -i)]);
   // This month's raid: one goal of two beaten.
   await admin.post('/api/admin/goals', { month, title: 'Ship the beta' });
   await admin.post('/api/admin/goals', { month, title: 'Ten demos' });
@@ -74,9 +74,9 @@ test('GET /api/v1/standings carries every field the weekly post and the MCP tool
     assert.equal(typeof row.placing, 'boolean');
   }
   const by = Object.fromEntries(s.standings.map((p) => [p.name, p]));
-  assert.equal(by.Ben.weekPoints, 20);
+  assert.deepEqual([by.Ben.weekPoints, by.Ben.weekChange], [20, 20]);
   assert.ok(by.Ada.weekPoints > 0);
-  assert.deepEqual([by.Cleo.weekPoints, by.Cleo.weekChange, by.Cleo.excused, by.Cleo.awayDays], [0, 0, true, 7]);
+  assert.deepEqual([by.Cleo.weekPoints, by.Cleo.weekChange, by.Cleo.excused, by.Cleo.awayDays], [0, 0, false, 0]);
   assert.deepEqual([by.Ben.excused, by.Ben.awayDays], [false, 0]);
   // Highlights and the raid.
   const best = [...s.standings].sort((a, b) => b.weekPoints - a.weekPoints)[0];

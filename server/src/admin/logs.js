@@ -9,7 +9,6 @@
 //   verdict    v  any other judged event (social posts, direct commits) with its award
 //   signal     s  a signed-document notice or customer folder (signals) and how it was classified
 //   ledger     l  a ledger row nothing above explains: attendance, overrides, reverts, raids
-//   pto        o  a PTO day
 //   teammates  t  a teammates' progress line (computed by the scorer, engine/scoring.js)
 //   close      d  a game day's close line
 //
@@ -45,7 +44,7 @@ function parseLogId(id) {
 
 const SOURCES = {
   email: 'Gmail', linkedin: 'LinkedIn messages', calendar: 'Google Calendar', drive: 'Google Drive', signed: 'Signed document',
-  github: 'GitHub', x: 'X', social: 'Social', attendance: 'Standups', admin: 'Admin', engine: 'Scoring engine', pto: 'PTO',
+  github: 'GitHub', x: 'X', social: 'Social', attendance: 'Standups', admin: 'Admin', engine: 'Scoring engine',
 };
 const sourceLabel = (s) => SOURCES[s] ?? s;
 const STAGE_LABEL = { outreach: 'Outreach', reply: 'Reply', meeting: 'Meeting', qualified: 'Qualified', deal: 'Deal' };
@@ -101,7 +100,7 @@ const lpOf = (lines, rows) => {
 
 const outcomeLabel = {
   scored: 'Scored', rejected: 'Rejected by the judge', duplicate: 'Already counted', excluded: 'Excluded prospect', waiting: 'Waiting',
-  retrying: 'Retrying', ignored: 'No stage', lp: 'LP line', correction: 'Correction', pto: 'PTO', none: 'Scored 0',
+  retrying: 'Retrying', ignored: 'No stage', lp: 'LP line', correction: 'Correction', none: 'Scored 0',
 };
 const entry = (e) => ({ ...e, outcomeLabel: outcomeLabel[e.outcome] ?? e.outcome });
 
@@ -140,7 +139,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   const to = new Date(now), from = new Date(+to - span * DAY_MS);
   const store = new Store(db, { now: () => to });
   const since = historyStart();
-  const [players, ledger, lines, candidates, allCandidateRefs, prs, verdicts, signals, pto, excluded, settings] = await Promise.all([
+  const [players, ledger, lines, candidates, allCandidateRefs, prs, verdicts, signals, excluded, settings] = await Promise.all([
     db.query('SELECT id, name, active FROM players ORDER BY position, created_at, id'),
     store.ledgerRows(),
     lpLines(store, to),
@@ -165,7 +164,6 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
         AND COALESCE(v.evidence->>'at', v.evidence->>'occurredAt', v.evidence->>'mergedAt', v.decided_at::text)::timestamptz >= $1
         AND COALESCE(v.evidence->>'at', v.evidence->>'occurredAt', v.evidence->>'mergedAt', v.decided_at::text)::timestamptz < $2`, [from, to]).catch(() => ({ rows: [] })),
     db.query('SELECT ref, source, occurred_at, sender, subject, stage, counterparty, reason, model, judge_error, judged_at, player FROM signals WHERE occurred_at >= $1 AND occurred_at < $2', [from, to]),
-    db.query('SELECT player, day::text AS day, source FROM pto_days WHERE day >= $1::date AND day <= $2::date', [from, to]).catch(() => ({ rows: [] })),
     db.query('SELECT prospect FROM excluded_prospects'),
     readSettings(db),
   ]);
@@ -273,18 +271,13 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     }));
   }
 
-  for (const p of pto.rows) {
-    out.push(entry({ id: logId('o', p.player, p.day), type: 'pto', player: p.player, at: iso(closeInstant(p.day) - DAY_MS + 1), source: 'pto', sourceLabel: 'PTO',
-      what: 'PTO day', title: p.day, outcome: 'pto', points: 0, lp: 0, why: p.source === 'calendar' ? 'From the calendar: PTO day.' : 'Set by the player: PTO day.', detail: false }));
-  }
-
   for (const d of lines.days) {
     if (d.open) continue;
     const at = closeInstant(d.day);
     if (at < from || at >= to) continue;
     out.push(entry({ id: `d:${d.player}:${d.day}`, type: 'close', player: d.player, at: iso(at), source: 'engine', sourceLabel: 'Scoring engine',
       what: 'Day close', title: `Close of ${d.day}`, outcome: 'lp', points: 0, lp: round(d.raid ?? 0), lpAfter: round(d.lp),
-      why: d.away ? 'PTO day.' : d.raid ? 'Raid reward paid at day close.' : 'End-of-day summary.',
+      why: d.raid ? 'Raid reward paid at day close.' : 'End-of-day summary.',
       breakdown: { tasks: round(d.gain), penalties: round(d.penalty), raid: round(d.raid), net: round(d.delta + (d.raid ?? 0)), lp: round(d.lp) },
       detail: false }));
   }
