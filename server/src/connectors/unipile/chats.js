@@ -5,6 +5,8 @@
 // ACoAAAcDMMQB...), lowercased as the pipeline compares identities. They are one LinkedIn profile each and never match
 // an email address, so a person reached on both channels is two parties.
 
+import { feedText } from '../google/gmail.js';
+
 const MAX_TEXT = 3_000;
 const clip = (text) => { const s = String(text ?? '').trim(); return s.length <= MAX_TEXT ? s : `${s.slice(0, MAX_TEXT)} [${s.length - MAX_TEXT} more characters not shown]`; };
 const iso = (at) => { const ms = Date.parse(at ?? ''); return Number.isFinite(ms) ? new Date(ms).toISOString() : null; };
@@ -17,6 +19,26 @@ export const identityOf = (providerId) => (providerId ? String(providerId).trim(
 const isSystemMessage = (m) => m.message_type === 'INMAIL_DECLINE' || (m.message_type === 'INMAIL_ACCEPT' && !String(m.text ?? '').trim());
 // Ads in the LinkedIn inbox: never a person.
 const AUTOMATED_CHATS = new Set(['sponsored']);
+
+export function chatObservations(chat, attendees, messages, owner) {
+  if (AUTOMATED_CHATS.has(chat.content_type)) return [];
+  const me = identityOf(owner);
+  const members = new Set([me, ...attendees.map((a) => identityOf(a.provider_id)).filter(Boolean)]);
+  const observations = [];
+  for (const m of messages) {
+    if (yes(m.is_event) || yes(m.hidden) || yes(m.deleted) || isSystemMessage(m)) continue;
+    const from = yes(m.is_sender) ? me : identityOf(m.sender_id);
+    if (!from) continue;
+    const outbound = from === me;
+    observations.push({
+      provider_message_id: m.id, thread_id: chat.id, internet_message_id: null, source_time: iso(m.timestamp),
+      direction: outbound ? 'outbound' : 'inbound', send_state: outbound ? 'sent' : 'received',
+      source_ref: chat.provider_id ? `https://www.linkedin.com/messaging/thread/${encodeURIComponent(chat.provider_id)}/` : `Unipile chat ${chat.id}`,
+      content: { from, to: [...members].filter((id) => id !== from), subject: chat.subject ?? chat.name ?? '', text: feedText(m.text) },
+    });
+  }
+  return observations;
+}
 
 // The conversation of one chat read from the account of `owner` (the player's LinkedIn provider id). The account's
 // own messages (is_sender) and attendee (is_self) are the owner; teammates (other players' LinkedIn ids) are players;

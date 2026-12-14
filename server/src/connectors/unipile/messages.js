@@ -7,7 +7,8 @@ import { createOutreachPipeline } from '../../engine/outreach-pipeline.js';
 import { retryResult } from '../../engine/judge-work.js';
 import { historyStart } from '../../engine/weeks.js';
 import { unipile } from './api.js';
-import { exchangeOf, identityOf } from './chats.js';
+import { customerFeed } from '../google/customer-feed.js';
+import { chatObservations, exchangeOf, identityOf } from './chats.js';
 
 const VERSION = 1;
 const KINDS = ['conversations'];
@@ -51,7 +52,7 @@ export const ACCOUNT_STATUS = Object.freeze({
 // Unipile's adapter for one account. The cursor is the newest chat activity (ISO time) Unipile reported. A full scan
 // lists every chat active since `since`; a change scan lists the chats active since the cursor. Items are chat ids.
 // teammates: the other players' LinkedIn ids, players rather than parties in a shared chat.
-export function unipileAdapter({ account, owner, teammates = [], now = () => new Date() }) {
+export function unipileAdapter({ account, owner, teammates = [], capture, now = () => new Date() }) {
   const list = (request, cursor) => request(`/api/v1/chats?${q({ account_id: account, limit: PAGE, cursor })}`);
   return {
     name: 'unipile', label: 'Unipile', version: VERSION, kinds: KINDS,
@@ -88,6 +89,7 @@ export function unipileAdapter({ account, owner, teammates = [], now = () => new
         cursor = listed?.cursor || null;
         if (!cursor) break;
       }
+      capture?.(chatObservations(chat, attendees, messages, owner));
       const conversation = exchangeOf(chat, attendees, messages, { owner, teammates });
       return { conversations: conversation ? [conversation] : [] };
     },
@@ -98,12 +100,13 @@ export function unipileAdapter({ account, owner, teammates = [], now = () => new
 // One account's ingestion: the checkpoint and the conversations in the engine's key-value state.
 // rebootstrapAfter (ms): a feed whose last full scan started before then scans in full again (engine/ingestion.js).
 export function chatFeed(ctx, { account, owner, teammates, maxCalls = 500, rebootstrapAfter = null }) {
-  const storage = keyValueStorage(ctx.store, `unipile_chats:${account}`, KINDS);
+  const { storage, capture, activate } = customerFeed(ctx, 'unipile', account, ctx.store,
+    (db) => keyValueStorage(db, `unipile_chats:${account}`, KINDS));
   const feed = createIngestion({
-    store: ctx.store, owner: account, adapter: unipileAdapter({ account, owner, teammates, now: ctx.now }),
+    store: ctx.store, owner: account, adapter: unipileAdapter({ account, owner, teammates, capture, now: ctx.now }),
     request: (url) => unipile(ctx, 'GET', url), storage, since: historyStart(), now: () => +ctx.now(), log: ctx.log, maxCalls, rebootstrapAfter,
   });
-  return { ...feed, evidence: (windows) => storage.evidence(windows) };
+  return { ...feed, async sync() { await activate?.(); return feed.sync(); }, evidence: (windows) => storage.evidence(windows) };
 }
 
 // The connected players who can be read: [{ player, userId, account, owner }], owner being their LinkedIn id. A

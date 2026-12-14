@@ -61,6 +61,18 @@ shows in the connector's recent errors on the admin page: delete the account in 
 | `DELETED` | Needs attention: connect again |
 | `CONNECTING` and anything else | unchanged |
 
+## Customer feed (optional)
+
+Set the Ranked server's `CUSTOMER_FEED_URL` and `CUSTOMER_FEED_INTAKE_TOKEN` as in the
+[customer feed setup](google.md#customer-feed-optional). In **Admin > Connectors > LinkedIn messages > Customer
+feed accounts**, list one connected Unipile account ID per line (case sensitive, not LinkedIn handles). Empty
+means none; without a URL there is no capture or delivery. No new accounts or API calls are needed.
+
+The same queue, retry and pause rules apply. From the first enabled sync, messages in chats Ranked already reads
+(including inbound-only chats and historical context) go to the receiver for filtering, independently of scoring.
+This includes LinkedIn participant IDs, subject, up to 4,000 characters of new text, account, chat and message IDs,
+source reference, time, direction, send state and the account's original coverage start.
+
 ## Scoring
 
 A player's LinkedIn conversations go through the same outreach pipeline as email: outreach when the player opened the

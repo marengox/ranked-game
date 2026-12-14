@@ -4,6 +4,7 @@
 // webhooks hint that a player's LinkedIn chats changed, and the 'unipile' source re-reads them through the shared
 // ingestion module and offers them to the outreach pipeline (messages.js; see docs/connectors/unipile.md).
 import { timingSafeEqual } from 'node:crypto';
+import { customerFeedJob } from '../google/customer-feed.js';
 import { field } from '../fields.js';
 import { unipile, apiUrlOf, configured, UnipileError } from './api.js';
 import { ACCOUNT_STATUS, messageHint, publicIdentifierOf, requestFullRead, unipileSource } from './messages.js';
@@ -67,6 +68,7 @@ export default {
   docsUrl: 'docs/connectors/unipile.md',
   company: {
     settings: {
+      customerFeedAccounts: field.list({ label: 'Customer feed accounts', help: 'One Unipile account ID per line. Empty: no handoff.' }),
       apiUrl: field.text({
         label: 'Unipile API URL', placeholder: 'https://api8.unipile.com:13851',
         pattern: /^https:\/\/[a-z0-9.-]+(:\d{1,5})?\/?$/i, patternHelp: 'must be your Unipile API URL, like https://api8.unipile.com:13851',
@@ -135,6 +137,7 @@ export default {
   },
   emits: ['outreach'],
   // 'unipile:<player>' reads one player's LinkedIn chats; 'unipile:scan' (the reconcile pass) requests every player's.
+  jobs: [customerFeedJob('unipile')],
   sources(ctx) { return configured(ctx) ? { unipile: unipileSource(ctx) } : {}; },
   reconcile(ctx) { return configured(ctx) ? [['unipile:scan', {}]] : []; },
   webhook: {
