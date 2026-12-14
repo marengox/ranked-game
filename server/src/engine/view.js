@@ -30,9 +30,8 @@ export function ledgerEvents(ledger) {
 // Pure: every player's days, events and closed weeks, from the very first one, across seasons.
 // events: ledgerEvents(). scores: [{ player, week, score }] (the weekly points). raidWeeks: the weeks a raid paid in; it pays
 // on that week's Friday, at the close. throughWeek: the last closed week. now: the moment LP is as of. launch: the first
-// game day of 1.0 (default: the engine's, config.js launchDay). pto: [{ player, day }] the PTO days (store.ptoDays()): no
-// match on them.
-export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES, launch = launchDay(), pto = [] }) {
+// game day of 1.0 (default: the engine's, config.js launchDay).
+export function careerRows({ events, scores, raidWeeks, throughWeek, now = new Date(), rules = RULES, launch = launchDay() }) {
   const openWeek = weekOf(now);
   const firstClose = firstScoredClose();
   const firstDay = addDays(firstClose, -6);
@@ -46,10 +45,9 @@ export function careerRows({ events, scores, raidWeeks, throughWeek, now = new D
   const roster = scoringRoster();
   const firsts = roster.map((p) => events[p.id]?.[0]).filter(Boolean).map((e) => dayOf(e.at)).sort();
   const from = firsts[0] && firsts[0] < firstDay ? firsts[0] : firstDay;
-  const away = new Set(pto.map((p) => p.player + ' ' + p.day));
   // The whole roster plays each day together: a player's LP depends on their duels with every teammate.
   const matches = scoreRoster(roster.map((p) => ({ id: p.id, events: events[p.id] ?? [], active: p.active !== false, from: p.activeFrom ?? null, until: p.activeUntil ?? null })),
-    { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules, launch: launch ?? undefined, away: (player, day) => away.has(player + ' ' + day) });
+    { seasonOf: daySeason, raidDays: raidWeeks, from, now, rules, launch: launch ?? undefined });
   return roster.map((player) => {
     const scored = matches[player.id];
     const weekly = byPlayer.get(player.id) ?? new Map();
@@ -81,10 +79,10 @@ export function buildSeason({ career, seasonInfo }) {
 
 const round1 = (x) => (x === null || x === undefined ? x : Math.round(x * 10) / 10);
 const round2 = (x) => (x === null || x === undefined ? x : Math.round(x * 100) / 100);
-// A day as players see it: LP and what moved it (gain: own event lines, drift: teammates' progress lines, close, penalty). The day's points are never shown. away: a PTO day (only when it is one).
+// A day as players see it: LP and what moved it (gain: own event lines, drift: teammates' progress lines, close, penalty). The day's points are never shown.
 export const publicDay = (d) => (d ? {
   day: d.day, season: d.season, lp: round1(d.lp), band: d.band, gain: round2(d.gain), drift: round2(d.drift ?? 0), close: round2(d.close ?? 0), penalty: round2(d.penalty ?? 0), raid: d.raid, delta: round2(d.delta),
-  placing: d.placing, open: d.open, ...(d.away ? { away: true } : {}),
+  placing: d.placing, open: d.open,
 } : null);
 // A week as players see it: its points (the week's score), what LP did over it, and the LP it closed on.
 const publicWeek = (w) => ({ ...w, gain: round2(w.gain), drift: round2(w.drift ?? 0), close: round2(w.close ?? 0), delta: round2(w.delta), lp: round1(w.lp) });
@@ -190,8 +188,8 @@ export const publicRules = () => ({
 async function career(store, now, { rules = RULES } = {}) {
   const openWeek = weekOf(now);
   const lastClosed = addWeeks(openWeek, -1);
-  const [ledger, scores, raidWeeks, pto] = await Promise.all([store.ledgerRows(), store.weeklyScores(), store.hitWeeks(), store.ptoDays?.() ?? []]);
-  const players = careerRows({ events: ledgerEvents(ledger), scores, raidWeeks, throughWeek: lastClosed, now, rules, pto });
+  const [ledger, scores, raidWeeks] = await Promise.all([store.ledgerRows(), store.weeklyScores(), store.hitWeeks()]);
+  const players = careerRows({ events: ledgerEvents(ledger), scores, raidWeeks, throughWeek: lastClosed, now, rules });
   return { openWeek, lastClosed, scores, raidWeeks, players };
 }
 export { career as readCareer };
@@ -323,15 +321,6 @@ export async function readAgentPrs(store, query, now = new Date()) {
   return { week, prs: prs.map(agentPr) };
 }
 
-// A closed week's PTO for one player (board player days, publicDay shapes): awayDays counts its game days on PTO, and
-// excused is true when the player was away on every weekday (Monday to Friday, by the date a game day is named after)
-// of the week, so a week off reads as excused rather than as a week without points.
-export function weekAway(days, week) {
-  const own = week ? days.filter((d) => weekOfDay(d.day) === week) : [];
-  const weekdays = own.filter((d) => { const n = new Date(`${d.day}T12:00:00Z`).getUTCDay(); return n >= 1 && n <= 5; });
-  return { awayDays: own.filter((d) => d.away).length, excused: weekdays.length > 0 && weekdays.every((d) => d.away) };
-}
-
 // What an agent (or the Slack feed) reads to post the week's standings, for the last week that closed. url: the game's address.
 // It keeps the shape of the original app's agent summary (GET /ranked/api/agent/standings); placing and awayDays are added.
 export async function readAgentSummary(store, now = new Date(), { url = null } = {}) {
@@ -346,7 +335,7 @@ export async function readAgentSummary(store, now = new Date(), { url = null } =
     standings: board.players.map((p) => ({
       name: p.name, place: p.place, rank: p.rankName, lp: Math.round(p.rating),
       weekChange: p.last ? Math.round(p.last.delta) : null, weekPoints: p.last ? Math.round(p.last.score) : null,
-      ...weekAway(p.days, week), placing: Boolean(p.placing),
+      awayDays: 0, excused: false, placing: Boolean(p.placing),
     })),
     bestWeek: byPoints[0] ? { name: byPoints[0].name, points: Math.round(byPoints[0].last.score) } : null,
     highlights: { biggestPr: biggest ? { player: scoringRoster().find((p) => p.id === biggest.player)?.name, title: biggest.title, size: biggest.type, url: biggest.url, summary: biggest.summary } : null, deals },

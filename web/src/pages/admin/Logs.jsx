@@ -7,7 +7,7 @@ const FILTERS = [
   ['all', 'All'], ['scored', 'Scored'], ['rejected', 'Rejected'], ['duplicate', 'Already counted'], ['waiting', 'Waiting'],
   ['ignored', 'No stage'], ['lp', 'LP lines'], ['other', 'Other'],
 ];
-const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', excluded: 'neutral', ignored: 'neutral', lp: 'neutral', correction: 'warn', pto: 'neutral', none: 'neutral' };
+const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', excluded: 'neutral', ignored: 'neutral', lp: 'neutral', correction: 'warn', none: 'neutral' };
 const filterOf = (e) => (['scored', 'rejected', 'duplicate', 'ignored', 'lp'].includes(e.outcome) ? e.outcome : ['waiting', 'retrying'].includes(e.outcome) ? 'waiting' : 'other');
 
 const dt = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–');

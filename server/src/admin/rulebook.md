@@ -110,11 +110,6 @@ Attendance is separate from outreach: a standup is not a customer meeting or a t
 - **Imported history keeps its day.** Mail, meetings and LinkedIn messages Ranked reads after the fact (when you first connect Google or LinkedIn, or LinkedIn finishes importing your history) count on the day they happened. That is the one way a closed day changes.
 - LP never goes below zero.
 
-### PTO
-
-- Mark a day as **PTO** on your dashboard, today or any day after. On a PTO day your LP does not move.
-- When the admins turn it on, an out-of-office event in your company calendar marks the days it covers as PTO for you.
-
 ### New seasons
 
 - **A new season resets everyone's LP to zero** and the race to {{lastRank}} starts fresh.

@@ -54,8 +54,8 @@ curl -fsS -H "Authorization: Bearer $RANKED_TOKEN" "$APP_URL/api/v1/standings"
   "weeksLeft": 8,
   "standings": [
     { "name": "Ben", "place": 1, "rank": "Silver", "lp": 212, "weekChange": 34, "weekPoints": 20, "excused": false, "awayDays": 0, "placing": false },
-    { "name": "Ada", "place": 2, "rank": "Bronze", "lp": 140, "weekChange": -6, "weekPoints": 9, "excused": false, "awayDays": 1, "placing": false },
-    { "name": "Cleo", "place": 3, "rank": "Bronze", "lp": 118, "weekChange": 0, "weekPoints": 0, "excused": true, "awayDays": 7, "placing": false }
+    { "name": "Ada", "place": 2, "rank": "Bronze", "lp": 140, "weekChange": -6, "weekPoints": 9, "excused": false, "awayDays": 0, "placing": false },
+    { "name": "Cleo", "place": 3, "rank": "Bronze", "lp": 118, "weekChange": 0, "weekPoints": 0, "excused": false, "awayDays": 0, "placing": false }
   ],
   "bestWeek": { "name": "Ben", "points": 20 },
   "highlights": {
@@ -73,7 +73,7 @@ curl -fsS -H "Authorization: Bearer $RANKED_TOKEN" "$APP_URL/api/v1/standings"
 | `week` | The last closed week of this season, named by its close day (`YYYY-MM-DD`); `null` before the season's first close. A post should say nothing then. |
 | `weekNumber`, `totalWeeks`, `weeksLeft` | That week's number in the season (0 before the first close), the season's weeks, and the weeks still to close |
 | `standings[]` | Every player, by place (LP, ties by best week). `rank`: rank name. `lp`: LP now, rounded. `weekChange`: LP change over the closed week, signed. `weekPoints`: that week's points. Both are `null` before the first close. |
-| `standings[].excused` | `true` when the player was on PTO every weekday (Monday to Friday) of the closed week; `awayDays` counts its PTO game days (0 to 7) |
+| `standings[].excused`, `standings[].awayDays` | Retained for compatibility; always `false` and `0`, respectively. |
 | `standings[].placing` | `true` while the player is still in placement (the season's first days, or a new player's) |
 | `bestWeek` | The most points that week, or `null` |
 | `highlights.biggestPr` | The week's highest-scoring PR (`size`: S, M or L), or `null`; `highlights.deals`: prospects whose deal counted that week |

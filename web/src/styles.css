@@ -296,7 +296,7 @@ label.check input { width: 18px; }
 .log-entry:hover { border-color: var(--accent); }
 .log-entry.out-scored { border-left-color: var(--up); }
 .log-entry.out-rejected, .log-entry.out-retrying, .log-entry.out-correction { border-left-color: var(--warn-bg); }
-.log-entry.out-lp, .log-entry.out-pto { background: var(--well); }
+.log-entry.out-lp { background: var(--well); }
 .log-entry.out-ignored, .log-entry.out-duplicate, .log-entry.out-excluded { opacity: .8; }
 .log-entry-top, .log-entry-foot { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .log-entry .badge { margin-left: 0; }

@@ -1,5 +1,5 @@
 // Pure points race scoring (engine/scoring.js): direct 1:1 LP addition, floor at 0, attendance penalties, raids,
-// PTO days, rank bands, demotion buffer, Challenger requiring #1, season resets, and retired duel/MMR rules.
+// Rank bands, demotion buffer, Challenger requiring #1, season resets, and retired duel/MMR rules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { scoreRoster, weekRows, bandIndex, rankIndex, standings, nextRank } from '../../src/engine/scoring.js';
@@ -73,19 +73,6 @@ test('an open day has open: true and only counts events up to now; raid pays at 
   assert.equal(closed.ada.days[0].open, false);
   assert.equal(closed.ada.days[0].raid, 100);
   assert.equal(closed.ada.days[0].lp, 112);
-});
-
-test('an away day (PTO) skips LP movement and sets away: true', () => {
-  const d1 = DAY, d2 = addDays(DAY, 1);
-  const { ada, ben } = play({
-    ada: [event(d1, 4, 20), event(d2, 4, 10)],
-    ben: [event(d1, 4, 5)],
-  }, { now: END(d2), away: (id, d) => id === 'ada' && d === d2 });
-  assert.equal(ada.days[1].away, true);
-  assert.equal(ada.days[1].lp, 20);
-  assert.equal(ada.days[1].delta, 0);
-  assert.equal(ben.days[1].away, false);
-  assert.equal(ben.days[1].lp, 5);
 });
 
 test('new seasons reset LP and rank band to 0', () => {
