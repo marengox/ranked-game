@@ -274,7 +274,6 @@ export default {
   reconcile,
 
   jobs: [
-    customerFeedJob('gmail'),
     // Renews Gmail watches and Calendar channels (7-day lifetimes) and the meeting-end timers.
     { name: 'push', everyMinutes: 360, async run(ctx) {
       const config = await pushConfig(ctx);
@@ -285,6 +284,8 @@ export default {
       await watches.refreshTimers();
       return { ok: true };
     } },
+    // Last, so existing jobs keep their positions.
+    customerFeedJob('gmail'),
   ],
 
   webhook: {
