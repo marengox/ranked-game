@@ -1,5 +1,6 @@
 // Gmail's wire format, read in one place: headers, address lists, MIME bodies, quoted history and automated mail.
 // A thread becomes a conversation (engine/conversation.js) for the engine and the models, which never see Gmail's shape.
+import { feedString, messageObservation } from './customer-feed.js';
 import { isOwnAddress } from '../../engine/counterparty-intake.js';
 
 export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b/i;
@@ -109,14 +110,14 @@ export function gmailObservations(thread, owner) {
     const draft = message.labelIds?.includes('DRAFT');
     const sent = message.labelIds?.includes('SENT');
     const outbound = draft || sent || from === owner;
-    return {
+    return messageObservation({
       provider_message_id: message.id, thread_id: thread.id,
-      internet_message_id: header(message, 'Message-ID').trim() || null, source_time: mail.at,
+      internet_message_id: header(message, 'Message-ID'), source_time: mail.at,
       direction: outbound ? 'outbound' : 'inbound',
       send_state: draft ? 'draft' : sent ? 'sent' : outbound ? null : 'received',
-      source_ref: `https://mail.google.com/mail/?authuser=${encodeURIComponent(owner)}#all/${encodeURIComponent(thread.id)}`,
+      source_ref: `https://mail.google.com/mail/?authuser=${encodeURIComponent(owner)}#all/${encodeURIComponent(feedString(thread.id))}`,
       content: { from, to: mailboxesOf([mail.to, mail.cc]).map((m) => m.address), subject: mail.subject, text: feedText(mail.text) },
-    };
+    });
   });
 }
 

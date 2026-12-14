@@ -1,6 +1,25 @@
 // Shared by the Gmail and Unipile ingestion adapters. Only the sender uses HTTP.
-const accounts = (ctx, provider) => (ctx?.settings?.customerFeedAccounts ?? []).map((id) =>
-  `${provider}:${provider === 'gmail' ? id.trim().toLowerCase() : id.trim()}`);
+const accounts = (ctx, provider) => (ctx?.settings?.customerFeedAccounts ?? [])
+  .map((id) => id.trim()).filter((id) => /^[^\s\0]+$/.test(id))
+  .map((id) => `${provider}:${provider === 'gmail' ? id.toLowerCase() : id}`);
+
+// Normalize before enqueueing: one invalid message rejects the entire intake batch.
+// PostgreSQL jsonb also cannot represent NULs in provider text.
+export const feedString = (value) => String(value ?? '').replaceAll('\0', '').trim().toWellFormed();
+export function messageObservation(message) {
+  const { content } = message;
+  const id = feedString(message.provider_message_id);
+  const thread = feedString(message.thread_id);
+  if (!id || !thread || !message.source_time) throw new Error('Missing customer feed message identity or time');
+  return {
+    ...message, provider_message_id: id, thread_id: thread,
+    internet_message_id: feedString(message.internet_message_id) || null,
+    content: {
+      from: feedString(content.from), to: content.to.map(feedString).filter(Boolean),
+      subject: feedString(content.subject), text: feedString(content.text),
+    },
+  };
+}
 
 export function customerFeed(ctx, provider, account, store, storageFor) {
   const key = `${provider}:${account}`;
@@ -25,8 +44,7 @@ export function customerFeed(ctx, provider, account, store, storageFor) {
     },
     capture(messages) {
       for (const message of messages) {
-        if (!message.provider_message_id || !message.source_time) throw new Error('Missing customer feed message identity or time');
-        pending.push({ provider, account, ...message });
+        pending.push({ provider, account: String(account), ...message });
       }
     },
     storage: {
@@ -39,8 +57,7 @@ export function customerFeed(ctx, provider, account, store, storageFor) {
         await store.tx(async (db) => {
           const at = ctx.now();
           if (pending.length) {
-            // PostgreSQL jsonb cannot represent NULs found in some message bodies.
-            const payload = JSON.stringify(pending, (_, v) => typeof v === 'string' ? v.replaceAll('\0', '') : v);
+            const payload = JSON.stringify(pending);
             await db.query(`INSERT INTO customer_feed_outbox (source_key, observation, due_at, queued_at)
               SELECT $1, value, $3, $3 FROM jsonb_array_elements($2::jsonb) ON CONFLICT DO NOTHING`, [key, payload, at]);
           }

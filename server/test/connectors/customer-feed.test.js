@@ -103,6 +103,53 @@ test('unlisted mailboxes and an unset URL skip capture, not ingestion', async (t
   assert.deepEqual(posted, [{ observations: [], sources: [] }]);
 });
 
+test('both providers meet strict intake rules with sparse messages and missing participant data', async (t) => {
+  const sparse = { id: 17, internalDate: String(Date.parse(start)), payload: { headers: [
+    { name: 'Message-ID', value: ' \0 ' }, { name: 'Subject', value: 42 },
+  ] } };
+  const { ctx, pass, posted } = await mailbox(t, [sparse]);
+  await pass().cache().refresh();
+  await send(ctx);
+  const chat = { id: 'chat', timestamp: start, provider_id: '  ' };
+  const { fetch } = fakeApi({
+    'GET /api/v1/chats': () => ({ items: [chat] }), 'GET /api/v1/chats/chat': () => chat,
+    'GET /api/v1/chats/chat/attendees': () => ({ items: [] }),
+    'GET /api/v1/chats/chat/messages': () => ({ items: [{ id: 18, timestamp: start, text: '😀'.repeat(4001) }] }),
+    'POST /customer-feed/observations': ({ init }) => { posted.push(JSON.parse(init.body)); return {}; },
+  });
+  const { ctx: linked } = await connectorContext({ connector: unipile, now: () => new Date(start), fetch, db: ctx.db,
+    settings: { customerFeedAccounts: ['account'], apiUrl: 'https://provider.example.org' }, secrets: { apiKey: 'fake' } });
+  await chatFeed(linked, { owner: null, account: 'account' }).sync();
+  await send(linked);
+
+  const nonempty = (s) => typeof s === 'string' && s.trim().length > 0;
+  const iso = (s) => nonempty(s) && new Date(s).toISOString() === s;
+  const messages = posted.flatMap((p) => p.observations);
+  assert.deepEqual(messages.map((m) => m.provider), ['gmail', 'unipile']);
+  assert.equal(messages[1].source_ref, 'Unipile chat chat');
+  for (const { sources, observations } of posted) {
+    assert.equal(sources.length, 1);
+    for (const s of sources) {
+      assert.match(s.source_key, /^(gmail|unipile):\S+$/);
+      assert.ok(iso(s.activated_at));
+      for (const at of [s.last_ok_at, s.last_error_at, s.oldest_unsent_at]) assert.ok(at === null || iso(at));
+      assert.ok(s.last_error === null || (nonempty(s.last_error) && iso(s.last_error_at)));
+    }
+    for (const m of observations) {
+      assert.equal(`${m.provider}:${m.account}`, sources[0].source_key);
+      assert.ok([m.account, m.provider_message_id, m.thread_id, m.source_ref].every(nonempty));
+      assert.ok(m.internet_message_id === null || nonempty(m.internet_message_id));
+      assert.ok(iso(m.source_time));
+      assert.ok(['inbound', 'outbound', 'internal', null].includes(m.direction));
+      assert.ok(['sent', 'draft', 'received', null].includes(m.send_state));
+      assert.deepEqual(Object.keys(m.content).sort(), ['from', 'subject', 'text', 'to']);
+      assert.ok([m.content.from, m.content.subject, m.content.text].every((v) => typeof v === 'string'));
+      assert.ok(Array.isArray(m.content.to) && m.content.to.every(nonempty));
+      assert.ok(m.content.text.length <= 4000);
+    }
+  }
+});
+
 test('Gmail needs SENT evidence; drafts and quote-only bodies do not imply outreach', async (t) => {
   const { ctx, posted, pass } = await mailbox(t, [mail('draft', owner, ['DRAFT'], '> old'),
     mail('edited', owner, ['DRAFT'], 'Hi'), mail('unknown', owner, [], 'Hi'), mail('delivery', owner, ['SENT'], 'a'.repeat(5000))]);

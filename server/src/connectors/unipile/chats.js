@@ -5,6 +5,7 @@
 // ACoAAAcDMMQB...), lowercased as the pipeline compares identities. They are one LinkedIn profile each and never match
 // an email address, so a person reached on both channels is two parties.
 
+import { feedString, messageObservation } from '../google/customer-feed.js';
 import { feedText } from '../google/gmail.js';
 
 const MAX_TEXT = 3_000;
@@ -23,19 +24,20 @@ const AUTOMATED_CHATS = new Set(['sponsored']);
 export function chatObservations(chat, attendees, messages, owner) {
   if (AUTOMATED_CHATS.has(chat.content_type)) return [];
   const me = identityOf(owner);
-  const members = new Set([me, ...attendees.map((a) => identityOf(a.provider_id)).filter(Boolean)]);
+  const members = new Set([me, ...(attendees ?? []).map((a) => identityOf(a.provider_id))]);
+  const nativeId = feedString(chat.provider_id);
+  const ref = nativeId ? `https://www.linkedin.com/messaging/thread/${encodeURIComponent(nativeId)}/` : `Unipile chat ${feedString(chat.id)}`;
   const observations = [];
   for (const m of messages) {
     if (yes(m.is_event) || yes(m.hidden) || yes(m.deleted) || isSystemMessage(m)) continue;
     const from = yes(m.is_sender) ? me : identityOf(m.sender_id);
-    if (!from) continue;
-    const outbound = from === me;
-    observations.push({
+    const outbound = yes(m.is_sender) || Boolean(from && from === me);
+    observations.push(messageObservation({
       provider_message_id: m.id, thread_id: chat.id, internet_message_id: null, source_time: iso(m.timestamp),
-      direction: outbound ? 'outbound' : 'inbound', send_state: outbound ? 'sent' : 'received',
-      source_ref: chat.provider_id ? `https://www.linkedin.com/messaging/thread/${encodeURIComponent(chat.provider_id)}/` : `Unipile chat ${chat.id}`,
+      direction: outbound ? 'outbound' : from ? 'inbound' : null, send_state: outbound ? 'sent' : from ? 'received' : null,
+      source_ref: ref,
       content: { from, to: [...members].filter((id) => id !== from), subject: chat.subject ?? chat.name ?? '', text: feedText(m.text) },
-    });
+    }));
   }
   return observations;
 }
