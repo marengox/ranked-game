@@ -122,12 +122,13 @@ export class MailboxPass {
 
 // Everyone's Gmail and Calendar: fresh per-pass MailboxPass objects, so concurrent or scoped passes never share state.
 export class OutreachSource {
-  constructor({ google, players = [] }) {
+  constructor({ google, players = [], feedContext }) {
+    this.feedContext = feedContext;
     this.google = google;
     this.players = players;
   }
   pass(p, options = {}) {
-    return new MailboxPass({ google: this.google, player: p.id, owner: p.email.toLowerCase(), ...options });
+    return new MailboxPass({ google: this.google, feedContext: this.feedContext, player: p.id, owner: p.email.toLowerCase(), ...options });
   }
   // Every player's mailbox, refreshed only for the scoped ones (mailboxes: player ids or addresses; null is everyone).
   ingestPass({ store = null, since, now, log = () => {}, mailboxes = null } = {}) {

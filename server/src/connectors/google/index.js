@@ -8,6 +8,7 @@ import { field } from '../fields.js';
 import { readSettings } from '../../core/settings.js';
 import { revealSecret } from '../../core/secrets.js';
 import { GoogleClient, parseServiceAccount, GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE, DRIVE_SCOPE } from './client.js';
+import { customerFeedJob } from './customer-feed.js';
 import { OutreachSource } from './outreach.js';
 import { createGoogleHandlers } from './sync.js';
 import { createAttendance } from './attendance.js';
@@ -100,7 +101,7 @@ export async function runtime(ctx) {
     players: mailboxes.map((m) => ({ id: m.id, email: m.email })),
     title: settings.standupSeries,
   }) : null;
-  return { google, mailboxes, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes }) };
+  return { google, mailboxes, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes, feedContext: ctx }) };
 }
 
 // 'Contoso = contoso.example, Contoso Ltd' per line -> the engine's 'Contoso=contoso.example|Contoso Ltd;...'.
@@ -212,6 +213,7 @@ export default {
 
   company: {
     settings: {
+      customerFeedAccounts: field.list({ label: 'Customer feed mailboxes', help: 'One Gmail address per line. Empty: no handoff.' }),
       auth: field.select({ label: 'How Ranked reads Google', default: 'oauth', options: [
         { value: 'oauth', label: 'Each player connects their Google account (OAuth)' },
         { value: 'serviceAccount', label: 'Service account with domain-wide delegation (advanced)' },
@@ -272,6 +274,7 @@ export default {
   reconcile,
 
   jobs: [
+    customerFeedJob('gmail'),
     // Renews Gmail watches and Calendar channels (7-day lifetimes) and the meeting-end timers.
     { name: 'push', everyMinutes: 360, async run(ctx) {
       const config = await pushConfig(ctx);

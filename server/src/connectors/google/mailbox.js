@@ -2,7 +2,8 @@
 // owns the checkpoint, lease, retries and backoff; this file is Gmail's "changes since cursor" adapter (profile,
 // messages and history listings, threads) and Gmail's durable storage. A push notification is only a hint
 // (gmail_history:<email>) that requests a sync; consumed advances only with persisted evidence.
-import { withConversation } from './gmail.js';
+import { gmailObservations, withConversation } from './gmail.js';
+import { customerFeed } from './customer-feed.js';
 import { createIngestion, keyValueStorage, transientStatus } from '../../engine/ingestion.js';
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 const SCHEMA_VERSION = 2;
@@ -144,15 +145,24 @@ export function gmailAdapter(extract) {
 
 // One mailbox's ingestion. get(url): Gmail HTTP for this mailbox; extract(thread): the thread's evidence by kind.
 export class MailboxCache {
-  constructor({ store, owner, get, extract, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500 }) {
+  constructor({ store, owner, get, extract, feedContext, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500 }) {
     Object.assign(this, { store, owner });
-    this.storage = mailboxStorage(store, owner);
-    this.feed = createIngestion({ store, owner, adapter: gmailAdapter(extract), request: get, storage: this.storage, since, now, random, log, maxCalls });
+    const handoff = customerFeed(feedContext, 'gmail', owner, store, (db) => mailboxStorage(db, owner));
+    this.storage = handoff.storage;
+    this.activate = handoff.activate;
+    const adapter = gmailAdapter((thread) => {
+      handoff.capture?.(gmailObservations(thread, owner));
+      return extract(thread);
+    });
+    this.feed = createIngestion({ store, owner, adapter, request: get, storage: this.storage, since, now, random, log, maxCalls });
   }
   read() { return this.feed.state(); }
   status() { return this.feed.status(); }
   evidence(windows) { return readEvidence(this.storage, this.owner, windows); }
-  refresh() { return this.feed.sync(); }
+  async refresh() {
+    await this.activate?.();
+    return this.feed.sync();
+  }
   // Evidence lookups share the ingestion lease and cooldown, so a quota failure never overwrites a concurrent
   // ingestion checkpoint with a stale snapshot.
   access(url) { return this.feed.call(url); }

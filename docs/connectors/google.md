@@ -153,6 +153,22 @@ With an [Exa](https://exa.ai) API key in **Exa API key**, the judge also sees a 
 (looked up by email domain, or by name for signed notices), cached for 90 days (misses for 7). Unset means no lookup.
 A failed lookup never blocks judging.
 
+## Customer feed (optional)
+
+Set `CUSTOMER_FEED_URL` on the Ranked server to the trusted receiving service's base URL (use HTTPS), and
+`CUSTOMER_FEED_INTAKE_TOKEN` to its shared bearer token. In **Admin > Connectors > Google > Customer feed
+mailboxes**, list one existing mailbox email per line. An empty list enables none. This adds no scopes or reads.
+
+Starting with the first enabled sync, Ranked queues messages from the threads it syncs, including inbound-only
+threads, drafts and old context. The receiver gets sender, recipients, subject, up to 4,000 characters of new text,
+provider identifiers, time, direction, send state, a source link and the original coverage start. It decides what is
+customer work and which messages predate coverage. This is separate from scoring.
+
+A minute job posts batches to `/customer-feed/observations`, retrying with increasing delays up to 64 minutes.
+Only a 200 clears the queued content; the receiver must deduplicate retries and re-reads. Removing a mailbox or
+unsetting `CUSTOMER_FEED_URL` pauses both capture and delivery, not deletion: existing queued records and coverage
+start survive. A missing token with a configured URL leaves messages queued.
+
 ## Privacy
 
 - Ranked stores, per thread, the headers and the player's own new text of each message (quoted history removed) as

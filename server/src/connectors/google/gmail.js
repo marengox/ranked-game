@@ -70,11 +70,16 @@ const stripHtml = (text) => (/<\/?(html|body|div|p|br|table|span|td|a)\b/i.test(
   ? text.replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<(br|\/p|\/div|\/tr|\/li|\/h\d)\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'")
   : text);
-export function ownText(text) {
+function withoutHistory(text, includeLeadingQuote = true) {
   let own = stripHtml(String(text ?? '')).replace(/\r/g, '').split('\n').filter((line) => !/^\s*>/.test(line)).join('\n');
   const quoted = own.search(/\n[ \t]*(On [^\n]{6,200}\n?[^\n]{0,80}wrote:|-{2,} ?Original Message|From: [^\n]+@[^\n]+\n(Sent|Date):)/);
-  if (quoted > 0) own = own.slice(0, quoted);
+  if (quoted > 0 || (quoted === 0 && !includeLeadingQuote)) own = own.slice(0, quoted);
   own = own.replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+  return own;
+}
+
+export function ownText(text) {
+  const own = withoutHistory(text);
   // Never empty: a message that is only a quote is shown by its start.
   return own || clip(stripHtml(String(text ?? '')).replace(/\s+/g, ' ').trim(), 300);
 }
@@ -90,6 +95,30 @@ const mailOf = (message) => {
     automated: isAutomatedMail(message, subject, text),
   };
 };
+
+// Unlike scoring, never fall back to quoted words when there is no new text.
+export function feedText(text) {
+  const body = String(text ?? '').split(/<blockquote\b|<div\b[^>]*class=["'][^"']*gmail_quote\b|^-{2,}\s*Forwarded message/im, 1)[0];
+  return withoutHistory(`\n${body}`, false).slice(0, 4000).toWellFormed();
+}
+
+export function gmailObservations(thread, owner) {
+  return (thread.messages ?? []).map((message) => {
+    const mail = mailOf(message);
+    const from = addressOf(mail.from);
+    const draft = message.labelIds?.includes('DRAFT');
+    const sent = message.labelIds?.includes('SENT');
+    const outbound = draft || sent || from === owner;
+    return {
+      provider_message_id: message.id, thread_id: thread.id,
+      internet_message_id: header(message, 'Message-ID').trim() || null, source_time: mail.at,
+      direction: outbound ? 'outbound' : 'inbound',
+      send_state: draft ? 'draft' : sent ? 'sent' : outbound ? null : 'received',
+      source_ref: `https://mail.google.com/mail/?authuser=${encodeURIComponent(owner)}#all/${encodeURIComponent(thread.id)}`,
+      content: { from, to: mailboxesOf([mail.to, mail.cc]).map((m) => m.address), subject: mail.subject, text: feedText(mail.text) },
+    };
+  });
+}
 
 function buildConversation(ref, mails, owner) {
   const participants = new Map();
