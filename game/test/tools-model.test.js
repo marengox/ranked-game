@@ -81,6 +81,15 @@ test("weekStages: Ada's items per stage; a taken-back one costs points but does 
   assert.deepEqual(t.meeting, { n: 0, points: 0 });
 });
 
+test('weekStages does not count rejected qualifications that have been reversed', () => {
+  const t = M.weekStages([
+    { stage: 'qualified', status: 'counted', points: 10 },
+    { stage: 'qualified', status: 'rejected', points: 10 },
+    { stage: 'qualified', status: 'rejected', points: -10 },
+  ]);
+  assert.deepEqual(t.qualified, { n: 1, points: 10 });
+});
+
 test("Ada's season: totals per stage, and one heat column per week of the season", () => {
   const totals = M.stageTotals({ stages: { w1: { reply: { n: 2, points: 2 }, meeting: { n: 1, points: 5 } }, w2: { reply: { n: 1, points: 1 } } } });
   assert.deepEqual(totals.reply, { n: 3, points: 3 });

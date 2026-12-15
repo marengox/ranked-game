@@ -156,7 +156,7 @@ const why = (i) => [i.summary, i.reason, i.overrideReason ? `Corrected: ${i.over
 
 // All four kinds are always available, including empty weeks. Each button counts what is under it.
 function kindSwitch(split, kind) {
-  const n = { pr: split.pr.items.filter((i) => i.kind === 'pr').length, outreach: split.outreach.items.filter((i) => i.points >= 0).length, social: split.social.items.length, attendance: split.attendance.items.length };
+  const n = { pr: split.pr.items.filter((i) => i.kind === 'pr').length, outreach: split.outreach.items.filter(M.countedOutreach).length, social: split.social.items.length, attendance: split.attendance.items.length };
   return `<div class="tl-kinds" role="group" aria-label="Kind of work">${M.WORK_KINDS.map(([id, label]) => `<button type="button" class="tl-kind" data-act="kind" data-kind="${id}" aria-pressed="${id === kind}"><span>${label}</span><em>${n[id]}</em></button>`).join('')}</div>`;
 }
 
@@ -193,7 +193,7 @@ function weekTally(data) {
 // The week by stage, on top of the outreach list: four tiles that also filter it (press again to show everything).
 function stageTiles(items, stage, p) {
   const t = M.weekStages(items);
-  const lps = Object.fromEntries(M.STAGES.map(([s]) => [s, M.sumLp(items.filter((i) => i.stage === s && i.points >= 0).map((i) => M.lpOfItem(p, i)))]));
+  const lps = Object.fromEntries(M.STAGES.map(([s]) => [s, M.sumLp(items.filter((i) => i.stage === s && M.countedOutreach(i)).map((i) => M.lpOfItem(p, i)))]));
   return `<div class="tl-stages" role="group" aria-label="This week by stage">${M.STAGES.map(([s, label]) => `<button type="button" class="tl-stage stage-${s}" data-act="stage" data-stage="${s}" aria-pressed="${stage === s}" title="${stage === s ? 'Show every stage' : `Only ${label.toLowerCase()}`}"><span>${esc(UP(label))}</span><b>${t[s].n}</b><em>${M.lpCell(lps[s])}</em></button>`).join('')}</div>`;
 }
 

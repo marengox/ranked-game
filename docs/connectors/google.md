@@ -6,7 +6,7 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 | --- | --- | --- |
 | Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) | Gmail read |
 | A meeting that ended, which the player and an outside person attended (verified via Google Meet when the event has a Meet link; otherwise Calendar RSVP) | an `outreach` event (stage `meeting`) | Calendar read (+ Meet read for Google Meet calls) |
-| A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | a signal the judge classifies as `qualified` or `deal`, once per signed document | Gmail read |
+| A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | `qualified` once per counterparty or `deal` once per signed document, as classified by the judge | Gmail read |
 | A new item in the customers folder | a `qualified` signal, never a deal | Drive metadata read, a folder id |
 | A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
 
@@ -130,9 +130,11 @@ its URL) and pick a layout:
 | One file per customer | a file created in the folder (a signed order form, a contract) | the file, without its extension |
 
 Names matching **Names to ignore** (`_*`, `Template*`, `Demos` by default; `*` matches anything) are skipped. A new
-customer counts as qualified, not as a deal: only a signed notice counts a deal, once per signed document. Either is
-credited to every player whose mailbox saw the counterparty; when none did, to **Player credited for a deal or new
-customer no mailbox explains** (default: the first player in the outreach lane). The folder is read as one account:
+customer counts as qualified, never as a deal. A counterparty qualifies only once, whether the first qualifying
+signal is a Drive item or a signed NDA. Additional folders, files and NDAs for that counterparty add nothing.
+Deals still count once per signed document. A new customer from Drive or a deal is credited to every player whose
+mailbox saw the counterparty; when none did, to **Player credited for a deal or new customer no mailbox explains**
+(default: the first player in the outreach lane). The folder is read as one account:
 **Whose account reads the customers folder**, else that player, else the first connected player.
 
 **Customer aliases** (one per line, `Contoso = contoso.example, Contoso Ltd`) merge names that the judge or the folder

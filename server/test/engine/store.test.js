@@ -151,6 +151,22 @@ test('a prospect scores each stage once, whichever source saw it first', async (
   assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 6);
 });
 
+test('qualified claims and automatic awards share a counterparty key', async (t) => {
+  const { store } = await testStore(t, '2026-11-18T12:00:00Z');
+  const claim = (prospect) => store.submitClaim({ prospect, stage: 'qualified', by: ADA });
+  const qualify = (prospect) => store.recordAutomatic({ prospect, stage: 'qualified', at: '2026-11-17T12:00:00Z', source: 'drive', ref: `drive:${prospect}` });
+  await claim('acme.com');
+  await store.ruleClaim('acme.com', 'qualified', { verdict: 'met', reason: 'NDA', promptVersion: 'v', model: 'm' });
+  assert.equal(await qualify('acme.com'), false);
+  assert.equal(await qualify('other.com'), true);
+  await assert.rejects(claim('other.com'), { status: 409 });
+  await claim('third.com');
+  await store.ruleClaim('third.com', 'qualified', { verdict: 'not_met', reason: 'Not yet', promptVersion: 'v', model: 'm' });
+  assert.equal(await qualify('third.com'), true, 'a rejected claim does not block a later qualification');
+  await assert.rejects(claim('third.com'), { status: 409 });
+  assert.equal(await scoreOf(store, 'ada', '2026-11-20'), 45);
+});
+
 test('claims: Ada submits, the judge rules, a rejected claim can be resubmitted', async (t) => {
   const { store } = await testStore(t, '2026-11-18T12:00:00Z');
   await assert.rejects(store.submitClaim({ prospect: 'acme.com', stage: 'deal', by: CLEO }), { status: 403 });

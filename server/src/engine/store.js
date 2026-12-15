@@ -3,6 +3,7 @@
 import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import * as events from './event-index.js';
 import { partyLabel } from './parties.js';
+import { qualificationKey } from './counterparty-intake.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
 import { closeInstant, dayOf, ledgerWeek, readAsHistory, seasonOf, seasonWeeks, weekOf } from './weeks.js';
@@ -25,10 +26,6 @@ export function directNumber(repo, player, day, week, branch = null, batch = nul
 export const featureNumber = (groupNumber, index) => -parseInt(createHash('sha256').update(`${groupNumber}:${index}`).digest('hex').slice(0, 7), 16) - 1;
 export const playerByEmail = (email) => PLAYERS.find((p) => p.email === String(email ?? '').trim().toLowerCase()) ?? null;
 const EXCLUDED = 'Excluded';
-// The key of a candidate stored before launch, when candidates carried no key: a document stage under its document, any
-// other once per company, so a candidate from before per-party dedup can never score a party twice.
-const legacyEntryKey = ({ prospect, stage, ref, document }) => (['qualified', 'deal'].includes(stage)
-  ? `${prospect}#${document ?? ref ?? ''}` : prospect);
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
 
 export class Store {
@@ -325,6 +322,12 @@ export class Store {
     );
     return [...new Set(rows.map((r) => r.prospect).filter(Boolean))];
   }
+  async knownQualifications() {
+    return (await this.query(`SELECT o.prospect, s.counterparty FROM outreach o
+      LEFT JOIN signals s ON s.source=o.source AND s.ref=o.ref
+      WHERE o.stage='qualified' AND (o.status IN ('counted','pending') OR o.reason='Excluded')
+      ORDER BY o.occurred_at, o.entry_key`)).rows;
+  }
   async gmailAttributionEvidence(configuredMailboxes = []) {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
@@ -344,15 +347,20 @@ export class Store {
     // A candidate offered before labels were written still carries its conversation, so its label is worked out here.
     const shown = label ?? partyLabel({ source, party, conversation });
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
-    const entryKey = key ?? legacyEntryKey({ prospect, stage, ref, document });
+    // Keep the winning document in the ledger ref for co-recipient matching. Qualification itself is unique
+    // per counterparty, even for a pending candidate carrying an old per-document key.
+    const entryKey = stage === 'qualified' || (stage === 'deal' && key == null)
+      ? `${prospect}#${document ?? ref ?? ''}` : key ?? prospect;
+    const dedupKey = stage === 'qualified' ? qualificationKey(prospect) : entryKey;
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
       const { rows } = await db.query(
-        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $1, $2, $3, 'counted', $4, $5, $6, $7, $8)
-         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, prospect, stage, at, source, ref, title, shown]);
+        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $2, $3, $4, 'counted', $5, $6, $7, $8, $9)
+         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, dedupKey, prospect, stage, at, source, ref, title, shown]);
       if (!rows.length) {
         if (source !== 'signed') return false;
-        const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [entryKey, stage])).rows[0];
+        const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [dedupKey, stage])).rows[0];
+        if (stage === 'qualified' && counted?.entry_key !== entryKey) return false;
         if (!counted || Math.abs(new Date(at) - new Date(counted.occurred_at)) > 10 * 60_000) return false;
         const awarded = new Set((await db.outreachAwards(counted.entry_key, stage)).map((a) => a.player));
         let added = false;
@@ -482,12 +490,20 @@ export class Store {
     if (!['qualified', 'deal'].includes(stage)) throw fail(400, 'Claims are for qualified or deal');
     const clean = String(prospect ?? '').trim().toLowerCase();
     if (!clean.includes('.')) throw fail(400, 'Enter the prospect as a domain or email address');
-    const { rows } = await this.query(
-      `INSERT INTO outreach (entry_key, prospect, stage, status, occurred_at, source, note) VALUES ($1, $1, $2, 'pending', $3, 'claim', $4)
-       ON CONFLICT (entry_key, stage) DO UPDATE SET status = 'pending', occurred_at = $3, note = $4, judge_error = NULL, reason = NULL WHERE outreach.status = 'rejected'
-       RETURNING prospect`, [clean, stage, this.now(), note ?? null]);
-    if (!rows.length) throw fail(409, 'This stage is already counted or waiting for a ruling');
-    return clean;
+    // A qualified claim competes with automatic awards, whose entry keys still include the document.
+    try {
+      const { rows } = await this.query(
+        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, note)
+         VALUES ($1, $5, $1, $2, 'pending', $3, 'claim', $4)
+         ON CONFLICT (entry_key, stage) DO UPDATE SET status = 'pending', occurred_at = $3, note = $4,
+           dedup_key = EXCLUDED.dedup_key, judge_error = NULL, reason = NULL
+         WHERE outreach.status = 'rejected' AND outreach.source = 'claim'
+         RETURNING prospect`, [clean, stage, this.now(), note ?? null, stage === 'qualified' ? qualificationKey(clean) : null]);
+      if (rows.length) return clean;
+    } catch (error) {
+      if (error.constraint !== 'outreach_dedup_key') throw error;
+    }
+    throw fail(409, 'This stage is already counted or waiting for a ruling');
   }
   async pendingClaims() { return (await this.query(`SELECT prospect, stage, note, occurred_at FROM outreach WHERE status = 'pending' ORDER BY occurred_at`)).rows; }
   async recordClaimFailure(prospect, stage, message) { await this.query('UPDATE outreach SET judge_error = $3 WHERE entry_key = $1 AND stage = $2', [prospect, stage, message]); }
@@ -495,7 +511,8 @@ export class Store {
     return this.tx(async (db) => {
       const status = ruling.verdict === 'met' ? 'counted' : 'rejected';
       const { rows } = await db.query(
-        `UPDATE outreach SET status = $3, reason = $4, prompt_version = $5, model = $6, decided_by = 'judge', decided_at = $7, judge_error = NULL
+        `UPDATE outreach SET status = $3, reason = $4, prompt_version = $5, model = $6, decided_by = 'judge', decided_at = $7,
+           dedup_key = CASE WHEN stage = 'qualified' AND $3 = 'rejected' THEN NULL ELSE dedup_key END, judge_error = NULL
          WHERE entry_key = $1 AND stage = $2 AND status = 'pending' RETURNING occurred_at`, [prospect, stage, status, ruling.reason, ruling.promptVersion, ruling.model, db.now()]);
       if (!rows.length) return false;
       if (status === 'counted') await db.award({ player: await db.outreachPlayer(prospect, stage), eventAt: rows[0].occurred_at, points: ruling.points ?? RULES.outreach[stage], kind: 'outreach', ref: `${prospect}:${stage}` });
@@ -513,7 +530,9 @@ export class Store {
       if (!row) throw fail(404, 'Claim not found');
       if (row.status === status) throw fail(409, `Already ${status}`);
       const at = db.now();
-      await db.query('UPDATE outreach SET status = $3, reason = $4, decided_by = $5, decided_at = $6 WHERE entry_key = $1 AND stage = $2', [prospect, stage, status, reason.trim(), by, at]);
+      await db.query(`UPDATE outreach SET status = $3, reason = $4, decided_by = $5, decided_at = $6,
+        dedup_key = CASE WHEN stage <> 'qualified' THEN dedup_key WHEN $3 = 'counted' THEN replace(prospect, ' ', '') END
+        WHERE entry_key = $1 AND stage = $2`, [prospect, stage, status, reason.trim(), by, at]);
       await db.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', ['outreach', `${prospect}:${stage}`, row.status, status, reason.trim(), by, at]);
       const stamp = new Date(at).toISOString();
       if (status === 'counted') await db.award({ player: await db.outreachPlayer(prospect, stage), eventAt: row.occurred_at, points: RULES.outreach[stage], kind: 'outreach', ref: `${prospect}:${stage}${row.status === 'rejected' ? `@${stamp}` : ''}` });

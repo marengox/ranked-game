@@ -1,6 +1,6 @@
 // Per-party dedup and first-to-reach credit, through offer() on the real Store: outreach, reply and meeting count once
-// per party (one email address or one LinkedIn profile); qualified and deal once per signed document with a
-// counterparty; each stage goes to whoever reached it first and is never reassigned; parties scored under the old
+// per party (one email address or one LinkedIn profile); qualified once per counterparty; deal once per signed
+// document. Each stage goes to whoever reached it first and is never reassigned; parties scored under the old
 // per-thread keys are not scored again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -84,6 +84,82 @@ test('one signed document counts once however many notices name it; two document
   // Ben's mailbox has seen Acme by now, so the second deal is his too.
   assert.deepEqual(await rows(store), [['ada', 'acme#envelope:one:deal'], ['ada', 'acme#envelope:two:deal@ada'], ['ben', 'acme#envelope:one:deal@ben'], ['ben', 'acme#envelope:two:deal@ben']]);
   assert.equal((await store.query("SELECT count(*)::int AS n FROM outreach WHERE stage = 'deal'")).rows[0].n, 2);
+});
+
+const ndaJudge = { classifySignal: async () => ({ stage: 'qualified', counterparty: 'Acme Ltd', reason: 'NDA', promptVersion: 'v', model: 'm' }) };
+const nda = (id, player, at, document = `message:${id}@clerky.com`) =>
+  notice(`gmail:${id}`, player, at, 'Acme NDA has been fully signed', { document, sender: 'docs@clerky.com' });
+
+test('qualified counts once across a customer folder, duplicate NDA emails and later folders', async (t) => {
+  const { store, clock } = await fresh(t);
+  const pipeline = pipelineFor(store, clock, ndaJudge);
+  await pipeline.offer([folder('first', 'Acme', '2026-11-16T08:00:00Z')]);
+  const copies = [nda('a', 'ada', '2026-11-16T10:00:00Z'), nda('b', 'ada', '2026-11-16T10:00:01Z')];
+  assert.deepEqual(await pipeline.offer(copies), { counted: 0, rejected: 2, waiting: 0 });
+  await pipeline.offer([...copies, folder('later', 'Acme LLC', '2026-11-17T10:00:00Z')]);
+  assert.deepEqual(await rows(store), [['ada', 'acme#drive:first:qualified']]);
+  assert.equal((await store.weeklyScores())[0].score, 15);
+});
+
+test('qualification identity: spacing variants in the same import share the earliest folder', async (t) => {
+  const { store, clock } = await fresh(t);
+  await pipelineFor(store, clock).offer([
+    folder('later', 'Northwind', '2026-11-17T10:00:00Z'),
+    folder('earlier', 'North Wind', '2026-11-16T10:00:00Z'),
+  ]);
+  assert.deepEqual(await rows(store), [['ada', 'north wind#drive:earlier:qualified']]);
+});
+
+test('qualification identity: a substring is not a customer alias', async (t) => {
+  const { store, clock } = await fresh(t);
+  const pipeline = pipelineFor(store, clock);
+  await pipeline.offer([folder('a', 'Brightline', '2026-11-16T10:00:00Z')]);
+  await pipeline.offer([folder('b', 'Brightline Dental', '2026-11-17T10:00:00Z')]);
+  assert.deepEqual(await rows(store), [['ada', 'brightline dental#drive:b:qualified'], ['ada', 'brightline#drive:a:qualified']]);
+});
+
+test('qualification identity: changing the canonical alias preserves a previous qualification', async (t) => {
+  const { store, clock } = await fresh(t);
+  await pipelineFor(store, clock).offer([folder('first', 'Acme', '2026-11-16T08:00:00Z')]);
+  const pipeline = createOutreachPipeline({ store, judge: ndaJudge, now: () => clock.at, aliases: 'acme.example=Acme|Acme Ltd' });
+  await pipeline.offer([nda('second', 'ada', '2026-11-17T08:00:00Z')]);
+  await pipeline.offer([folder('third', 'acme.example', '2026-11-18T08:00:00Z')]);
+  assert.deepEqual(await rows(store), [['ada', 'acme#drive:first:qualified']]);
+});
+
+test('an NDA can qualify first; only a copy of that same notice can add its co-recipient', async (t) => {
+  const { store, clock } = await fresh(t);
+  const pipeline = pipelineFor(store, clock, ndaJudge);
+  await pipeline.offer([
+    folder('later', 'Acme', '2026-11-16T11:00:00Z'),
+    nda('other', 'cleo', '2026-11-16T10:00:01Z'),
+    nda('first', 'ada', '2026-11-16T10:00:00Z'),
+  ]);
+  await pipeline.offer([nda('copy', 'ben', '2026-11-16T10:00:02Z', 'message:first@clerky.com')]);
+  assert.deepEqual(await rows(store), [
+    ['ada', 'acme#message:first@clerky.com:qualified'],
+    ['ben', 'acme#message:first@clerky.com:qualified@ben'],
+  ]);
+  assert.equal((await store.query("SELECT * FROM outreach WHERE stage = 'qualified'")).rows.length, 1);
+});
+
+test('previously qualified counterparties stay qualified across an upgrade without changing ledger references', async (t) => {
+  const { db, store, clock } = await fresh(t);
+  await db.exec(`DELETE FROM schema_migrations WHERE version = '104_qualified_counterparty';
+    INSERT INTO outreach (entry_key, dedup_key, prospect, stage, source, ref, status, occurred_at) VALUES
+      ('acme#drive:f', 'acme#drive:f', 'acme', 'qualified', 'drive', 'drive:f', 'counted', '2026-11-16T08:00:00Z'),
+      ('acme#message:a', 'acme#message:a', 'acme', 'qualified', 'signed', 'gmail:a', 'counted', '2026-11-16T09:00:00Z');
+    INSERT INTO ledger (player, week, points, kind, ref, event_at)
+      SELECT 'ada', '2026-11-20', 15, 'outreach', entry_key || ':qualified', occurred_at FROM outreach;
+    INSERT INTO outreach_candidates (source, ref, prospect, stage, occurred_at, entry_key, payload, state)
+      VALUES ('drive', 'drive:g', 'acme', 'qualified', '2026-11-17T10:00:00Z', 'acme#drive:g',
+        '{"source":"drive","ref":"drive:g","stage":"qualified","prospect":"acme","player":"ada","at":"2026-11-17T10:00:00Z","key":"acme#drive:g"}', 'ready');`);
+  await migrate(db);
+  const pipeline = pipelineFor(store, clock, ndaJudge);
+  assert.equal((await pipeline.offer([nda('b', 'ada', '2026-11-18T10:00:00Z')])).counted, 0);
+  assert.deepEqual((await db.query("SELECT entry_key FROM outreach WHERE stage='qualified' AND dedup_key='acme'")).rows, [{ entry_key: 'acme#drive:f' }]);
+  assert.deepEqual(await rows(store), [['ada', 'acme#drive:f:qualified'], ['ada', 'acme#message:a:qualified']]);
+  assert.equal((await db.query("SELECT entry_key FROM outreach_candidates WHERE ref = 'drive:g' AND settled")).rows[0].entry_key, 'acme');
 });
 
 test('a customer folder is a qualified signal, never a deal, so a signed deal with that customer counts once', async (t) => {
