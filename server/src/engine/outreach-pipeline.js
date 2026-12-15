@@ -15,9 +15,8 @@
 //   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
 //
 // Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach, reply and
-// meeting once per party (one email address or one LinkedIn profile, never linked across channels); qualified and
-// deal once per counterparty and signed document. Only a signed-document notice states a deal: a customer folder is a
-// qualified signal.
+// meeting once per party (one email address or one LinkedIn profile, never linked across channels); qualified once
+// per counterparty across folders and notices; deal once per signed document with a counterparty.
 //
 // offer(items) -> { counted, rejected, waiting }: each candidate is classified by the judge, then settled with its
 // ledger award in one transaction. An item is idempotent per (channel, ref): a pending candidate is replaced, a settled
@@ -38,9 +37,12 @@ const prospectKeyOf = (channel, identity) => (channel === 'email' ? prospectOf(i
 // Where an item's candidates are filed: the channel, or 'signed' for a signed-document notice.
 const sourceOf = (item) => (item.document ? 'signed' : item.channel);
 const core = ({ channel, ref, participants = [], messages = [] }) => ({ channel, ref, participants, messages });
-const DOCUMENT_STAGES = new Set(['qualified', 'deal']);
-// The key a stage counts once under. A notice without a document id is its own document.
-const keyOf = (event) => (DOCUMENT_STAGES.has(event.stage) ? `${event.prospect}#${event.document ?? event.ref}` : event.party);
+// Queue every way of qualifying the same counterparty together, so the earliest accepted signal wins.
+function keyOf(event) {
+  if (event.stage === 'qualified') return event.prospect;
+  if (event.stage === 'deal') return `${event.prospect}#${event.document ?? event.ref}`;
+  return event.party;
+}
 const keyed = (event) => ({ ...event, key: keyOf(event) });
 
 // The first messages of a conversation, with only the people on them. A message without a recipient list (a LinkedIn

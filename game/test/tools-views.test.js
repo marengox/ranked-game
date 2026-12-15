@@ -165,6 +165,16 @@ test('the WORK tab of a week with only outreach starts with the week by stage, a
   assert.ok(!only.includes('a.example'), 'the filter hides the other stages');
 });
 
+test('WORK keeps the correction visible without including the rejected award in the stage count or LP', () => {
+  const win = { ...prospect('qualified', 'acme', 10), status: 'counted', lp: 10 };
+  const duplicate = { ...win, status: 'rejected' };
+  const reversal = { ...duplicate, kind: 'outreach-reversal', points: -10, lp: -10 };
+  const html = frame(state({ work: week([win, duplicate, reversal]) }));
+  assert.match(html, /<span>OUTREACH<\/span><em>1<\/em>/);
+  assert.match(html, /<span>QUALIFIED<\/span><b>1<\/b><em>\+10\.0<\/em>/);
+  assert.match(html, /qualified taken back/);
+});
+
 test('the WORK outreach list names a LinkedIn party by its title, never its provider id; a domain stays a domain', () => {
   const items = [{ ...prospect('reply', 'acoaaf27bsgbttjusxyscjqeisy2z_qtcc-8nb0', 1), title: 'Keaton Smith' }, { ...prospect('reply', 'a.example', 1), title: 'a.example' }, prospect('outreach', 'b.example', 1)];
   const html = frame(state({ kind: { cleo: 'outreach' }, work: week(items) }));

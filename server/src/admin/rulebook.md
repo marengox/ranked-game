@@ -71,7 +71,9 @@ When the admins change these points, the change applies to work scored after it;
 
 **First to reach it.** Each stage with a party goes to whoever reached it first, by the time of the earliest message, and never moves. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
 
-**Once per signed document.** Qualified and deal count once per signed document with a counterparty. Signed-document notices (DocuSign, PandaDoc and the like) are found automatically: several notices about one document count once, and two separate documents with one company count twice. Only a signed document makes a deal. When the admins connect one, every new folder in the customers folder on Google Drive counts as qualified, never as a deal.
+**Once per counterparty.** A counterparty qualifies once, whether an NDA is signed or a customer folder appears on Google Drive first. Another NDA, notice or folder for the same counterparty adds nothing. A folder counts as qualified, never as a deal.
+
+**Once per signed document.** Deals count separately from qualification. Several notices about one signed deal count once, but two separate signed deals with one company count twice.
 
 ### Social posts
 

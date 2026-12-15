@@ -55,5 +55,5 @@ The outside organisation behind qualified leads and deals.
 _Avoid_: prospect, company, account
 
 **Stage**:
-How far a relationship has gone: outreach, reply, meeting, qualified or deal. Outreach, reply and meeting count once per party; qualified and deal count once per separate deal with a counterparty.
+How far a relationship has gone: outreach, reply, meeting, qualified or deal. Outreach, reply and meeting count once per party, qualified once per counterparty, and deal once per separate signed document with that counterparty.
 _Avoid_: step, tier

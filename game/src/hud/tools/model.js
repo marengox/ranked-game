@@ -111,10 +111,11 @@ export function weekBreakdown(data) {
 }
 export const repoWhat = (g) => [g.prs - g.direct ? `${g.prs - g.direct} PR${g.prs - g.direct === 1 ? '' : 's'}` : '', g.direct ? `${g.direct} from direct commits` : '', g.waiting.length ? `${g.waiting.length} with the judge` : ''].filter(Boolean).join(' · ');
 
-// An outreach week by stage: how many things landed and what they were worth (a taken-back one costs points, it does not count).
+// The original and its reversal stay in the work list, but neither counts as a win.
+export const countedOutreach = (item) => item.points >= 0 && item.status !== 'rejected';
 export function weekStages(items) {
   const out = Object.fromEntries(STAGES.map(([stage]) => [stage, { n: 0, points: 0 }]));
-  for (const i of items ?? []) if (out[i.stage]) { if (i.points >= 0) out[i.stage].n += 1; out[i.stage].points += i.points; }
+  for (const i of items ?? []) if (out[i.stage]) { if (countedOutreach(i)) out[i.stage].n += 1; out[i.stage].points += i.points; }
   return out;
 }
 
