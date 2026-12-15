@@ -101,6 +101,32 @@ test('qualified counts once across a customer folder, duplicate NDA emails and l
   assert.equal((await store.weeklyScores())[0].score, 15);
 });
 
+test('qualification identity: spacing variants in the same import share the earliest folder', async (t) => {
+  const { store, clock } = await fresh(t);
+  await pipelineFor(store, clock).offer([
+    folder('later', 'Northwind', '2026-11-17T10:00:00Z'),
+    folder('earlier', 'North Wind', '2026-11-16T10:00:00Z'),
+  ]);
+  assert.deepEqual(await rows(store), [['ada', 'north wind#drive:earlier:qualified']]);
+});
+
+test('qualification identity: a substring is not a customer alias', async (t) => {
+  const { store, clock } = await fresh(t);
+  const pipeline = pipelineFor(store, clock);
+  await pipeline.offer([folder('a', 'Brightline', '2026-11-16T10:00:00Z')]);
+  await pipeline.offer([folder('b', 'Brightline Dental', '2026-11-17T10:00:00Z')]);
+  assert.deepEqual(await rows(store), [['ada', 'brightline dental#drive:b:qualified'], ['ada', 'brightline#drive:a:qualified']]);
+});
+
+test('qualification identity: changing the canonical alias preserves a previous qualification', async (t) => {
+  const { store, clock } = await fresh(t);
+  await pipelineFor(store, clock).offer([folder('first', 'Acme', '2026-11-16T08:00:00Z')]);
+  const pipeline = createOutreachPipeline({ store, judge: ndaJudge, now: () => clock.at, aliases: 'acme.example=Acme|Acme Ltd' });
+  await pipeline.offer([nda('second', 'ada', '2026-11-17T08:00:00Z')]);
+  await pipeline.offer([folder('third', 'acme.example', '2026-11-18T08:00:00Z')]);
+  assert.deepEqual(await rows(store), [['ada', 'acme#drive:first:qualified']]);
+});
+
 test('an NDA can qualify first; only a copy of that same notice can add its co-recipient', async (t) => {
   const { store, clock } = await fresh(t);
   const pipeline = pipelineFor(store, clock, ndaJudge);

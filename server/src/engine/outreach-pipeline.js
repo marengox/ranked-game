@@ -25,7 +25,7 @@
 import { PLAYERS, outreachOwner } from './rules.js';
 import { asJudge } from './judge.js';
 import { eventVerdict, modelCall, parallel, withClaim } from './judge-work.js';
-import { prospectOf, resolveCounterparty, findMatchingEmailPlayers } from './counterparty-intake.js';
+import { prospectOf, resolveCounterparty, findMatchingEmailPlayers, qualificationKey, qualificationResolver } from './counterparty-intake.js';
 import { historyStart } from './weeks.js';
 import { partyLabel } from './parties.js';
 
@@ -39,7 +39,7 @@ const sourceOf = (item) => (item.document ? 'signed' : item.channel);
 const core = ({ channel, ref, participants = [], messages = [] }) => ({ channel, ref, participants, messages });
 // Queue every way of qualifying the same counterparty together, so the earliest accepted signal wins.
 function keyOf(event) {
-  if (event.stage === 'qualified') return event.prospect;
+  if (event.stage === 'qualified') return qualificationKey(event.prospect);
   if (event.stage === 'deal') return `${event.prospect}#${event.document ?? event.ref}`;
   return event.party;
 }
@@ -178,11 +178,13 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const attribute = attributor();
     const signals = items.map(signalOf);
     if (signals.length) await store.addSignals(signals);
-    const knownProspects = store.knownProspects ? await store.knownProspects() : [];
-    const resolve = (name) => resolveCounterparty(name, { knownProspects, aliases });
+    const [knownProspects, qualifications] = await Promise.all([store.knownProspects?.() ?? [], store.knownQualifications?.() ?? []]);
+    const qualify = qualificationResolver(aliases, qualifications);
+    const resolve = ({ stage, counterparty }) => stage === 'qualified'
+      ? qualify(counterparty) : resolveCounterparty(counterparty, { knownProspects, aliases });
     const candidates = [], placeholders = [];
     for (const signal of signals.filter((s) => s.stage && ['deal', 'qualified'].includes(s.stage))) {
-      const prospect = resolve(signal.counterparty);
+      const prospect = resolve(signal);
       if (prospect) candidates.push(await attribute({ ...signal, title: signal.subject, prospect }));
     }
     if (!judge) return { candidates, placeholders };
@@ -197,19 +199,19 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
           if (!cached) await store.setState(key, JSON.stringify(result));
           return result;
         }));
-        const prospect = ruling.counterparty ? resolve(ruling.counterparty) : '';
+        const prospect = ruling.counterparty ? resolve(ruling) : '';
         const candidate = ['deal', 'qualified'].includes(ruling.stage) && prospect
           ? await attribute({ ...fromSignal(signal, { stage: ruling.stage, counterparty: ruling.counterparty, prospect }), classifierReason: ruling.reason })
           : null;
         await store.tx(async (db) => {
           await db.ruleSignal(signal.ref, ruling);
-          if (candidate) await db.addCandidates([candidate]);
+          if (candidate) await db.addCandidates([keyed(candidate)]);
         });
         if (!candidate) tally.rejected += 1;
       } catch (error) {
         // A classification already known holds its place in line, so a later notice cannot overtake it.
         ruling ??= JSON.parse(await store.getState(key) ?? 'null');
-        if (ruling?.counterparty) placeholders.push({ ...fromSignal(signal, { stage: ruling.stage, counterparty: ruling.counterparty, prospect: resolve(ruling.counterparty) }), pending: true });
+        if (ruling?.counterparty) placeholders.push({ ...fromSignal(signal, { stage: ruling.stage, counterparty: ruling.counterparty, prospect: resolve(ruling) }), pending: true });
         if (error.transient) { tally.reason = error.message; return; }
         await store.recordSignalFailure(signal.ref, error.message.slice(0, 500));
         log('ranked_signal_failed', { ref: signal.ref, error: error.message });

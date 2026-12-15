@@ -88,6 +88,39 @@ export function counterpartyMatches(a, b) {
   return false;
 }
 
+// Qualification needs a stricter identity than attribution. Ignore spacing in normalized names
+// (including on the first import), but never assume one customer is another just because it contains its name.
+export const qualificationKey = (prospect) => prospect.replaceAll(' ', '');
+
+export function qualificationResolver(aliases, qualifications) {
+  const canonical = new Map();
+  for (const part of String(aliases ?? '').split(';')) {
+    const [name, list] = part.split('=');
+    const key = prospectKey(name);
+    if (!key || !list) continue;
+    for (const alias of [key, ...list.split('|').map(prospectKey)].filter(Boolean)) {
+      canonical.set(qualificationKey(alias), key);
+    }
+  }
+  const current = (name) => {
+    const key = prospectKey(name);
+    return canonical.get(qualificationKey(key)) ?? key;
+  };
+  // Reconcile both the saved prospect and its original signal with today's aliases. Keep the old reservation
+  // (and ledger ref) even when the canonical name changes. Rows arrive earliest first.
+  const reserved = new Map();
+  for (const { prospect, counterparty } of qualifications) {
+    for (const name of [prospect, counterparty].filter(Boolean)) {
+      const key = qualificationKey(current(name));
+      if (key && !reserved.has(key)) reserved.set(key, prospect);
+    }
+  }
+  return (name) => {
+    const key = current(name);
+    return reserved.get(qualificationKey(key)) ?? key;
+  };
+}
+
 // Resolve a candidate's prospect key against already-known prospects (counted deals/signals) and configured aliases.
 export function resolveCounterparty(candidateName, { knownProspects = [], aliases = '' } = {}) {
   const key = prospectKey(candidateName);

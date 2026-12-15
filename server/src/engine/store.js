@@ -3,6 +3,7 @@
 import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import * as events from './event-index.js';
 import { partyLabel } from './parties.js';
+import { qualificationKey } from './counterparty-intake.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
 import { closeInstant, dayOf, ledgerWeek, readAsHistory, seasonOf, seasonWeeks, weekOf } from './weeks.js';
@@ -321,6 +322,12 @@ export class Store {
     );
     return [...new Set(rows.map((r) => r.prospect).filter(Boolean))];
   }
+  async knownQualifications() {
+    return (await this.query(`SELECT o.prospect, s.counterparty FROM outreach o
+      LEFT JOIN signals s ON s.source=o.source AND s.ref=o.ref
+      WHERE o.stage='qualified' AND (o.status IN ('counted','pending') OR o.reason='Excluded')
+      ORDER BY o.occurred_at, o.entry_key`)).rows;
+  }
   async gmailAttributionEvidence(configuredMailboxes = []) {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
@@ -344,7 +351,7 @@ export class Store {
     // per counterparty, even for a pending candidate carrying an old per-document key.
     const entryKey = stage === 'qualified' || (stage === 'deal' && key == null)
       ? `${prospect}#${document ?? ref ?? ''}` : key ?? prospect;
-    const dedupKey = stage === 'qualified' ? prospect : entryKey;
+    const dedupKey = stage === 'qualified' ? qualificationKey(prospect) : entryKey;
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
       const { rows } = await db.query(
@@ -491,7 +498,7 @@ export class Store {
          ON CONFLICT (entry_key, stage) DO UPDATE SET status = 'pending', occurred_at = $3, note = $4,
            dedup_key = EXCLUDED.dedup_key, judge_error = NULL, reason = NULL
          WHERE outreach.status = 'rejected' AND outreach.source = 'claim'
-         RETURNING prospect`, [clean, stage, this.now(), note ?? null, stage === 'qualified' ? clean : null]);
+         RETURNING prospect`, [clean, stage, this.now(), note ?? null, stage === 'qualified' ? qualificationKey(clean) : null]);
       if (rows.length) return clean;
     } catch (error) {
       if (error.constraint !== 'outreach_dedup_key') throw error;
@@ -524,7 +531,7 @@ export class Store {
       if (row.status === status) throw fail(409, `Already ${status}`);
       const at = db.now();
       await db.query(`UPDATE outreach SET status = $3, reason = $4, decided_by = $5, decided_at = $6,
-        dedup_key = CASE WHEN stage <> 'qualified' THEN dedup_key WHEN $3 = 'counted' THEN prospect END
+        dedup_key = CASE WHEN stage <> 'qualified' THEN dedup_key WHEN $3 = 'counted' THEN replace(prospect, ' ', '') END
         WHERE entry_key = $1 AND stage = $2`, [prospect, stage, status, reason.trim(), by, at]);
       await db.query('INSERT INTO judge_feedback (kind, ref, from_value, to_value, reason, by_email, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)', ['outreach', `${prospect}:${stage}`, row.status, status, reason.trim(), by, at]);
       const stamp = new Date(at).toISOString();
