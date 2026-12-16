@@ -161,6 +161,20 @@ test('loadData: api first, ?demo=1 passed through, fixture only when asked or in
   assert.equal((await loadData({ search: '', fetchFn: noMe, dev: false, fixture: fixtureFn })).me, null);
 });
 
+test('a seeded regional walk adds visitable neighbours only to the explicit offline fixture', async () => {
+  const load = search => loadData({ search, fixture: async () => fixture, fetchFn: async () => {
+    assert.fail('offline walks must not call the server');
+  } });
+  const world = await load('?fixture=1&world=glacier');
+  assert.equal(world.seed, 'glacier');
+  assert.equal(world.me, fixture.me.player);
+  assert.equal(world.board.players.length, 124);
+  assert.equal(new Set(derive(world.board).ordered.map(p => p.id)).size, 124);
+  const small = await load('?fixture=1');
+  assert.equal(small.board.players.length, 4);
+  assert.deepEqual(world.board.players.slice(0, 4), small.board.players);
+});
+
 test('the fixture carries the board contract (events; gain / close / delta / raid / placing / open per day) and derive passes it on', () => {
   const b = board();
   for (const p of b.players) {

@@ -5,10 +5,12 @@ export function createLiveClient({
   page = globalThis, document: doc = globalThis.document,
   setTimeout: later = globalThis.setTimeout, clearTimeout: cancel = globalThis.clearTimeout,
   jitterMs = page.window === page ? 400 : 0, pollMs = 20000, reconnectMs = 60000, requestMs = 12000,
-  onBoard = async () => {}, onGame = async () => {}, onActivity = async () => {}, onStatus = () => {},
+  onBoard = async () => {}, onGame = async () => {}, onWorld, onActivity = async () => {}, onStatus = () => {},
 } = {}) {
   if (!enabled) return { stop() {} };
   const consumers = { boardVersion: onBoard, gameVersion: onGame, activityVersion: onActivity };
+  const required = Object.keys(consumers);
+  if (onWorld) consumers.worldVersion = onWorld;
   const seen = {}, pending = {};
   let source = null, timer = null, jitterTimer = null, retrySource = false, retryTicks = 0;
   let stopped = false, suspended = false, generation = 0, checking = null, applying = null, abort = null;
@@ -22,6 +24,9 @@ export function createLiveClient({
   }
   async function apply() {
     if (applying || !visible()) return applying;
+    // An empty drain would leave an already-resolved promise installed until
+    // finally runs, swallowing a fresh change in the same delivery batch.
+    if (!Object.keys(pending).some(key => pending[key] !== seen[key])) return;
     applying = (async () => {
       // Drain every newly pending key, including keys absent from the in-flight batch.
       // Attempt each version only once per drain: an unchanged failure waits for the next
@@ -43,10 +48,11 @@ export function createLiveClient({
     return applying;
   }
   function accept(tuple, jitter = false) {
-    if (!tuple || !Object.keys(consumers).every((key) => typeof tuple[key] === 'string' && tuple[key].length > 0)) {
+    if (!tuple || !required.every((key) => typeof tuple[key] === 'string' && tuple[key].length > 0)) {
       status('unavailable'); return;
     }
-    for (const key of Object.keys(consumers)) pending[key] = tuple[key];
+    for (const key of required) pending[key] = tuple[key];
+    if (onWorld && typeof tuple.worldVersion === 'string') pending.worldVersion = tuple.worldVersion;
     status(source ? 'live' : 'polling');
     if (jitter && jitterMs > 0) {
       if (jitterTimer === null) jitterTimer = later(() => { jitterTimer = null; void apply(); }, Math.random() * jitterMs);

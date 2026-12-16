@@ -1,0 +1,57 @@
+/* Venue workbenches share the Village frame, type and focus treatments. */
+.va-booth,.box.va-run {
+  display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:12px;
+  color:var(--ink); font:500 clamp(16px,2.1vh,20px)/1.35 var(--f-body); text-align:center;
+}
+.va-booth { padding:8px 4px; max-width:560px; margin:auto }
+.va-booth p { margin:0 }
+.va-audience,.va-status,.va-keys,.va-route,.va-beat { flex:1 0 100% }
+.va-audience { color:var(--ink2); line-height:1.15 }
+.va-booth .va-action,.va-run .va-action {
+  justify-content:center; min-width:0; min-height:42px; padding:8px 14px;
+  font:var(--fs-sm)/1.32 var(--f-head); color:var(--ink);
+}
+.va-icon { display:inline-block; width:48px; height:48px; flex:none; pointer-events:none }
+.va-booth .va-keys .va-action {
+  min-width:0; width:100%; padding:10px 2px; flex-direction:column-reverse; gap:4px;
+}
+.va-keys,.va-route { display:flex; gap:clamp(4px,1vw,10px) }
+.va-keys .va-icon { width:clamp(32px,8vw,54px); height:clamp(32px,8vw,54px) }
+.va-keys .va-action[data-ring=true] { opacity:1; background:#ffd65d; color:#352039; border-color:#fb953a }
+.va-keys .va-action:nth-child(2) .va-icon { filter:hue-rotate(75deg) }
+.va-keys .va-action:nth-child(3) .va-icon { filter:hue-rotate(150deg) }
+.va-keys .va-action:nth-child(4) .va-icon { filter:hue-rotate(225deg) }
+.va-slot { flex:1; min-width:0 }
+.va-need { display:block; padding-top:4px; color:var(--accent) }
+.va-basket {
+  flex:1 0 100%; min-height:56px; display:flex; align-items:center; justify-content:center;
+  background:repeating-linear-gradient(90deg,#76402b 0 16px,#6c3824 16px 19px);
+  box-shadow:inset 0 4px 0 #e9b364,inset 0 -5px 0 #bc6836; border:3px solid #412533;
+}
+.va-basket .va-icon { width:clamp(28px,8vw,42px); height:42px }
+.va-sea {
+  flex:1 0 100%; display:grid; place-items:center; height:116px; border:3px solid #243647;
+  background:linear-gradient(#80b9db 28%,#caf6f4 28% 33%,#3499b6 33% 52%,#268bac 52% 68%,#22789a 68%);
+}
+.va-sea .va-icon { width:54px; height:54px }
+.va-sea[data-bite=true] { border-color:#ffd65d; box-shadow:inset 0 0 0 3px #ffd65d }
+.va-heat {
+  position:relative; flex:1 0 100%; height:30px; border:3px solid #332034;
+  background:linear-gradient(90deg,#763c35 35%,#d87032 35% 65%,#763c35 65%);
+}
+.va-heat[data-hot=true] { background:linear-gradient(90deg,#b64e29 35%,#ffe475 35% 65%,#b64e29 65%) }
+.va-icon[data-hot=true] { filter:sepia(1) saturate(5) brightness(1.5) }
+.va-cursor { position:absolute; top:-6px; bottom:-6px; width:6px; margin-left:-3px; background:white; outline:2px solid #332034 }
+.va-notes { background:#f7e7bb; color:#4e2b28; border:3px solid #b5834d; padding:16px 22px; text-align:left }
+.va-notes .va-icon { float:right; margin-left:8px }
+.va-notes p { margin-top:10px }
+.va-route span {
+  flex:1; color:#ffe387; background:#473044; border-bottom:4px solid #d79948; padding:10px 2px;
+}
+.box.va-run {
+  position:absolute; z-index:2; top:calc(var(--edge) + 56px); left:50%; transform:translateX(-50%);
+  max-width:96%; width:max-content; gap:4px 12px; padding:3px 8px; pointer-events:none;
+}
+.va-run .va-status { flex:auto }
+.va-run .va-time { color:var(--accent); font-variant-numeric:tabular-nums }
+.va-run .va-action { pointer-events:auto; min-height:34px; padding:5px 8px }

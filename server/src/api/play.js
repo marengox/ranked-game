@@ -6,6 +6,7 @@
 //   GET  /play/api/board                   -> the board (engine/view.js readBoard)
 //   GET  /play/api/players/<id>/week?week= -> one player's items in a week
 //   GET  /play/api/sky?lat=&lon=           -> the weather for the game's sky
+//   GET  /play/api/world                   -> the district and shared office weather
 //   GET  /play/api/live | versions | activity
 //   GET  /play/api/game, /play/api/game/events, POST /play/api/game/actions, PUT /play/api/game/loadout (game/http.js)
 //   GET  /play/api/home/<id>, /play/api/portraits/<id>.png
@@ -15,6 +16,9 @@ import { PLAYERS } from '../engine/rules.js';
 import { scoringRoster } from '../engine/config.js';
 import { readPlayerWeek } from '../engine/view.js';
 import { parseLocation } from '../engine/sky.js';
+import { readWorldWeather } from '../engine/world-weather.js';
+import { readDistrict } from '../game/addresses.js';
+import { estateStage } from '../game/shared/estate.js';
 import { engineFor } from '../engine/service.js';
 import { demoBoard, demoItems } from '../demo/demo.js';
 import { handleGame, handleHome, handlePortrait } from '../game/http.js';
@@ -33,11 +37,11 @@ const route = (method, path, open, work) => ({
   async handler(ctx) {
     const engine = ctx.engine ?? engineFor(ctx);
     try {
-      await engine.refresh();
+      const settings = await engine.refresh();
       const me = ctx.me !== undefined ? ctx.me : PLAYERS.find((p) => p.userId === ctx.user.id) ?? null;
       const preview = ctx.url.searchParams.get('demo') === '1' || Boolean(ctx.demoOnly);
       if (open === 'player' && !me && !preview) throw fail(403, 'Ranked is only open to its players');
-      const result = await work({ ...ctx, engine, me, preview, gamePath: ctx.url.pathname.slice('/play'.length) });
+      const result = await work({ ...ctx, engine, settings, me, preview, gamePath: ctx.url.pathname.slice('/play'.length) });
       if (result !== undefined) json(ctx.res, 200, result);
     } catch (error) {
       const status = Number.isInteger(error.status) ? error.status : 500;
@@ -79,6 +83,22 @@ export const playRoutes = [
     const where = parseLocation(url.searchParams);
     if (where.error) throw fail(400, where.error);
     return preview ? { weather: 'clear', intensity: 0, at: new Date().toISOString(), source: 'none', location: null } : engine.sky.read(where.location);
+  }),
+  route('GET', '/play/api/world', 'player', async ({ db, settings, engine, preview, url }) => {
+    const streetOnly = url.searchParams.get('district') === '1';
+    if (preview) {
+      const homes = new Map((await engine.demoGame().db.homes()).map(h => [h.player, estateStage(h.home)]));
+      const addresses = demoBoard().players.map(({ id }, slot) => ({ id, slot, stage: homes.get(id) ?? 0 }));
+      const district = { seed: 'demo', addresses };
+      return streetOnly ? { district } : { district, weather: await readWorldWeather({ now: engine.now }) };
+    }
+    const street = readDistrict(db, { street: true });
+    if (streetOnly) return { district: await street };
+    const [district, weather] = await Promise.all([
+      street,
+      readWorldWeather({ office: settings['company.office'], regions: settings['company.regions'], sky: engine.sky, now: engine.now }),
+    ]);
+    return { district, weather };
   }),
   route('GET', '/play/api/live', 'player', async ({ engine, preview, req, res }) => {
     if (preview || !engine.live) { res.writeHead(204, { 'Cache-Control': 'no-store' }); res.end(); return undefined; }

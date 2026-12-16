@@ -277,23 +277,43 @@ export function meshData(g, opts = {}) {
   return { positions: Array.from(m.positions), normals: Array.from(m.normals), colors: Array.from(m.colors), indices: Array.from(m.indices), outline: Array.from(m.outline) };
 }
 const indexOf = (m) => new (m.nv < 65536 ? Uint16Array : Uint32Array)(m.indices);
-export function toGeometry(THREE, g, opts = {}) {
-  const m = build(g, opts), geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(m.positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(m.normals, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(m.colors, 3));
-  geo.setIndex(new THREE.BufferAttribute(indexOf(m), 1));
-  geo.userData.voxelScale = opts.scale ?? 1 / 32;
+// Flat typed arrays are also the handoff to the renderer from a meshing worker.
+// Both paths use the same greedy faces, AO, index width and separate silhouette.
+export function geometryBuffers(g, opts = {}) {
+  const m = build(g, opts);
+  const data = {
+    positions: m.positions, normals: m.normals, colors: m.colors, indices: indexOf(m), scale: opts.scale ?? 1 / 32,
+  };
+  if (opts.outline ?? DEFAULTS.outline) {
+    const hull = build(g, { ...opts, hull: true });
+    data.hullPositions = hull.positions;
+    data.hullOutline = hull.outline;
+    data.hullIndices = indexOf(hull);
+  }
+  return data;
+}
+
+function geometryFromBuffers(THREE, data) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(data.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(data.colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(data.indices, 1));
+  geo.userData.voxelScale = data.scale;
   geo.computeBoundingSphere();
-  if (opts.outline ?? DEFAULTS.outline) { // the outline hull: its own, much smaller geometry (colour does not matter, so quads merge freely)
-    const hm = build(g, { ...opts, hull: true }), hg = new THREE.BufferGeometry();
-    hg.setAttribute('position', new THREE.BufferAttribute(hm.positions, 3));
-    hg.setAttribute('outline', new THREE.BufferAttribute(hm.outline, 3));
-    hg.setIndex(new THREE.BufferAttribute(indexOf(hm), 1));
+  if (data.hullPositions) {
+    const hg = new THREE.BufferGeometry();
+    hg.setAttribute('position', new THREE.BufferAttribute(data.hullPositions, 3));
+    hg.setAttribute('outline', new THREE.BufferAttribute(data.hullOutline, 3));
+    hg.setIndex(new THREE.BufferAttribute(data.hullIndices, 1));
     hg.computeBoundingSphere();
     geo.userData.hullGeometry = hg;
   }
   return geo;
+}
+
+export function toGeometry(THREE, g, opts = {}) {
+  return geometryFromBuffers(THREE, geometryBuffers(g, opts));
 }
 
 // outline(THREE, mesh, { color, width, minPx, push, world }) -> the hull mesh (also mesh.userData.hull). An inverted hull: the
@@ -335,9 +355,12 @@ export function outline(THREE, mesh, opts = {}) {
 }
 // toMesh(THREE, grid, opts) -> THREE.Mesh lit by the environment (Lambert, vertex colours, flat faces), with an outline hull as a child.
 export function toMesh(THREE, g, opts = {}) {
-  const mesh = new THREE.Mesh(toGeometry(THREE, g, opts), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  return meshFromBuffers(THREE, geometryBuffers(g, opts), opts.outline);
+}
+
+export function meshFromBuffers(THREE, data, style) {
+  const mesh = new THREE.Mesh(geometryFromBuffers(THREE, data), new THREE.MeshLambertMaterial({ vertexColors: true }));
   mesh.castShadow = mesh.receiveShadow = false;
-  const ol = opts.outline ?? DEFAULTS.outline;
-  if (ol) outline(THREE, mesh, ol === true ? {} : ol);
+  if (data.hullPositions) outline(THREE, mesh, style === true ? {} : style);
   return mesh;
 }

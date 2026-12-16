@@ -204,3 +204,18 @@ test('a hung versions request times out, remains bounded, and is aborted on page
   h.hidden(); await flush(); assert.equal(aborted, 2);
   await h.advance(120000); assert.equal(attempts, 2); h.client.stop();
 });
+
+test('a move refreshes only the street, without requiring newer servers for older clients', async () => {
+  const seen = [];
+  const h = setup({ onWorld: async v => seen.push(v) });
+  await flush();
+  const before = [...h.changes];
+  h.sources[0].emit({ ...tuple(), worldVersion: '0:1' });
+  await flush();
+  h.sources[0].emit({ ...tuple(), worldVersion: '0:1' });
+  h.sources[0].emit({ ...tuple(), worldVersion: '1:1' });
+  await flush();
+  assert.deepEqual(seen, ['0:1', '1:1']);
+  assert.deepEqual(h.changes, before);
+  h.client.stop();
+});
