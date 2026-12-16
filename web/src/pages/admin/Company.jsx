@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { Button, Card, ErrorNote, Field, Loading, TIMEZONES, useResource, useToast } from '../../ui.jsx';
+import Regions from './Regions.jsx';
 
+const FIELDS = ['name', 'description', 'timezone', 'weekClose', 'office', 'regions'];
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 export default function Company() {
@@ -11,10 +13,7 @@ export default function Company() {
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState(null);
   useEffect(() => {
-    if (data) {
-      const v = data.values;
-      setForm({ name: v['company.name'], description: v['company.description'], timezone: v['company.timezone'], weekClose: v['company.weekClose'] });
-    }
+    if (data) setForm(Object.fromEntries(FIELDS.map((field) => [field, data.values[`company.${field}`]])));
   }, [data]);
   if (loading || !form) return error ? <ErrorNote error={error} /> : <Loading />;
 
@@ -23,7 +22,13 @@ export default function Company() {
     setBusy(true);
     setSaveError(null);
     try {
-      const r = await api('/api/admin/settings', { method: 'PATCH', body: { values: { 'company.name': form.name, 'company.description': form.description, 'company.timezone': form.timezone, 'company.weekClose': form.weekClose } } });
+      // A weather-only edit must not overwrite a newer company calendar (or vice versa).
+      const values = {};
+      for (const field of FIELDS) {
+        const key = `company.${field}`;
+        if (JSON.stringify(form[field]) !== JSON.stringify(data.values[key])) values[key] = form[field];
+      }
+      const r = await api('/api/admin/settings', { method: 'PATCH', body: { values } });
       set({ ...data, values: r.values });
       toast(r.changed.length ? 'Saved' : 'No changes');
     } catch (err) {
@@ -34,7 +39,7 @@ export default function Company() {
   };
   const f = saveError?.fields || {};
   return (
-    <form className="stack-lg" onSubmit={save}>
+    <form className="stack-lg" onSubmit={save} inert={busy}>
       <div className="page-head"><h1>Company</h1></div>
       <Card title="Profile">
         <div className="stack">
@@ -64,6 +69,7 @@ export default function Company() {
           </Field>
         </div>
       </Card>
+      <Regions office={form.office} regions={form.regions} onChange={(patch) => setForm({ ...form, ...patch })} errors={f} />
       {saveError && !Object.keys(f).length && <ErrorNote error={saveError} />}
       <div className="row-end"><Button busy={busy}>Save changes</Button></div>
     </form>
