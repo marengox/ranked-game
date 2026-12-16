@@ -182,11 +182,15 @@ export function createProcessing({ store, game = null, feed = null, handlers = {
 
 export async function readVersions(store, { now = () => new Date(), game = null } = {}) {
   const { rows } = await store.query(`SELECT board_version::text,activity_version::text,
-    (SELECT version::text FROM game_head WHERE id=1) AS game_version FROM processing_head WHERE id=1`);
+    (SELECT version::text FROM game_head WHERE id=1) AS game_version,
+    w.plot_revision AS plots, w.roster_revision AS roster,
+    (SELECT max(event_version) FROM game_homes) AS homes
+    FROM processing_head p JOIN game_world w ON w.id=p.id WHERE p.id=1`);
   const row = rows[0];
   const day = dayOf(now());
   return { boardVersion: `${row?.board_version ?? '0'}:${day}:${Math.floor(+new Date(now()) / 60_000)}:${boardTag()}`,
     gameVersion: String(row?.game_version ?? '0'),
+    worldVersion: `${row?.plots ?? 0}:${row?.homes ?? 0}:${row?.roster ?? 0}`,
     activityVersion: `${row?.activity_version ?? '0'}:${Math.floor(+new Date(now()) / 60_000)}` };
 }
 

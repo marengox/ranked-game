@@ -21,6 +21,37 @@ async function demoApp(t) {
   return { app, signIn };
 }
 
+test('the World shares a fixed street and office sky, not the viewer location or the live company in preview', async (t) => {
+  const { app, signIn } = await demoApp(t);
+  const ada = await signIn('ada@northwind.example'), ben = await signIn('ben@northwind.example');
+  const other = await signIn('other@northwind.example');
+  const path = '/play/api/world';
+  const region = { id: 'east', name: 'East', x: 28, z: 0, lat: 42.11, lon: 12.12 };
+  for (const [key, value] of Object.entries({ 'company.office': { lat: 32.25, lon: -85.95 }, 'company.regions': [region] })) {
+    await app.db.query('INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [key, JSON.stringify(value)]);
+  }
+  const response = await ada.get(path + '?lat=10&lon=20');
+  assert.equal(response.status, 200);
+  const { district, weather } = response.data;
+  assert.equal(typeof district.seed, 'string');
+  assert.deepEqual(district.addresses.map(a => a.id).sort(), ['ada', 'ben', 'cleo', 'dev']);
+  assert.deepEqual(district.addresses.map(a => a.slot), [0, 1, 2, 3]);
+  assert.deepEqual(weather.sun, { lat: 32, lon: -86 });
+  assert.equal(weather.regions[0].id, 'east');
+  assert.equal(weather.regions[0].x, 28);
+  assert.ok(Number.isFinite(weather.at));
+  assert.doesNotMatch(JSON.stringify(response.data), /42\.11|12\.12|32\.25|85\.95|email|user_id/);
+  const second = await ben.get(path);
+  assert.deepEqual(second.data.district, district);
+  assert.deepEqual(second.data.weather.sun, weather.sun);
+  assert.equal((await other.get(path)).status, 403);
+  const demo = await other.get(path + '?demo=1');
+  assert.equal(demo.status, 200);
+  assert.notEqual(demo.data.district.seed, district.seed);
+  assert.deepEqual(demo.data.weather.regions, []);
+  assert.deepEqual(demo.data.weather.sun, { lat: 45, lon: 0 });
+});
+
 test('a signed-in player reads the seeded demo board with LP and ranks', async (t) => {
   const { signIn } = await demoApp(t);
   const ada = await signIn('ada@northwind.example');
