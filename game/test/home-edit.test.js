@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultHome, validateHome, LIMITS } from '../src/game/home.js';
+import { defaultHome, validateHome, checkHomeSet, LIMITS } from '../src/game/home.js';
 import { SLOT_IDS, ITEMS } from '../src/game/catalog.js';
 import { FURNITURE } from '../src/game/furniture.js';
 import {
@@ -260,6 +260,152 @@ test('editor: save sends a valid home and leaves edit mode; failures stay readab
   assert.equal(saved.length, 1); assert.equal(world.home.stored, true); assert.equal(saved[0].objects.some((o) => o.uid === 'chair'), false);
   assert.equal(ed.state().active, false); assert.equal(world.editing, false); assert.equal(ed.state().notice, 'Home saved');
   assert.equal(validateHome(saved[0]).ok, true);
+});
+
+function heldSave() {
+  const world = fakeWorld(defaultHome()), sent = [];
+  const reply = {};
+  const pending = new Promise((resolve, reject) => { reply.resolve = resolve; reply.reject = reject; });
+  const client = {
+    home: world.home,
+    async save(home) {
+      sent.push(home);
+      client.home = sent.length === 1 ? await pending : home;
+      return { home: client.home };
+    },
+  };
+  const ed = createEditor({ world, client, getHome: () => client.home, getContext: ctxOf });
+  ed.start();
+  ed.setStyle({ walls: 'brick' });
+  const saving = ed.save();
+  return { ed, world, client, sent, reply, saving };
+}
+
+test('editor: a wall save leaves a later floor change private and undoable until the next save', async () => {
+  const { ed, world, client, sent, reply, saving } = heldSave();
+  const walls = { walls: 'brick', floor: 'oak-planks' }, both = { ...walls, floor: 'stone-tiles' };
+  assert.equal(ed.state().changedWhileSaving, false);
+  ed.setStyle({ floor: 'stone-tiles' });
+  assert.deepEqual(room(world.home).style, both);
+  assert.equal(ed.state().saving, true);
+  assert.equal(ed.state().changedWhileSaving, true);
+  assert.equal(await ed.save(), false); // Ctrl+S while the Save button is disabled
+  assert.equal(sent.length, 1);
+  assert.deepEqual(room(sent[0]).style, walls);
+  reply.resolve(sent[0]);
+  assert.equal(await saving, false); // neither button nor keyboard should run onLeave
+  assert.deepEqual(room(client.home).style, walls);
+  assert.deepEqual(room(world.home).style, both);
+  assert.equal(ed.active && world.editing, true);
+  assert.equal(ed.state().saving, false);
+  assert.equal(ed.state().dirty, true);
+  assert.notEqual(ed.state().notice, 'Home saved');
+  ed.undo();
+  assert.deepEqual(room(world.home).style, walls);
+  assert.equal(ed.state().dirty, false);
+  ed.redo();
+  assert.deepEqual(room(world.home).style, both);
+  assert.equal(ed.state().dirty, true);
+  assert.equal(await ed.save(), true);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(room(client.home).style, both);
+  assert.equal(ed.active || world.editing, false);
+  assert.equal(ed.state().notice, 'Home saved');
+});
+
+test('editor: undo during save is private even when it returns to the initial home', async () => {
+  const { ed, world, sent, reply, saving } = heldSave();
+  ed.undo();
+  reply.resolve(sent[0]);
+  assert.equal(await saving, false);
+  assert.equal(room(world.home).style.walls, 'plaster');
+  assert.equal(ed.state().dirty, true);
+  ed.redo();
+  assert.equal(room(world.home).style.walls, 'brick');
+  assert.equal(ed.state().dirty, false);
+});
+
+test('editor: undoing a later edit before the reply leaves redo available', async () => {
+  const { ed, world, sent, reply, saving } = heldSave();
+  ed.setStyle({ floor: 'stone-tiles' });
+  ed.undo();
+  reply.resolve(sent[0]);
+  assert.equal(await saving, false);
+  assert.equal(ed.state().dirty, false);
+  ed.redo();
+  assert.equal(room(world.home).style.floor, 'stone-tiles');
+});
+
+test('editor: a failed pending save keeps both changes and the previous undo checkpoint', async () => {
+  const { ed, world, reply, saving } = heldSave();
+  ed.setStyle({ floor: 'stone-tiles' });
+  reply.reject(new Error('Not saved'));
+  assert.equal(await saving, false);
+  assert.equal(ed.state().saving, false);
+  assert.equal(ed.state().error.message, 'Not saved');
+  assert.deepEqual(room(world.home).style, { walls: 'brick', floor: 'stone-tiles' });
+  ed.undo(); assert.equal(ed.state().dirty, true);
+  ed.undo(); assert.equal(ed.state().dirty, false);
+  ed.redo(); ed.redo();
+  assert.equal(await ed.save(), true);
+});
+
+for (const result of ['success', 'failure']) {
+  test(`editor: a discarded session's late ${result} cannot finish or change a new edit`, async () => {
+    const { ed, world, sent, reply, saving } = heldSave();
+    ed.setStyle({ floor: 'straw' });
+    ed.cancel();
+    assert.equal(ed.active, false);
+    assert.equal(ed.state().saving, false);
+    assert.equal(room(world.home).style.floor, 'oak-planks');
+    ed.start();
+    ed.setStyle({ floor: 'stone-tiles' });
+    if (result === 'success') reply.resolve(sent[0]);
+    else reply.reject(new Error('Stale failure'));
+    assert.equal(await saving, false);
+    assert.equal(ed.active && world.editing, true);
+    assert.equal(ed.state().saving, false);
+    assert.equal(ed.state().dirty, true);
+    assert.equal(ed.state().error, null);
+    assert.notEqual(ed.state().notice, 'Home saved');
+    assert.equal(room(world.home).style.floor, 'stone-tiles');
+    ed.undo(); assert.equal(room(world.home).style.floor, 'oak-planks');
+    ed.redo(); assert.equal(room(world.home).style.floor, 'stone-tiles');
+    ed.cancel();
+    assert.deepEqual(world.home, result === 'success' ? sent[0] : defaultHome());
+  });
+}
+
+test('editor: a trophy placed by the save survives later edits, undo, redo and discard', async () => {
+  const { ed, world, sent, reply, saving } = heldSave();
+  ed.setStyle({ floor: 'stone-tiles' });
+  const stored = checkHomeSet(sent[0], { earned: ['trophy-echo'] }).home;
+  reply.resolve(stored);
+  assert.equal(await saving, false);
+  assert.deepEqual(world.home.objects, stored.objects);
+  ed.undo();
+  assert.deepEqual(world.home, stored);
+  assert.equal(ed.state().dirty, false);
+  ed.undo(); assert.deepEqual(world.home.objects, stored.objects);
+  ed.redo(); ed.redo();
+  assert.deepEqual(world.home.objects, stored.objects);
+  assert.equal(room(world.home).style.floor, 'stone-tiles');
+  ed.cancel(); assert.deepEqual(world.home, stored);
+});
+
+test('editor: a later placement and a newly awarded trophy can share the next save, not the same cell', async () => {
+  const { ed, world, sent, reply, saving } = heldSave();
+  const stored = checkHomeSet(sent[0], { earned: ['trophy-echo'] }).home;
+  const trophy = stored.objects.find((o) => o.kind === 'trophy');
+  ed.beginPlace({ kind: 'furniture', ref: 'stool' });
+  assert.equal(ed.commit(pickCell(...trophy.at)), true);
+  reply.resolve(stored);
+  assert.equal(await saving, false);
+  assert.deepEqual(ed.state().selectedObject.at, trophy.at);
+  assert.notDeepEqual(objectOf(world.home, trophy.uid).at, trophy.at);
+  assert.equal(await ed.save(), true);
+  assert.equal(validateHome(sent[1], ctxOf()).ok, true);
+  assert.equal(objectOf(sent[1], trophy.uid).ref, 'trophy-echo');
 });
 
 test('editor: stand outfits and room styles are undoable steps', () => {

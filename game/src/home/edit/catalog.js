@@ -1,8 +1,9 @@
 // Edit mode catalog: what the owner can put in the room, grouped for the panel. Pure. OWNER: home-edit.
-//   catalogTabs(home, { owned, earned }) -> [{ id, name, groups: [{ id, name, items: [item] }] }]
+//   catalogTabs(home, { room, earned }) -> [{ id, name, groups: [{ id, name, items: [item] }] }]
 //   item = { kind: 'furniture' | 'stand' | 'trophy', ref, name, footprint, mount, placed, limit?, disabled: reason | '' }
 // Furniture is free and unlimited except the guestbook (one) and the home's object limit; stands are limited (LIMITS.stands);
 // trophies are one each: the catalog lists the earned ones that are not in the home (a removed trophy is put back from here).
+import { fitsRoom } from './placement.js';
 import { FURNITURE, FLOOR_STYLES, WALL_STYLES } from '../../game/furniture.js';
 import { TROPHIES } from '../../game/trophies.js';
 import { LIMITS, STAND } from '../../game/home.js';
@@ -13,12 +14,12 @@ export const CATEGORIES = Object.freeze([
 ]);
 export const categoryName = (id) => CATEGORIES.find(([c]) => c === id)?.[1] ?? id;
 
-export function catalogTabs(home, { earned = [] } = {}) {
+export function catalogTabs(home, { earned = [], room = home.spaces[0] } = {}) {
   const full = home.objects.length >= LIMITS.objects ? `The home holds at most ${LIMITS.objects} objects` : '';
   const placedRef = (kind, ref) => home.objects.filter((o) => o.kind === kind && o.ref === ref).length;
   const furniture = CATEGORIES.map(([id, name]) => ({
     id, name,
-    items: FURNITURE.filter((f) => f.category === id).map((f) => {
+    items: FURNITURE.filter((f) => f.category === id && fitsRoom(room, f)).map((f) => {
       const placed = placedRef('furniture', f.id), one = f.special === 'guestbook' && placed >= 1;
       return { kind: 'furniture', ref: f.id, name: f.name, footprint: f.footprint, mount: f.mount, placed, disabled: one ? 'Only one guestbook; move the one you have' : full };
     }),

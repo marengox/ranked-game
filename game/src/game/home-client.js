@@ -2,10 +2,11 @@
 // Tries the backend first (GET api/home/<owner>) and falls back to the same behaviour on this device (localStorage), for
 // demo and offline runs. Read docs/ranked-game-home.md (contract) and docs/ranked-game-backend.md (server).
 //
-//   loadHome({ owner, me, preview, fetch, storage, game, earned, timeoutMs, watch, pollMs }) -> Promise<Home>
+//   loadHome({ owner, me, preview, fetch, storage, game, earned, timeoutMs, watch, pollMs, strict }) -> Promise<Home>
 //     owner: the player whose home it is; me: the player looking (null for a visitor who is not a player)
 //     game: the loaded game (inventory.js), optional: gives the offline fallback the owner's items and trophies
 //     earned: the owner's earned trophy ids, optional (default: trophiesOf(game.inventory[owner]))
+//     strict: require a server home on entry, not a local substitute (shared play)
 //     watch: refresh on focus and every pollMs while visible (default off: call refresh() yourself)
 //   Home = {
 //     source: 'server' | 'local', owner, me,
@@ -14,11 +15,11 @@
 //         // home: the document (home.js); version: the home's version, 0 until first saved (the baseVersion of a save);
 //         // guestbook: [{ id, by, text, at }] newest first (id: pass an entry to removeEntry); earned: trophy ids the owner
 //         // has earned (the edit catalog's trophies: placeable again after being put away)
-//     save(home) -> Promise<{ home, version }>        // the owner's whole document; the home it resolves with is the
-//                                                     // stored one (earned trophies not yet placed are added)
+//     save(home, { baseVersion }?) -> Promise<{ home, version }>  // the stored copy (including new trophies).
+//       Pass the revision the document was edited against. Defaults to the client's current version.
 //     sign(text) -> Promise<entry>                    // a visitor signs: trimmed, 1..280 characters, 3 a day per host
 //     removeEntry(entryOrId) -> Promise<void>         // the owner deletes an entry from their guestbook
-//     refresh() -> Promise<boolean>                   // fetch again (If-None-Match); true when something changed
+//     refresh({strict, minVersion}?) -> Promise<boolean> // conditional read; strict rejects failures or a missed game version
 //     on('change', fn) -> off()                       // fn({ kind: 'home' | 'guestbook', home, version, guestbook })
 //     stop()                                          // stop watching
 //   }
@@ -36,6 +37,7 @@
 //                               counts signatures, so deleting an entry does not give them back)
 // It runs the same shared code as the server: checkHomeSet (sanitize, validate, settle trophies) and the same limits.
 import { defaultHome, sanitizeHome, settleHome, checkHomeSet, describeHomeErrors, normalizeGuestbookText, GUESTBOOK } from './home.js';
+import { estateStage } from './estate.js';
 import { isPlayer } from './world.js';
 import { trophiesOf } from './trophies.js';
 import { STORAGE_PREFIX, browserStorage, readJson, writeJson, newKey, withTimeout, headerOf } from './inventory.js';
@@ -49,13 +51,19 @@ const CODES = { stale: 'conflict', bad_home: 'invalid', not_yours: 'not_yours', 
 const validHomeData = (d) => d && typeof d === 'object' && d.home && typeof d.home === 'object' && Number.isInteger(d.version) && Array.isArray(d.guestbook);
 const sameBook = (a, b) => a.length === b.length && a.every((e, i) => e.id === b[i].id);
 
+// Project published geometry for the offline street without opening every
+// guestbook, settling new trophies or inspecting private editor drafts.
+const storageKey = (owner, preview, name) => STORAGE_PREFIX + (preview ? 'demo' : 'live') + ':' + name + ':' + owner;
+export function savedHomeStage(owner, { preview, storage = browserStorage() }) {
+  return estateStage(readJson(storage, storageKey(owner, preview, 'home'))?.home);
+}
+
 export async function loadHome({
   owner, me = null, preview = false, fetch = globalThis.fetch, storage = browserStorage(), game = null, earned = null,
-  timeoutMs = 4000, watch = false, pollMs = 30_000,
+  timeoutMs = 4000, watch = false, pollMs = 30_000, strict = false,
 } = {}) {
   if (!isPlayer(owner)) throw homeError('There is no home for "' + owner + '"', 'failed');
-  const scope = preview ? 'demo' : 'live';
-  const key = (name) => STORAGE_PREFIX + scope + ':' + name + ':' + owner;
+  const key = (name) => storageKey(owner, preview, name);
   const query = preview ? '?demo=1' : '';
   const listeners = new Set();
   const emit = (kind) => { for (const fn of listeners) { try { fn({ kind, home: state.home, version: state.version, guestbook: state.guestbook }); } catch (e) { console.error(e); } } };
@@ -75,7 +83,7 @@ export async function loadHome({
   }
   // Take the server's copy. Returns which parts changed. An answer older than what we have is ignored.
   function adopt(data, etag = null) {
-    if (Number.isFinite(data.gameVersion) && data.gameVersion < state.gameVersion) return { home: false, guestbook: false };
+    if (data.version < state.version || (Number.isFinite(data.gameVersion) && data.gameVersion < state.gameVersion)) return null;
     const homeChanged = data.version !== state.version || state.gameVersion < 0;
     const bookChanged = !sameBook(state.guestbook, data.guestbook);
     state.home = data.home; state.version = data.version;
@@ -86,7 +94,7 @@ export async function loadHome({
     if (etag) state.etag = etag;
     return { home: homeChanged, guestbook: bookChanged };
   }
-  const announce = (changed) => { if (changed.home) emit('home'); if (changed.guestbook) emit('guestbook'); };
+  const announce = (changed) => { if (changed?.home) emit('home'); if (changed?.guestbook) emit('guestbook'); };
 
   // One typed action. A network failure is retried once with the same key (the server applies a key once).
   async function act(type, payload, baseVersion = null) {
@@ -135,6 +143,7 @@ export async function loadHome({
 
   // ---- load ----
   const remote = await fetchHome();
+  if (strict && !remote.data) throw homeError('Could not load the shared home.', 'offline');
   const source = remote.data ? 'server' : 'local';
   if (remote.data) adopt(remote.data, remote.etag);
   else { settleLocal(); adoptLocal(); }
@@ -142,19 +151,23 @@ export async function loadHome({
   const canEdit = state.me !== null && state.me === owner;
   const asPlayer = () => { if (!state.me || !isPlayer(state.me)) throw homeError('Only players can change homes and guestbooks', 'not_a_player'); return state.me; };
 
-  async function save(input) {
+  async function save(input, { baseVersion = state.version } = {}) {
     if (!canEdit) throw homeError('Only ' + owner + ' can change this home', 'not_yours');
     // Server mode checks the shape here and leaves the owner's items and trophies to the server (our copy may be older).
-    const checked = checkHomeSet(input, source === 'local' ? { owned: ownedHere(), earned: earnedHere(), placed: readHome().placed } : {});
-    if (!checked.ok) throw homeError(describeHomeErrors(checked.errors), 'invalid', { errors: checked.errors });
-    if (source === 'server') {
-      settleAnswer(await act('home.set', { home: sanitizeHome(input) }, state.version));
-      return { home: state.home, version: state.version };
-    }
-    const stored = readHome();
-    if (stored.version !== state.version) {
+    const stored = source === 'local' ? readHome() : null;
+    if (stored && stored.version !== baseVersion) {
       announce(adoptLocal());
       throw homeError('Your home changed somewhere else (another tab, or a new trophy). Here is the latest; apply your edit again.', 'conflict');
+    }
+    const checked = checkHomeSet(input, stored ? {
+      previous: stored.home, owned: ownedHere(), earned: earnedHere(), placed: stored.placed,
+    } : {});
+    if (!checked.ok) throw homeError(describeHomeErrors(checked.errors), 'invalid', { errors: checked.errors });
+    if (source === 'server') {
+      const answer = settleAnswer(await act('home.set', { home: sanitizeHome(input) }, baseVersion));
+      // A refresh may already have advanced the client beyond this particular acknowledgement.
+      const stored = validHomeData(answer?.home) ? answer.home : state;
+      return { home: stored.home, version: stored.version };
     }
     const same = JSON.stringify(sanitizeHome(stored.home)) === JSON.stringify(checked.home) && checked.placed.length === stored.placed.length && checked.placed.every((id) => stored.placed.includes(id));
     if (!same) writeJson(storage, key('home'), { home: checked.home, version: stored.version + 1, placed: checked.placed });
@@ -192,20 +205,33 @@ export async function loadHome({
     announce(adoptLocal());
   }
 
+  // Share the read, not its failure policy. A foreground refresh can join a
+  // best-effort editor read, but must not acknowledge a newer invalidation.
   let refreshing = null;
-  function refresh() {
-    if (refreshing) return refreshing;
-    const run = (async () => {
-      if (source === 'local') { settleLocal(); const changed = adoptLocal(); announce(changed); return changed.home || changed.guestbook; }
-      const next = await fetchHome(state.etag);
-      if (!next.data) return false;
-      const changed = adopt(next.data, next.etag);
+  async function readLatest() {
+    if (source === 'local') {
+      settleLocal();
+      const changed = adoptLocal();
       announce(changed);
       return changed.home || changed.guestbook;
-    })().finally(() => { refreshing = null; });
-    refreshing = run;
-    return run;
+    }
+    const next = await fetchHome(state.etag);
+    if (next.notModified) return false;
+    if (!next.data) return null;
+    const changed = adopt(next.data, next.etag);
+    if (!changed) return null;
+    announce(changed);
+    return changed.home || changed.guestbook;
   }
+  async function refresh({ strict = false, minVersion = 0 } = {}) {
+    refreshing ??= readLatest().finally(() => { refreshing = null; });
+    const changed = await refreshing;
+    if (strict && (changed === null || state.gameVersion < Number(minVersion))) {
+      throw homeError('Could not refresh the shared home.', 'offline');
+    }
+    return changed ?? false;
+  }
+
 
   const stops = [];
   if (watch && typeof document !== 'undefined' && typeof globalThis.addEventListener === 'function') {
