@@ -2,7 +2,7 @@
 // (appearances), their home and its guestbook, kept in
 // Postgres (or in memory for demo data) and changed only through the action pipeline (actions.js).
 //
-//   createGame({ db, board, launchWeek, now, log, registry, freshMs }) -> {
+//   createGame({ db, board, launchWeek, now, log, registry, freshMs, onHomeChanged }) -> {
 //     state(me)          -> { launchWeek, version, me, inventory, loadouts, appearances, portraits, locations, seen }   (what GET api/game answers)
 //     portrait(player)   -> { look, sha, png: Buffer, version } | null   (what GET api/portraits/<player>.png serves)
 //     home(owner, me)    -> { home, version, guestbook, earned, me, gameVersion }   (what GET api/home/<owner> answers)
@@ -75,7 +75,7 @@ export function gameState({ launchWeek, version, me = null, grants, choices, see
   return { launchWeek, version, me, inventory, loadouts, appearances: looks, portraits: shots, locations: places, seen: me ? seen.filter((i) => itemById(i)) : [] };
 }
 
-export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () => new Date(), log = () => {}, registry = ACTIONS, freshMs = 5 * 60_000, seed = null, playerIds = () => PLAYERS.map((p) => p.id) }) {
+export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () => new Date(), log = () => {}, registry = ACTIONS, freshMs = 5 * 60_000, seed = null, playerIds = () => PLAYERS.map((p) => p.id), onHomeChanged }) {
   // launchWeek: a date, or a function returning the current one (it follows the game.launchWeek setting).
   const launchWeekNow = typeof launchWeek === 'function' ? launchWeek : () => launchWeek;
   const playerSet = { has: (id) => playerIds().includes(id) };
@@ -84,7 +84,15 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
   const serial = (work) => { const run = queue.then(work, work); queue = run.catch(() => {}); return run; };
   let lastPass = -Infinity, passing = null, readable = null;
   // seed(act): optional first writes (the demo game's locations), done before the first read, through the same action pipeline.
-  const run = (actor, request) => runAction(db, registry, { ...request, actor }, { now: now(), players: playerSet });
+  const run = async (actor, request) => {
+    const result = await runAction(db, registry, { ...request, actor }, { now: now(), players: playerSet });
+    // The transaction has committed. A retry can return an older event, not a new layout.
+    const { event, duplicate } = result;
+    if (!duplicate && (event?.type === 'home.set' || event?.type === 'home.trophies')) {
+      onHomeChanged?.(event.player, { home: event.payload.home, version: event.version });
+    }
+    return result;
+  };
   const act = (actor, request) => serial(() => run(actor, request));
   const seeded = seed ? serial(() => seed(run)).catch((error) => log('ranked_game_seed_failed', { error: error.message })) : null;
 
@@ -96,7 +104,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
       .sort((a, b) => a.week.localeCompare(b.week) || a.player.localeCompare(b.player) || catalogIndex.get(a.item) - catalogIndex.get(b.item));
     let granted = 0;
     for (const g of todo) {
-      const result = await runAction(db, registry, { actor: SYSTEM, type: 'grant', key: `grant:${g.player}:${g.item}`, payload: { ...g, launchWeek: launchWeekNow() } }, { now: now(), players: playerSet });
+      const result = await run(SYSTEM, { type: 'grant', key: `grant:${g.player}:${g.item}`, payload: { ...g, launchWeek: launchWeekNow() } });
       if (result.event && !result.duplicate) granted += 1;
     }
     await trophyPass(playerIds(), grants.concat(todo));
@@ -119,7 +127,7 @@ export function createGame({ db, board, launchWeek = GAME_LAUNCH_WEEK, now = () 
       const state = homes.get(player);
       const ever = new Set([...(state?.placed ?? []), ...(state?.home.objects ?? []).filter((o) => o.kind === 'trophy').map((o) => o.ref)]);
       for (const trophy of earned.filter((id) => !ever.has(id))) {
-        const result = await runAction(db, registry, { actor: SYSTEM, type: 'home.trophies', key: `trophy:${player}:${trophy}`, payload: { player, trophy } }, { now: now(), players: playerSet });
+        const result = await run(SYSTEM, { type: 'home.trophies', key: `trophy:${player}:${trophy}`, payload: { player, trophy } });
         if (result.event && !result.duplicate) placed += 1;
       }
     }
