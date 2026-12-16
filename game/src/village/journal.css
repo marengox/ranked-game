@@ -1,0 +1,70 @@
+/* The Village supplies the seasonal frame. Inside: a folded chart or a
+   column of illustrated leaves. Keep the tabs outside the scroll area. */
+.vj-book {
+  width:100%; min-width:0; margin:auto; color:var(--ink);
+  font:500 clamp(16px,2.1vh,19px)/1.25 var(--f-body); text-align:left;
+}
+.vj-tabs,.vj-row,.vj-key {
+  display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+}
+.vj-tabs { padding:3px 3px 9px; border-bottom:2px solid var(--rule) }
+.vj-book .vj-action {
+  justify-content:center; min-width:0; padding:6px 10px;
+  font:var(--fs-sm)/1.35 var(--f-head); color:var(--ink);
+}
+.vj-tabs .vj-action { flex:1 0 auto; min-height:38px }
+.vj-page,.vj-list { display:flex; flex-direction:column; gap:8px }
+.vj-page { max-height:min(64vh,650px); padding:10px 5px 5px }
+.vj-page>* { flex-shrink:0 }
+.vj-row .vj-caption,.vj-owner { flex:1; overflow-wrap:anywhere }
+.vj-caption { font-size:clamp(15px,2vh,18px); color:var(--ink2) }
+.vj-list .vj-row { padding:4px 0; border-bottom:1px solid var(--rule) }
+.vj-select {
+  min-height:38px; min-width:0; padding:5px 10px; border:2px solid var(--rule);
+  border-radius:0; background:var(--panel-solid); color:var(--ink); font:inherit;
+}
+.vj-row .vj-select { flex:1 }
+.vj-select:focus-visible,.vj-chart:focus-visible { outline:2px solid var(--accent); outline-offset:1px }
+.vj-chart {
+  width:min(100%,76vh); height:auto; aspect-ratio:360/192; margin:0 auto; display:block;
+  image-rendering:pixelated; box-shadow:0 0 0 2px var(--rule); touch-action:none; cursor:grab;
+}
+.vj-chart:active { cursor:grabbing }
+.vj-key { justify-content:center; column-gap:14px; font-size:15px }
+.vj-key>span:not(.vj-caption)::before {
+  display:inline-block; content:''; width:8px; height:8px; margin:0 6px 1px 0; outline:2px solid #17273e;
+}
+.vj-player::before { background:white; transform:rotate(45deg) }
+.vj-place::before { background:#92f1ed }
+.vj-site::before { background:#ffc754 }
+.vj-gate::before { background:#f88667 }
+
+.vj-card {
+  display:flex; align-items:center; gap:12px; padding:10px;
+  background:color-mix(in srgb,var(--panel-solid) 88%,var(--accent));
+  border-left:4px solid var(--rule); box-shadow:inset 0 -2px 0 #0002;
+}
+.vj-picture { width:clamp(68px,12vh,104px); height:auto; image-rendering:pixelated; box-shadow:0 0 0 2px #281d31 }
+.vj-copy { flex:1; display:grid; gap:3px }
+.vj-copy .vj-caption { color:var(--accent) }
+.vj-title { font-weight:700; font-size:1.2em; line-height:1.1 }
+.vj-guide { display:grid; gap:5px; text-align:center }
+.vj-featured { padding:18px; flex-direction:column; border:0; gap:16px }
+.vj-featured .vj-copy { max-width:32ch; text-align:center; gap:8px }
+.vj-featured .vj-picture { width:min(38vh,256px,90%); box-shadow:0 0 0 3px #281d31,0 0 0 6px #e6b573 }
+.box.vj-cue {
+  position:absolute; z-index:2; right:var(--edge); top:50%; transform:translateY(-50%);
+  max-width:32vw; padding:5px 10px; pointer-events:none; white-space:pre-line;
+  font:500 clamp(16px,2.2vh,21px)/1.3 var(--f-body); text-align:center;
+}
+.vj-cue::first-line { color:var(--accent) }
+.village:has(dialog[open],[role="dialog"]:not([hidden])) .vj-cue { display:none }
+
+@media (max-width:540px) {
+  .vj-book .vj-action { padding:6px; font-size:8px }
+  .vj-row .vj-caption { flex-basis:100% }
+  .vj-card { gap:8px; padding:8px; flex-wrap:wrap }
+  .vj-card:not(.vj-featured) .vj-picture { width:52px }
+  .vj-guide { display:flex; align-items:center; flex-basis:100%; justify-content:flex-end }
+  .vj-tabs { gap:3px }
+}
