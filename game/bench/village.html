@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-art="meadow" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Village · local replay</title>
+  <link rel="icon" href="data:,">
+  <style>
+    /* Scale only the page preview. The renderer sees a constant 1600 × 900. */
+    #stage .village { width:1600px; height:900px; top:50%; left:50%; transform:translate(-50%,-50%) scale(var(--fit)) }
+    aside { position:fixed; top:8px; right:8px; z-index:10; max-width:94vw; max-height:94vh; overflow:auto;
+      background:#102423ed; color:#fffbe9; font:13px/1.5 ui-monospace,monospace; padding:8px 14px; border-radius:6px }
+    aside pre { margin:0; font:inherit; white-space:pre-wrap; overflow-wrap:anywhere }
+    summary { color:#97e7c2; cursor:pointer }
+  </style>
+</head>
+<body data-status="loading">
+  <main id="stage"></main>
+  <aside>
+    <pre id="summary" role="status">Building Village…</pre>
+    <details hidden><summary>Trial JSON</summary><pre id="result"></pre></details>
+  </aside>
+  <script type="module" src="./village.js"></script>
+</body>
+</html>

@@ -4,9 +4,10 @@
 //   scene    src/scene/       three.js diorama (fed SceneState, emits 'select' / 'hover')
 //   hud      src/hud/         panels, charts, selection panels
 // Preview parameters: ?demo=1 (server demo data)  ?fixture=1 (offline fixture)  ?theme=haunted|glacier|meadow|volcano
+// ?fixture=1&world=demo (124 offline homes; change "demo" to sample another seed)
 // ?scheme=dark|light (= night / day)  ?sky=night|dawn|day|dusk  ?weather=clear|cloudy|rain|snow|fog|storm  ?intensity=0..1  ?lat=&lon= (the viewer's place)  ?select=<player id>|boss  ?boss=fight|fresh  ?raid=<boss id>  ?quiet=1 (no celebrations)
 // ?locs=london,sf,tokyo (where Ben, Cleo and Ada are; pictures)  ?celebrate=1 (replay them)  ?cards=1 (replay the event cards)  ?rules=<chapter id> (open the rule book)  ?check=1 (layout report in the page title, see scripts/check.sh)
-// Routes: #home/<player id> opens that player's home (src/home/); the stage is disposed while you are there and rebuilt on the way back.
+// Routes: #village opens the square, #village/<player id> a gate. #home/<player id> opens that player's home (src/home/); the stage is disposed while you are there and rebuilt on the way back.
 // #work/<player id>[/weeks|work|inbox] opens the in-game tools (src/hud/tools/) over whatever is showing: the stage or a home.
 import './fonts/fonts.css'; // self-hosted, before the HUD styles that use them
 import { createScene } from './scene/index.js';
@@ -27,7 +28,8 @@ import { setPortraitSource, refreshPortraits } from './hud/art.js';
 import { portraitUrl } from './scene/portrait.js';
 import { itemById } from './game/catalog.js';
 import { PLAYERS, syncPlayers } from './game/world.js';
-import { playerRoute } from './home/route.js';
+import { createNavigation } from './world/navigation.js';
+import { createWorldPlay } from './world/play.js';
 import { parseLocs } from './game/locations.js';
 
 const query = new URLSearchParams(location.search);
@@ -93,7 +95,7 @@ async function start() {
   setPortraitSource((id) => game.loadouts?.[id], (id) => game.appearances?.[id]); // HUD portraits are cropped from the composed characters in their current gear and look
 
   // The sky: the viewer's local time of day and the weather where they are (src/game/sky.js, sky-client.js). It drives the HUD scheme,
-  // the scene and an open home; there is no dark/light toggle.
+  // and the stage. Shared places get their sky from the company's offices.
   const clock = createSkyClock({ demo: data.demo, offline: data.source === 'fixture' });
   scheme.follow(clock.get());
 
@@ -130,14 +132,14 @@ async function start() {
     scene?.on('hover', (t) => { hud.hover(t); labels?.hover(t); canvas.classList.toggle('pick', Boolean(t)); });
   };
   wireScene();
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && selected) select(null); });
+  addEventListener('keydown', (e) => { if (scene && e.key === 'Escape' && selected) select(null); });
   game.on('change', () => { push(); refreshPortraits(document); });
   game.on('locations', push);
   clock.onLocation((place) => postPlace(place));
   postPlace();
   scheme.onChange(() => { push(); requestAnimationFrame(hud.redraw); });
-  // every minute and whenever the weather arrives: the HUD scheme first (a change redraws), then the scene and an open home
-  clock.onChange((sky) => { scheme.follow(sky); scene?.setSky(sky); applyHomeSky(); });
+  // every minute and whenever the weather arrives: the HUD scheme first (a change redraws), then the stage
+  clock.onChange((sky) => { scheme.follow(sky); scene?.setSky(sky); });
   let timer = 0;
   addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(() => { hud.redraw(); scene?.resize(); }, 120); });
   document.fonts?.ready.then(() => hud.redraw());
@@ -152,6 +154,7 @@ async function start() {
     const next = derive(board, deriveOpts); // derive before touching the last good board
     data.board = board;
     usePlayers(board);
+    play.village?.setPlayers(board.players);
     s = next;
     root.dataset.art = s.theme;
     hud.render(s, { game, me: data.me, demo: data.demo, googleWarning: data.googleWarning, branding });
@@ -168,20 +171,13 @@ async function start() {
     return inventory ? Promise.all([board, game.refresh?.()]).then(([fresh]) => fresh) : board;
   }
 
-  // ---- routes: #home/<player> and #work/<player>[/tab] ----
-  // The stage is disposed while a home is open (one WebGL context at a time) and rebuilt, with the same selection, on return.
-  // The tools open over the stage or over a home and never touch either; closing them goes back where you came from.
-  const homeEl = document.createElement('div');
-  homeEl.id = 'home';
-  document.body.append(homeEl);
-  let home = null, cameFromStage = false, tools = null, toolsFromApp = false, closingTools = false;
-  // An open home follows the sky too: handle.setSky(sky) (or world.setSky once the world exists).
-  function applyHomeSky() {
-    const h = home?.handle, sky = clock.get();
-    if (!h || !sky) return;
-    try { (h.setSky ?? h.world?.setSky)?.call(h.setSky ? h : h.world, sky); } catch (e) { console.warn('home sky', e); }
-  }
-  const parseHash = () => playerRoute(location.hash, data.board.players);
+  // Travel replaces the stage. Work opens over it or the current place.
+  const liveEnabled = !data.demo && data.source === 'api' && query.get('demo') !== '1';
+  const container = document.createElement('div');
+  container.id = 'home';
+  document.body.append(container);
+  const play = createWorldPlay({ container, data, game, live: liveEnabled, clock, reducedMotion, offline });
+  let tools = null;
   function leaveStage() {
     labels?.destroy(); labels = null;
     scene?.dispose(); scene = null;
@@ -197,56 +193,41 @@ async function start() {
     requestAnimationFrame(hud.redraw);
     window.__ranked.scene = scene;
   }
-  const leaveRoute = () => { if (history.length > 1 && toolsFromApp) history.back(); else if (location.hash) history.replaceState(null, '', location.pathname + location.search); };
-  async function showTools(id, tab, initial) {
-    if (tools) { tools.setPlayer(id); tools.setTab(tab ?? 'history'); return; }
-    const { openTools } = await import('./hud/tools/index.js');
-    const { createApi } = await import('./hud/tools/api.js');
-    if (tools || parseHash()?.kind !== 'work') return;
-    toolsFromApp = !initial;
-    tools = openTools({
-      board: data.board, me: data.me, demo: data.demo, player: id, tab: tab ?? 'history',
-      api: createApi({ demo: data.demo, ...(offline.fetch ? { fetchFn: offline.fetch } : {}) }), reload: reloadBoard,
-      onPlayer: (to) => history.replaceState(null, '', `#work/${to}`),
-      onClose: () => { tools = null; window.__ranked.tools = null; if (!closingTools) leaveRoute(); },
-    });
-    window.__ranked.tools = tools;
+  async function load(route, signal) {
+    if (route.kind !== 'work') return play.load(route, signal);
+    const [{ openTools }, { createApi }] = await Promise.all([import('./hud/tools/index.js'), import('./hud/tools/api.js')]);
+    return ({ back }) => {
+      tools = openTools({
+        board: data.board, me: data.me, demo: data.demo, player: route.id, tab: route.tab ?? 'history',
+        api: createApi({ demo: data.demo, ...(offline.fetch ? { fetchFn: offline.fetch } : {}) }), reload: reloadBoard,
+        onPlayer: to => history.replaceState(history.state, '', '#work/' + to),
+        onClose() { tools = null; back(); },
+      });
+      return tools;
+    };
   }
-  function hideTools() { if (!tools) return; closingTools = true; tools.close(); closingTools = false; }
-  async function route(initial = false) {
-    const r = parseHash();
-    if (r?.kind === 'work') { await showTools(r.id, r.tab, initial); return; } // the stage or the home underneath stays as it is
-    hideTools();
-    const owner = r?.kind === 'home' ? r.id : null;
-    if (home && home.owner !== owner) { home.handle.dispose(); home = null; if (!owner) returnToStage(); }
-    if (!owner || home) return;
-    if (scene || labels) { cameFromStage = !initial; leaveStage(); }
-    const { openHome } = await import('./home/index.js');
-    if (parseHash()?.id !== owner || parseHash()?.kind !== 'home' || home) return;
-    const handle = openHome({
-      container: homeEl, owner, me: data.me, game, reducedMotion, homeOptions: { preview: data.demo, ...offline },
-      onExit: () => { if (cameFromStage && history.length > 1) history.back(); else location.hash = ''; },
-    });
-    home = { owner, handle };
-    window.__ranked.home = handle;
-    applyHomeSky(); handle.ready?.then?.(applyHomeSky, () => {});
-  }
-  addEventListener('hashchange', () => route());
+  const navigation = createNavigation({
+    players: () => data.board.players, load, leaveStage, returnToStage,
+    onError: error => play.error(error, hud),
+  });
 
   root.dataset.ready = 'true';
-  window.__ranked = { scene, hud, s, game, select, reloadBoard, clock, get labels() { return labels; } };
+  window.__ranked = {
+    scene, hud, s, game, select, reloadBoard, clock, get labels() { return labels; },
+    get home() { return play.home; }, get village() { return play.village; }, get tools() { return tools; },
+  };
   if (query.get('layout') === '1') setTimeout(() => { document.title = 'LAYOUT ' + JSON.stringify(window.__ranked.scene?.layout?.() ?? null); }, 6000); // dev: the ring layout in the page title
   if (query.has('rules')) import('./hud/rules/index.js').then((m) => m.openRules({ chapter: query.get('rules') || undefined })); // dev: open the rule book (at a chapter id)
-  if (parseHash()) await route(true);
+  await navigation.start();
   if (query.has('check')) { const { runCheck } = await import('./hud/check.js'); runCheck({ select }); return; }
   if (!query.has('quiet') || query.get('cards') === '1') flashEvents(data.board, data.me, { replay: true }).catch((e) => console.warn('event cards', e));
   // Live mode is deliberately absent in demos/offline previews. The inventory's legacy watcher
   // is disabled above: this client owns all visibility/focus/retry scheduling.
-  const liveEnabled = !data.demo && data.source === 'api' && query.get('demo') !== '1';
   const live = createLiveClient({
     enabled: liveEnabled,
     onBoard: () => reloadBoard({ inventory: false }),
-    onGame: () => game.refresh({ strict: true }),
+    onGame: version => Promise.all([game.refresh({ strict: true }), play.refresh(version)]),
+    onWorld: play.refreshWorld,
     onActivity: () => tools?.update(data.board, { details: true }),
   });
   window.__ranked.live = live;

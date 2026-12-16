@@ -15,6 +15,3 @@
 .hw-name b{font-weight:400;font-size:var(--fs-sm);color:var(--pc,var(--ink));letter-spacing:.02em;white-space:nowrap}
 .hw-name small{font:var(--fs-xs)/1 var(--f-body);color:var(--ink2)}
 .hw-toast{position:absolute;left:50%;top:calc(var(--edge) + 62px);transform:translateX(-50%);font:var(--fs-md)/1.3 var(--f-body);padding:7px 14px;pointer-events:none!important}
-.hw-loading{position:absolute;inset:0;display:grid;place-items:center;font:var(--fs-md)/1 var(--f-head);color:var(--ink2);z-index:4;background:var(--page)}
-.hw-loading .box{padding:14px 20px;text-align:center;pointer-events:auto}
-.hw-loading button{font:inherit;color:var(--accent);background:none;border:0;cursor:pointer;margin-top:12px;text-decoration:underline}

@@ -1,5 +1,5 @@
-// Home owns its saved revision, renderer, characters and editor.
-import { loadHome } from '../game/home-client.js';
+// Home owns its renderer, characters and editor. The route has already loaded the
+// saved revision and joined this room; Work opens above it without leaving.
 import * as THREE from 'three';
 import { createWorld } from './world.js';
 import { createController } from './controller.js';
@@ -12,24 +12,20 @@ import { defaultHome, validateHome } from '../game/home.js';
 import { mountHomeUi } from './ui/index.js';
 import { trophyById } from '../game/trophies.js';
 
-const esc = (s) => String(s).replace(/[<>&"]/g, '');
-
 export function openHome({
-  container, owner, me = null, game = null, reducedMotion = false, homeOptions = {},
-  onExit = () => {}, onDoor = onExit, onMove = () => {}, peers = [], ownerOnline = false, sharedSeats = false, sky,
+  container, owner, me = null, game = null, reducedMotion = false, client, preview = false,
+  onExit, onDoor = onExit, onMove = () => {}, peers = [], ownerOnline = false, sharedSeats = false, sky,
 }) {
-  let client;
-  const { preview = false } = homeOptions;
   const player = PLAYERS.find((p) => p.id === owner);
   const ownerName = player?.name ?? owner;
   let disposed = false, world = null, ctl = null, hud = null, ui = null, observer = null, offs = [];
   const root = document.createElement('div');
   root.className = 'hw';
   root.dataset.owner = owner;
-  root.innerHTML = '<canvas class="hw-canvas" tabindex="-1" aria-label="A player home: click the floor to walk, a chair to sit, or stairs to climb. Press E near stairs."></canvas><div class="hw-loading" role="status">OPENING HOME</div>';
+  root.innerHTML = '<canvas class="hw-canvas" tabindex="-1" aria-label="A player home: click the floor to walk, a chair to sit, or stairs to climb. Press E near stairs."></canvas>';
   container.innerHTML = '';
   container.append(root);
-  const canvas = root.querySelector('canvas'), loading = root.querySelector('.hw-loading');
+  const canvas = root.querySelector('canvas');
   let pendingSky = sky;
   const handle = {
     world: null, dispose, ready: null,
@@ -40,16 +36,7 @@ export function openHome({
     refresh: minVersion => client.refresh({ strict: true, minVersion }),
   };
 
-  function fail(error) {
-    console.warn('home:', error);
-    if (disposed) return;
-    loading.innerHTML = `<div class="box"><div>${esc(ownerName)}'S HOME</div><p>${esc(error?.message ?? error)}</p><button type="button">Back</button></div>`;
-    loading.querySelector('button').addEventListener('click', () => onExit());
-  }
-
   async function init() {
-    client = await loadHome({ owner, me, game, ...homeOptions });
-    if (disposed) { client.stop(); return; }
     let home = client.home;
     const v = validateHome(home);
     if (!v.ok) { console.warn('home: the stored home is not valid, showing the default', v.errors); home = defaultHome(); }
@@ -212,12 +199,11 @@ export function openHome({
     ui = mountHomeUi({ container: hud.ui, world, client, game, me, owner, reducedMotion, preview });
     await world.ready;
     if (disposed) return;
-    loading.remove();
     root.dataset.ready = 'true';
     root.dispatchEvent(new CustomEvent('home-ready', { bubbles: true }));
   }
 
-  handle.ready = init().catch(fail);
+  handle.ready = init();
 
   function dispose() {
     if (disposed) return;
