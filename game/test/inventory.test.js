@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadGame, bestLoadout, sanitizeLoadout, mergeInventories, STORAGE_PREFIX } from '../src/game/inventory.js';
+import { loadGame, bestLoadout, sanitizeLoadout, mergeInventories, newKey, STORAGE_PREFIX } from '../src/game/inventory.js';
 import { computeInventory, launchWeekOf, GAME_LAUNCH_WEEK } from '../src/game/rewards.js';
 import { defaultLoadout, SLOT_IDS, itemById } from '../src/game/catalog.js';
 import { board, demoFixture, SEASON_2 } from './fixtures/boards.js';
@@ -14,6 +14,16 @@ const noServer = async () => reply(404, { error: 'not found' });
 const demo = () => demoFixture();
 const owned = (game, id) => game.inventory[id].map((g) => g.item);
 const LK = `${STORAGE_PREFIX}demo:loadout:ben`;
+
+test('without randomUUID, Web Crypto still supplies a full key for actions, Home pieces and journal events', (t) => {
+  t.mock.getter(globalThis, 'crypto', () => ({
+    getRandomValues(bytes) {
+      for (let i = 0; i < bytes.length; i++) bytes[i] = i * 17;
+      return bytes;
+    },
+  }));
+  assert.equal(newKey(), '00112233445566778899aabbccddeeff');
+});
 
 // ---- server first, local fallback ----
 test('uses the server when GET api/game answers, and asks with the preview query for demo data', async () => {
