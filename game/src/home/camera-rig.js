@@ -1,8 +1,8 @@
-// The home camera: an orbit camera that follows a point. Drag to orbit (left button in play, right or middle in edit mode),
+// Home and Village share an orbit camera that follows a point. Drag to orbit (left button in play, right or middle in edit mode),
 // the wheel zooms, Q / E turn it, all within limits. A tap (a press that did not move) is reported to the caller, so the same
-// left button can both orbit and click-to-move. OWNER: home-world worker.
+// left button can both orbit and click-to-move. Village reserves E for entering and disables keyboard orbit.
 //
-//   const rig = createCameraRig({ THREE, camera, dom, reducedMotion })
+//   const rig = createCameraRig({ THREE, camera, dom, reducedMotion, maxDistance })
 //   rig.update(dt, followPoint | null)   // call every frame; follow: Vector3-like { x, y, z }
 //   rig.onTap(fn)                        // fn({ clientX, clientY, button, shiftKey }) for a click without a drag
 //   rig.set({ azimuth, polar, distance, target }, { animate })   rig.state() -> { azimuth, polar, distance, target }
@@ -13,13 +13,14 @@
 export const LIMITS = { minDistance: 4.5, maxDistance: 22, minPolar: 0.3, maxPolar: 1.38 };
 const TAP_PX = 5;
 
-export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
+export function createCameraRig({ THREE, camera, dom, reducedMotion = false, maxDistance = LIMITS.maxDistance }) {
   const target = new THREE.Vector3(), goal = new THREE.Vector3();
   let azimuth = 0.7, polar = 0.95, distance = 12;
   let tAz = azimuth, tPolar = polar, tDist = distance;
   let anim = null;
   const controls = { orbit: [0, 1, 2], zoom: true, follow: true, keys: true };
   const taps = new Set(), keys = new Set();
+  const win = dom.ownerDocument.defaultView;
   let drag = null;
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const place = () => {
@@ -28,7 +29,7 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
   };
 
   const onDown = (e) => {
-    if (!controls.orbit.includes(e.button) && e.button !== 0) return;
+    if (e.isPrimary === false || (!controls.orbit.includes(e.button) && e.button !== 0)) return;
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, button: e.button, moved: false };
     try { dom.setPointerCapture(e.pointerId); } catch { /* synthetic events have no capture */ }
   };
@@ -45,6 +46,7 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
   };
   const onUp = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (e.type === 'pointerup') onMove(e);
     const d = drag; drag = null;
     try { dom.releasePointerCapture(e.pointerId); } catch { /* not captured */ }
     if (!d.moved && e.type === 'pointerup') taps.forEach((fn) => fn({ clientX: e.clientX, clientY: e.clientY, button: d.button, shiftKey: e.shiftKey }));
@@ -52,15 +54,16 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
   const onWheel = (e) => {
     if (!controls.zoom) return;
     e.preventDefault();
-    tDist = clamp(tDist * Math.exp(e.deltaY * 0.0012), LIMITS.minDistance, LIMITS.maxDistance);
+    tDist = clamp(tDist * Math.exp(e.deltaY * 0.0012), LIMITS.minDistance, maxDistance);
     anim = null;
     if (reducedMotion) distance = tDist;
   };
   const onKey = (e) => {
-    if (e.target?.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (e.defaultPrevented || e.repeat || e.target?.closest?.('input, textarea, select, [contenteditable]')) return;
     const k = e.key.toLowerCase();
     if (k === 'q' || k === 'e') { if (e.type === 'keydown') keys.add(k); else keys.delete(k); }
   };
+  const onBlur = () => { drag = null; keys.clear(); };
   const noMenu = (e) => e.preventDefault();
   dom.addEventListener('pointerdown', onDown);
   dom.addEventListener('pointermove', onMove);
@@ -68,8 +71,10 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
   dom.addEventListener('pointercancel', onUp);
   dom.addEventListener('wheel', onWheel, { passive: false });
   dom.addEventListener('contextmenu', noMenu);
-  addEventListener('keydown', onKey);
-  addEventListener('keyup', onKey);
+  dom.addEventListener('lostpointercapture', onUp);
+  win.addEventListener('keydown', onKey);
+  win.addEventListener('keyup', onKey);
+  win.addEventListener('blur', onBlur);
 
   const rig = {
     controls,
@@ -79,7 +84,7 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
     // Move to a view; with animate the camera glides there (unless reduced motion).
     set({ azimuth: a, polar: p, distance: d, target: t } = {}, { animate = false } = {}) {
       if (t) goal.set(t.x, t.y, t.z);
-      if (a !== undefined) tAz = a; if (p !== undefined) tPolar = clamp(p, LIMITS.minPolar, LIMITS.maxPolar); if (d !== undefined) tDist = clamp(d, LIMITS.minDistance, LIMITS.maxDistance);
+      if (a !== undefined) tAz = a; if (p !== undefined) tPolar = clamp(p, LIMITS.minPolar, LIMITS.maxPolar); if (d !== undefined) tDist = clamp(d, LIMITS.minDistance, maxDistance);
       if (!animate || reducedMotion) { azimuth = tAz; polar = tPolar; distance = tDist; if (t) target.copy(goal); place(); }
     },
     snap(point) { target.set(point.x, point.y, point.z); goal.copy(target); azimuth = tAz; polar = tPolar; distance = tDist; place(); },
@@ -97,13 +102,15 @@ export function createCameraRig({ THREE, camera, dom, reducedMotion = false }) {
     // The distance at which a box of this size (width, depth, height) fits the view.
     fit(w, d, h, aspect) {
       const r = Math.hypot(w, d) / 2 + 0.6, vfov = THREE.MathUtils.degToRad(camera.fov) / 2, hfov = Math.atan(Math.tan(vfov) * aspect);
-      return clamp(Math.max(r / Math.sin(Math.min(vfov, hfov)) * 0.74, h * 2), LIMITS.minDistance, LIMITS.maxDistance);
+      return clamp(Math.max(r / Math.sin(Math.min(vfov, hfov)) * 0.74, h * 2), LIMITS.minDistance, maxDistance);
     },
     dispose() {
       dom.removeEventListener('pointerdown', onDown); dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('pointerup', onUp); dom.removeEventListener('pointercancel', onUp);
       dom.removeEventListener('wheel', onWheel); dom.removeEventListener('contextmenu', noMenu);
-      removeEventListener('keydown', onKey); removeEventListener('keyup', onKey);
+      dom.removeEventListener('lostpointercapture', onUp);
+      win.removeEventListener('keydown', onKey); win.removeEventListener('keyup', onKey);
+      win.removeEventListener('blur', onBlur);
       taps.clear();
     },
   };
