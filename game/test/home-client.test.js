@@ -198,6 +198,43 @@ test('server mode: a network failure is retried once with the same key, then an 
   assert.equal((await home.save(h)).version, 3, 'one retry is enough');
 });
 
+test('a shared visit never substitutes device storage, and failed invalidations remain retryable', async () => {
+  const storage = memory();
+  const options = { owner: 'cleo', me: 'ben', storage, strict: true };
+  await assert.rejects(loadHome({ ...options, fetch: offline }), rejects('offline'));
+  const copy = (version, gameVersion) => ({ home: defaultHome(), version, guestbook: [], gameVersion });
+  const replies = [json(200, copy(2, 5)), json(503), json(304), json(200, copy(1, 6)), json(200, copy(3, 7))];
+  replies.at(-1).json = async () => {
+    const next = copy(3, 7);
+    next.home.spaces[0].style.floor = 'stone-tiles';
+    return next;
+  };
+  const client = await loadHome({ ...options, fetch: async () => replies.shift() });
+  const events = [];
+  client.on('change', e => events.push(e.version));
+  const casual = client.refresh();
+  await assert.rejects(client.refresh({ strict: true }), rejects('offline'));
+  assert.equal(await casual, false, 'a coalesced manual refresh is best effort');
+  assert.equal(await client.refresh({ strict: true }), false, '304 is a successful read');
+  await assert.rejects(client.refresh({ strict: true, minVersion: '6' }), rejects('offline'));
+  assert.equal(client.version, 2, 'a stale room cannot replace a newer one');
+  assert.equal(await client.refresh({ strict: true, minVersion: '6' }), true);
+  assert.equal(client.home.spaces[0].style.floor, 'stone-tiles');
+  assert.deepEqual(events, [3]);
+});
+
+test('a coalesced read older than a pending game notification cannot acknowledge it', async () => {
+  const reply = (version, gameVersion) => json(200, { home: defaultHome(), version, guestbook: [], gameVersion });
+  const replies = [reply(0, 0), reply(1, 1), reply(2, 2)];
+  const visit = await loadHome({ owner: 'ada', me: 'ben', storage: memory(), fetch: async () => replies.shift() });
+  const first = visit.refresh();
+  await assert.rejects(visit.refresh({ strict: true, minVersion: '2' }), rejects('offline'));
+  assert.equal(await first, true);
+  assert.equal(await visit.refresh({ strict: true, minVersion: '2' }), true);
+  assert.equal(visit.version, 2);
+});
+
+
 // ---- end to end ----
 async function serve(t) {
   const server = http.createServer(ranked.createHandler({ store: null, env: {}, log: () => {}, prefix: '/ranked' }));

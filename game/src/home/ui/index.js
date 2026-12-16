@@ -2,15 +2,15 @@
 // outfit dialog and the guestbook panel. home-world calls mountHomeUi after the world exists (docs/ranked-game-home.md "Home API").
 // OWNER: home-edit.
 //
-//   mountHomeUi({ container, world, client, game, me, owner, reducedMotion }) -> { openGuestbook(), closeGuestbook(), openStand(uid), openTrophy(uid), startEdit(), stopEdit(), dispose() }
+//   mountHomeUi({ container, world, client, game, me, owner, reducedMotion, preview }) -> { openGuestbook(), closeGuestbook(), openStand(uid), openTrophy(uid), startEdit(), stopEdit(), canLeave(signal), dispose() }
 //     openStand / openTrophy: what a click on a stand or a trophy does (the controller walks up first). The owner gets the outfit dialog (saved
 //     through client.save) and the trophy card with swap and put away; a visitor gets the outfit and the trophy's story, read-only.
 //     container: the overlay element of the home (pointer-events:none; the widgets here take the pointer themselves)
 //     world:  { canvas, home, setHome(home), pick(x, y), setGhost(g|null), setEditMode(bool), setSelected(uid|null) }   (src/home/README.md)
-//     client: the loadHome() result of src/game/home-client.js: { home, guestbook, canEdit, save(home), sign(text), removeEntry?(entry),
+//     client: the loadHome() result of src/game/home-client.js: { home, guestbook, canEdit, save(home, { baseVersion }), sign(text), removeEntry?(entry),
 //             on('change', fn), refresh(), earned } (src/game/home-client.js). save() rejects with .code 'conflict' (the client then holds
-//             the latest copy; Save again keeps the edit) or 'invalid' with .errors [{ path, message }]; other codes show their message.
-//     game:   the loadGame() result: .inventory (entries { item, week, reason }) decides which items a stand may wear and which
+//             the latest copy; the editor merges or requests a choice) or 'invalid' with .errors [{ path, message }].
+//     game:   the loadGame() result: .inventory (entries { item, week, reason }) decides which building plans are unlocked, which items a stand may wear and which
 //             trophies are earned.
 //     me, owner: player ids; the Edit button shows when me === owner and client.canEdit; visitors get the signing form.
 // No extensions to the documented contracts. home-world: game.inventory is read as { [playerId]: entries } (an array also works).
@@ -21,16 +21,16 @@ import { ownedSet } from '../../hud/equipment/model.js';
 import { trophiesOf } from '../../game/trophies.js';
 import { createEditor } from '../edit/editor.js';
 import { loadoutOf, objectOf } from '../edit/placement.js';
-import { describeSaveError } from '../edit/editor.js';
 import { earnedLine, trophyCard, swapChoices, withOutfit, withTrophy, withoutTrophy } from '../edit/cards.js';
 import { createEditView } from './edit-view.js';
+import { askHomeLeave } from './leave-dialog.js';
 import { createGuestbook } from './guestbook.js';
 import { openStandDialog } from './stand-dialog.js';
 import { openStandCard } from './stand-card.js';
 import { openTrophyCard } from './trophy-card.js';
 import { PLAYERS } from '../../game/world.js';
 
-export function mountHomeUi({ container, world, client, game, me = null, owner, reducedMotion = false }) {
+export function mountHomeUi({ container, world, client, game, me = null, owner, reducedMotion = false, preview = false }) {
   const root = document.createElement('div');
   root.className = 'hm hw-ui-home';
   container.appendChild(root);
@@ -43,7 +43,10 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
   const space = (world.home?.spaces?.find((s) => s.kind === 'room') ?? world.home?.spaces?.[0])?.id ?? 'main';
 
   const book = createGuestbook({ container: root, client, owner, me });
-  const editor = createEditor({ world, client, space, getContext, getHome: () => client?.home ?? world.home });
+  const editor = createEditor({
+    world, client, space, getContext, drafts: canEdit && { owner, me, preview },
+    askLeave: (options) => askHomeLeave(root, options),
+  });
 
   // ---- the buttons of the home ----
   const home = document.createElement('div');
@@ -55,7 +58,7 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
     const n = client?.guestbook?.length ?? 0;
     const visitor = me && me !== owner;
     const book$ = visitor ? 'Read the guestbook and sign it' : 'Read the guestbook';
-    home.innerHTML = `<button type="button" class="ib hm-ib" data-act="book" aria-pressed="${book.isOpen}" title="${book$}" aria-label="${book$}${n ? `, ${n} entr${n === 1 ? 'y' : 'ies'}` : ''}">${uiIcon('guestbook')}<span>${visitor ? 'SIGN' : 'GUESTBOOK'}</span>${n ? `<i class="ib-n">${n}</i>` : ''}</button>${canEdit ? `<button type="button" class="ib hm-ib" data-act="edit" title="Edit home: place, move and remove furniture, trophies and armor stands" aria-label="Edit home: place, move and remove furniture, trophies and armor stands">${uiIcon('edit')}<span>EDIT HOME</span></button>` : ''}`;
+    home.innerHTML = `<button type="button" class="ib hm-ib" data-act="book" aria-pressed="${book.isOpen}" title="${book$}" aria-label="${book$}${n ? `, ${n} entr${n === 1 ? 'y' : 'ies'}` : ''}">${uiIcon('guestbook')}<span>${visitor ? 'SIGN' : 'GUESTBOOK'}</span>${n ? `<i class="ib-n">${n}</i>` : ''}</button>${canEdit ? `<button type="button" class="ib hm-ib" data-act="edit" title="Edit home: build and decorate rooms" aria-label="Edit home: build and decorate rooms">${uiIcon('edit')}<span>EDIT HOME</span></button>` : ''}`;
   }
   home.addEventListener('click', (e) => {
     const b = e.target.closest('button');
@@ -71,13 +74,15 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
   root.appendChild(toast);
   let toastTimer = 0;
   const offEditor = editor.on('change', () => {
-    const s = editor.state();
+    const s = editor.state(), wasEditing = home.hidden;
+    root.inert = s.locked;
     home.hidden = s.active;
-    if (!s.active && s.notice === 'Home saved') { toast.textContent = 'Home saved'; toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 2600); }
+    if (s.active) toast.hidden = true;
+    else if (wasEditing && s.notice === 'Home saved') { toast.textContent = 'Home saved'; toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 2600); }
   });
 
   // ---- the armor stand dialog ----
-  function openStand(uid, opener) {
+  function dressStand(uid, opener) {
     const s = editor.state(), o = s.home && objectOf(s.home, uid);
     if (!o || o.kind !== 'stand') return;
     openStandDialog({
@@ -90,36 +95,25 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
   let modal = null;
   const closeModal = () => { const m = modal; modal = null; m?.close(); };
   const flash = (text) => { toast.textContent = text; toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.hidden = true; }, 2600); };
-  // The owner's change as one save of the whole home. A conflict means the client already holds the latest copy: the same change is applied to it once more.
-  async function saveHome(change) {
-    const attempt = async () => { const next = change(client.home ?? world.home); const res = await client.save(next); world.setHome(res?.home ?? next); };
-    try { await attempt(); }
-    catch (err) {
-      let last = err;
-      if (err?.code === 'conflict' || err?.status === 409) { try { await attempt(); return; } catch (again) { last = again; } }
-      const d = describeSaveError(last, client.home ?? world.home);
-      throw new Error([d.message, ...d.details].join(' '));
-    }
-  }
   const grantOf = (id) => { const g = earnedLine(entries(), id); return g.owned ? [g.reason, g.when].filter(Boolean).join(', ') : ''; };
   const homeNow = () => client?.home ?? world.home;
   function openStand(uid) {
-    const o = !editor.active && objectOf(homeNow(), uid);
+    const o = !editor.locked && !editor.active && objectOf(homeNow(), uid);
     if (!o || o.kind !== 'stand') return;
     closeModal(); book.close();
-    const opener = document.activeElement;
+    const opener = document.activeElement, saveHome = canEdit && editor.openCard();
     const onClose = () => { modal = null; };
     modal = canEdit
       ? openStandDialog({ container: root, loadout: loadoutOf(o), owned: getContext().owned, reducedMotion, opener, grantOf, onSave: (loadout) => saveHome((h) => withOutfit(h, uid, loadout)), onDone: () => { onClose(); flash('Outfit saved'); }, onCancel: onClose })
       : openStandCard({ container: root, loadout: loadoutOf(o), entries: entries(), ownerName, reducedMotion, opener, onClose });
   }
   function openTrophy(uid) {
-    const o = !editor.active && objectOf(homeNow(), uid);
+    const o = !editor.locked && !editor.active && objectOf(homeNow(), uid);
     if (!o || o.kind !== 'trophy') return;
     const card = trophyCard(o.ref, { entries: entries(), owner });
     if (!card) return;
     closeModal(); book.close();
-    const earned = [...(getContext().trophies ?? [])];
+    const earned = [...(getContext().trophies ?? [])], saveHome = canEdit && editor.openCard();
     modal = openTrophyCard({
       container: root, card, canEdit, opener: document.activeElement,
       choices: canEdit ? swapChoices(homeNow(), uid, earned).map((t) => ({ id: t.id, name: t.name })) : [],
@@ -128,24 +122,32 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
       onClose: () => { modal = null; },
     });
   }
-  const view = canEdit ? createEditView({ container: root, world, editor, getContext, openStand, onLeave: () => { home.hidden = false; drawHome(); } }) : null;
+  const view = canEdit ? createEditView({ container: root, world, editor, getContext, openStand: dressStand, onLeave: () => { home.hidden = false; drawHome(); } }) : null;
+
+  // Rank grants can arrive while this tab has a private draft open.
+  const offInventory = canEdit && game?.on?.('change', ({ player }) => {
+    if (player === owner && editor.active) view.redraw();
+  });
 
   const onKey = (e) => { if (e.key === 'Escape' && book.isOpen && !document.querySelector('.hm-modal') && !editor.active) book.close(); };
   window.addEventListener('keydown', onKey);
   drawHome();
+  if (canEdit) editor.resume();
 
   let starting = false;
   const api = {
     openGuestbook() { book.open(); },
     closeGuestbook() { book.close(); },
     openStand, openTrophy,
-    get modalOpen() { return !!modal; },
+    get modalOpen() { return !!modal || !!root.querySelector('.hm-leave'); },
+    canLeave: editor.canLeave,
     // Fetches the latest copy first (fewer conflicts), then enters edit mode. Resolves to true when edit mode started.
     async startEdit() {
-      if (!canEdit || editor.active || starting) return false;
+      if (!canEdit || editor.locked || editor.active || starting) return false;
       starting = true; book.close();
       try { await client.refresh?.(); } catch { /* offline: edit the copy we have */ }
       starting = false;
+      if (editor.locked) return false;
       if (editor.active) return true;
       editor.start();
       return true;
@@ -155,8 +157,7 @@ export function mountHomeUi({ container, world, client, game, me = null, owner, 
     state: () => editor.state(), // for tests and the dev page
     dispose() {
       window.removeEventListener('keydown', onKey); clearTimeout(toastTimer); closeModal();
-      if (editor.active) editor.cancel();
-      offBook(); offClient?.(); offEditor(); view?.dispose(); book.dispose(); root.remove();
+      offBook(); offClient?.(); if (offInventory) offInventory(); offEditor(); view?.dispose(); editor.dispose(); book.dispose(); root.remove();
     },
   };
   return api;

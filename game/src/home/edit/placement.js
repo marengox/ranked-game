@@ -27,6 +27,7 @@ export function defOf(obj) {
   if (obj.kind === 'trophy') { const t = trophyById(obj.ref); return t ? { name: t.name, mount: 'floor', footprint: [1, 1], special: null, againstWall: false } : null; }
   return null;
 }
+export const fitsRoom = (room, def) => room.kind === 'room' || !(def?.mount === 'wall' || def?.againstWall);
 export const nameOf = (obj) => defOf(obj)?.name ?? obj.ref;
 export const isWall = (obj) => mountOf(obj) === 'wall';
 // The size a spec covers: [w, d] on the floor after rotation, [w, h] on a wall.
@@ -101,7 +102,9 @@ export function snapWall(home, spec, pick, { y: wallY = 1 } = {}) {
 // snapToPick(home, spec, pick, { wallY }) -> the spec moved to where the pointer is, or null when the pointer is nowhere useful.
 export function snapToPick(home, spec, pick, opts = {}) {
   if (!pick) return null;
-  return isWall(spec) ? snapWall(home, spec, pick, opts) : snapFloor(home, spec, pick.cell);
+  // In a cutaway a wall can obscure the next room's floor.
+  if (isWall(spec)) return snapWall(home, { ...spec, space: pick.wallSpace ?? pick.space ?? spec.space }, pick, opts);
+  return snapFloor(home, { ...spec, space: pick.space ?? spec.space }, pick.cell);
 }
 
 // ---- rotation ----
@@ -166,6 +169,7 @@ export function evaluate(home, candidate, ctx = {}) {
   const mine = res.errors.filter((e) => e.path === `objects[${idx}]` || e.path === 'objects');
   if (mine.length) return { ok: false, reason: sentence(mine[0].message, home) };
   const room = spaceOf(next, cand.space), def = defOf(cand);
+  if (room && !fitsRoom(room, def)) return { ok: false, reason: 'Choose an indoor room for this piece' };
   if (room && mountOf(cand) === 'floor') {
     if (def?.againstWall && !touchesWallBack(room, cand)) return { ok: false, reason: `${def.name} stands against a wall` };
     const doors = doorCells(room);
@@ -187,7 +191,7 @@ export function sentence(message, home) {
 // Used by the keyboard (a catalog entry placed without a pointer). Returns a candidate spec or null when the room is full.
 export function firstFree(home, spec, ctx = {}) {
   const room = spaceOf(home, spec.space);
-  if (!room) return null;
+  if (!room || !fitsRoom(room, defOf(spec))) return null;
   const [rw, rd] = room.size;
   if (isWall(spec)) {
     for (const wall of ['n', 'w', 'e', 's']) {

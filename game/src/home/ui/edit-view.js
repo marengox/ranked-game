@@ -7,6 +7,7 @@
 // piece selects it and dragging moves it; dragging empty floor orbits (the world's own camera). Keyboard: Enter on a card places it
 // on the first free spot; arrows nudge the selection; R rotates; Delete removes; Escape puts the piece down, then clears the
 // selection; Ctrl/Cmd+Z undo, Shift+Ctrl/Cmd+Z or Ctrl+Y redo, Ctrl/Cmd+S saves.
+import { buildMenu, roomOptions } from './build-menu.js';
 import { catalogTabs, ROOM_STYLES } from '../edit/catalog.js';
 import { nameOf, defOf, canRemove, sizeOf, isWall } from '../edit/placement.js';
 import { wornCount, previewLoadout } from '../edit/stand.js';
@@ -27,6 +28,7 @@ export function createEditView({ container, world, editor, getContext, openStand
   root.innerHTML = `
     <div class="hm-panel hm-bar" role="toolbar" aria-label="Edit home"></div>
     <aside class="hm-panel hm-dock" aria-label="Catalog">
+      <select class="hm-room-picker" aria-label="Edit room and floor"></select>
       <div class="hm-tabs" role="tablist" aria-label="Catalog sections"></div>
       <div class="hm-list hm-scroll" role="tabpanel"></div>
     </aside>
@@ -34,8 +36,10 @@ export function createEditView({ container, world, editor, getContext, openStand
     <div class="hm-panel hm-status" role="status" aria-live="polite"></div>`;
   container.appendChild(root);
   const bar = root.querySelector('.hm-bar'), tabsEl = root.querySelector('.hm-tabs'), listEl = root.querySelector('.hm-list'), insp = root.querySelector('.hm-insp'), status = root.querySelector('.hm-status');
+  const rooms = root.querySelector('.hm-room-picker');
   const ac = new AbortController(), on = { signal: ac.signal };
   let tab = 'furniture', confirmCancel = false, sig = '', press = null, catDrag = null, lastItem = null;
+  let roomKey = '', planHome = null;
   const state = () => editor.state();
 
   // ---------- toolbar ----------
@@ -51,23 +55,44 @@ export function createEditView({ container, world, editor, getContext, openStand
       <span class="state ${s.dirty ? 'dirty' : ''}">${s.saving ? 'SAVING...' : s.dirty ? 'UNSAVED CHANGES' : 'NO CHANGES'}</span>
       ${confirmCancel ? `<span class="confirm">DISCARD CHANGES? <button type="button" class="hm-btn danger" data-act="discard">DISCARD</button><button type="button" class="hm-btn" data-act="keep">KEEP EDITING</button></span>`
         : `<button type="button" class="hm-btn" data-act="cancel" title="Leave without saving">CANCEL</button>
-      <button type="button" class="hm-btn primary" data-act="save" title="Save the home (Ctrl+S)" ${s.saving || !s.dirty ? 'disabled' : ''}>SAVE</button>`}`;
+      <button type="button" class="hm-btn primary" data-act="save" title="Save the home (Ctrl+S)" ${s.saving || s.conflict || !s.dirty ? 'disabled' : ''}>SAVE</button>`}`;
   }
 
   // ---------- catalog ----------
   const footText = (it) => (it.kind === 'stand' ? `${it.placed} of ${it.limit}` : it.mount === 'wall' ? `wall ${it.footprint[0]} x ${it.footprint[1]}` : `${it.footprint[0]} x ${it.footprint[1]}`);
   const badge = (it) => (it.kind === 'furniture' && it.placed ? `<span class="hm-badge" title="${it.placed} in your home">${it.placed}</span>` : '');
   function drawDock(s) {
-    const tabs = catalogTabs(s.home, { earned: [...(getContext().trophies ?? [])] });
-    const key = JSON.stringify([tab, tabs.map((t) => t.groups.map((g) => g.items.map((i) => [i.ref, i.placed, i.disabled]))), s.tool && [s.tool.spec.kind, s.tool.spec.ref], s.home.spaces[0].style]);
-    tabsEl.innerHTML = tabs.map((t) => `<button type="button" class="hm-tab" role="tab" data-tab="${t.id}" aria-selected="${t.id === tab}" tabindex="${t.id === tab ? 0 : -1}">${esc(t.name.toUpperCase())}</button>`).join('');
-    if (key === sig) return;
+    const { spaces } = s.home, room = spaces.find((r) => r.id === s.space);
+    const layout = JSON.stringify(spaces.map((r) => [r.id, r.level, r.name]));
+    if (layout !== roomKey) {
+      roomKey = layout;
+      rooms.innerHTML = roomOptions(spaces);
+      rooms.hidden = spaces.length < 2;
+    }
+    rooms.value = s.space;
+    const tabs = catalogTabs(s.home, { room, earned: [...(getContext().trophies ?? [])] });
+    const key = tab === 'build' ? JSON.stringify([tab, s.space, s.baseVersion, !!s.conflict]) :
+      JSON.stringify([tab, tabs.map((t) => t.groups.map((g) => g.items.map((i) => [i.ref, i.placed, i.disabled]))), s.tool && [s.tool.spec.kind, s.tool.spec.ref], room.style, room.kind]);
+    if (key === sig && (tab !== 'build' || planHome === s.home)) return;
     sig = key;
-    const cur = tabs.find((t) => t.id === tab) ?? tabs[0], held = s.tool?.type === 'place' ? s.tool.spec : null;
+    if (!tabsEl.childElementCount) {
+      tabsEl.innerHTML = [...tabs, { id: 'build', name: 'Build' }].map((t) =>
+        `<button type="button" class="hm-tab" role="tab" data-tab="${t.id}">${esc(t.name.toUpperCase())}</button>`).join('');
+    }
+    for (const b of tabsEl.children) {
+      b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+      b.tabIndex = b.dataset.tab === tab ? 0 : -1;
+    }
+    if (tab === 'build') {
+      planHome = s.home;
+      listEl.innerHTML = buildMenu(s, editor.plans());
+      return;
+    }
+    const cur = tabs.find((t) => t.id === tab), held = s.tool?.type === 'place' ? s.tool.spec : null;
     const focused = document.activeElement?.dataset?.ref ? document.activeElement.dataset.kind + ':' + document.activeElement.dataset.ref : null, top = listEl.scrollTop;
     if (cur.id === 'rooms') {
-      const st = s.home.spaces[0].style;
-      listEl.innerHTML = [['floor', 'Floor', ROOM_STYLES.floor, st.floor], ['walls', 'Walls', ROOM_STYLES.walls, st.walls]].map(([k, name, list, now]) => `
+      const st = room.style;
+      listEl.innerHTML = [['floor', 'Floor', ROOM_STYLES.floor, st.floor], ['walls', 'Walls', ROOM_STYLES.walls, st.walls]].filter(([k]) => k === 'floor' || room.kind === 'room').map(([k, name, list, now]) => `
         <div class="hm-cat"><span>${name.toUpperCase()}</span></div><div class="hm-styles">${list.map((x) => `
         <button type="button" class="hm-sw" data-style="${k}" data-id="${x.id}" aria-pressed="${x.id === now}" title="${esc(x.name)}"><img alt="" src="${styleSwatchUrl(k === 'floor' ? 'floor' : 'walls', x.id)}"><span>${esc(x.name)}</span></button>`).join('')}</div>`).join('');
     } else {
@@ -111,9 +136,18 @@ export function createEditView({ container, world, editor, getContext, openStand
   // ---------- status ----------
   function drawStatus(s) {
     let cls = '', html = '';
-    if (s.error) { cls = 'bad'; html = esc(s.error.message) + (s.error.details.length ? `<ul>${s.error.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''); }
+    if (s.conflict) {
+      cls = 'hm-conflict';
+      html = `${s.error ? `<p role="alert">${esc(s.error.message)}</p>` : ''}<b>${s.conflict.plan ? 'A different plan was saved' : 'Choose which changes to keep'}</b>
+        <ul class="hm-scroll">${s.conflict.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>
+        Other changes are combined. Review your choice before saving.
+        <div>${s.conflict.plan ? '' : '<button type="button" class="hm-btn" data-act="mine">KEEP MINE</button>'}
+        <button type="button" class="hm-btn" data-act="saved">USE SAVED${s.conflict.plan ? ' PLAN' : ''}</button></div>`;
+    } else if (s.error) { cls = 'bad'; html = esc(s.error.message) + (s.error.details.length ? `<ul>${s.error.details.map((d) => `<li>${esc(d)}</li>`).join('')}</ul>` : ''); }
     else if (s.tool?.candidate && !s.tool.ok) { cls = 'bad'; html = esc(s.tool.reason); }
+    else if (s.saving && confirmCancel) html = 'The current save will continue. Only later changes will be discarded.';
     else if (s.notice) { cls = ''; html = esc(s.notice); }
+    else if (s.changedWhileSaving) html = 'Saving earlier changes. Save again to include your latest edits.';
     status.className = 'hm-panel hm-status ' + cls;
     status.innerHTML = html;
     status.hidden = !html; // the controls are in the rule book; this line is only for a notice, an error or why a spot is refused
@@ -122,7 +156,7 @@ export function createEditView({ container, world, editor, getContext, openStand
   function draw() {
     const s = state();
     root.hidden = !s.active;
-    if (!s.active) { confirmCancel = false; sig = ''; canvas.style.cursor = ''; return; }
+    if (!s.active) { confirmCancel = false; sig = ''; planHome = null; press = null; catDrag = null; canvas.style.cursor = ''; return; }
     const ae = document.activeElement, fa = ae?.dataset?.act, region = fa && (bar.contains(ae) ? bar : insp.contains(ae) ? insp : null);
     drawBar(s); drawDock(s); drawInsp(s); drawStatus(s);
     if (fa && region && !region.contains(document.activeElement)) region.querySelector(`[data-act="${fa}"]:not(:disabled)`)?.focus({ preventScroll: true });
@@ -131,23 +165,42 @@ export function createEditView({ container, world, editor, getContext, openStand
 
   // ---------- actions ----------
   const act = {
+    mine: () => editor.resolve('mine'), saved: () => editor.resolve('saved'),
     undo: () => editor.undo(), redo: () => editor.redo(), rotate: () => editor.rotate(), remove: () => editor.remove(),
-    save: async () => { if (await editor.save()) onLeave?.(true); },
-    cancel: () => { if (state().dirty) { confirmCancel = true; draw(); bar.querySelector('[data-act=keep]')?.focus(); } else { editor.cancel(); onLeave?.(false); } },
+    save: async () => { if (!confirmCancel && await editor.save()) onLeave?.(true); },
+    cancel: () => { const s = state(); if (s.dirty || s.saving) { confirmCancel = true; draw(); bar.querySelector('[data-act=keep]')?.focus(); } else { editor.cancel(); onLeave?.(false); } },
     discard: () => { confirmCancel = false; editor.cancel(); onLeave?.(false); },
     keep: () => { confirmCancel = false; draw(); bar.querySelector('[data-act=cancel]')?.focus(); },
     move: () => { const s = state(); if (s.selected) editor.beginMove(s.selected); },
     'put-down': () => editor.endTool(),
     dress: (btn) => { const s = state(); if (s.selected) openStand?.(s.selected, btn); },
   };
+  function switchTab(id) {
+    tab = id; sig = ''; listEl.scrollTop = 0;
+    editor.endTool(); draw();
+    tabsEl.querySelector('[aria-selected=true]')?.focus();
+  }
+  function selectPlaced(b) {
+    const o = state().home.objects.find((x) => x.kind === b.dataset.kind && x.ref === b.dataset.ref);
+    if (o) editor.select(o.uid);
+  }
+  rooms.addEventListener('change', () => editor.selectRoom(rooms.value));
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b || !root.contains(b)) return;
     if (b.dataset.act) { act[b.dataset.act]?.(b); return; }
-    if (b.dataset.tab) { tab = b.dataset.tab; sig = ''; editor.endTool(); draw(); tabsEl.querySelector('[aria-selected=true]')?.focus(); return; }
+    if (b.dataset.tab) return switchTab(b.dataset.tab);
+    if (b.dataset.build) {
+      if (editor.build(b.dataset.build)) {
+        listEl.scrollTop = 0;
+        tabsEl.querySelector('[data-tab=build]').focus();
+      }
+      return;
+    }
+    if (b.dataset.room) { editor.selectRoom(b.dataset.room); (rooms.hidden ? b : rooms).focus(); return; }
     if (b.dataset.style) { editor.setStyle({ [b.dataset.style]: b.dataset.id }); sig = ''; draw(); listEl.querySelector(`[data-style="${b.dataset.style}"][data-id="${b.dataset.id}"]`)?.focus(); return; }
     if (b.dataset.ref && e.detail === 0 && !b.disabled) { // keyboard activation: place on the first free spot
-      if (b.dataset.placed) { editor.placeAuto({ kind: b.dataset.kind, ref: b.dataset.ref }); }
+      if (b.dataset.placed) selectPlaced(b);
       else editor.placeAuto({ kind: b.dataset.kind, ref: b.dataset.ref });
     }
   });
@@ -155,7 +208,8 @@ export function createEditView({ container, world, editor, getContext, openStand
     const k = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (!k) return;
     const ids = [...tabsEl.querySelectorAll('[data-tab]')].map((b) => b.dataset.tab);
-    tab = ids[(ids.indexOf(tab) + k + ids.length) % ids.length]; sig = ''; e.preventDefault(); draw(); tabsEl.querySelector('[aria-selected=true]')?.focus();
+    e.preventDefault();
+    switchTab(ids[(ids.indexOf(tab) + k + ids.length) % ids.length]);
   });
 
   // ---------- pointer ----------
@@ -171,20 +225,20 @@ export function createEditView({ container, world, editor, getContext, openStand
   listEl.addEventListener('pointerdown', (e) => {
     const b = e.target.closest('.hm-card');
     if (!b || b.disabled || e.button !== 0) return;
-    if (b.dataset.placed) { /* a placed trophy: pressing selects it in the room instead */ const o = state().home.objects.find((x) => x.kind === b.dataset.kind && x.ref === b.dataset.ref); if (o) editor.select(o.uid); return; }
+    if (b.dataset.placed) return selectPlaced(b);
     lastItem = { kind: b.dataset.kind, ref: b.dataset.ref };
     editor.beginPlace(lastItem);
     catDrag = { x: e.clientX, y: e.clientY, moved: false };
   });
   window.addEventListener('pointerdown', (e) => {
-    if (!state().active || !onCanvas(e) || e.button !== 0) return;
+    if (editor.locked || !state().active || !onCanvas(e) || e.button !== 0) return;
     const s = state(), pick = world.pick(e.clientX, e.clientY);
     if (s.tool) { swallow(e); press = { x: e.clientX, y: e.clientY, mode: 'tool' }; editor.hover(pick); return; }
     if (pick?.object) { swallow(e); editor.select(pick.object); press = { x: e.clientX, y: e.clientY, mode: 'object', uid: pick.object, moved: false }; return; }
     press = { x: e.clientX, y: e.clientY, mode: 'empty' };
   }, { capture: true, signal: ac.signal });
   window.addEventListener('pointermove', (e) => {
-    if (!state().active) return;
+    if (editor.locked || !state().active) return;
     if (catDrag && Math.hypot(e.clientX - catDrag.x, e.clientY - catDrag.y) > 8) catDrag.moved = true;
     if (press?.mode === 'object' && !press.moved && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) { press.moved = true; editor.beginMove(press.uid); }
     if (onCanvas(e)) hoverAt(e);
@@ -192,7 +246,7 @@ export function createEditView({ container, world, editor, getContext, openStand
   }, on);
   window.addEventListener('pointerup', (e) => {
     const s = state();
-    if (!s.active) { press = null; catDrag = null; return; }
+    if (editor.locked || !s.active) { press = null; catDrag = null; return; }
     if (catDrag) {
       const d = catDrag; catDrag = null;
       if (d.moved) { if (onCanvas(e)) { const pick = world.pick(e.clientX, e.clientY); if (!editor.commit(pick)) editor.endTool(); } else editor.endTool(); }
@@ -205,22 +259,25 @@ export function createEditView({ container, world, editor, getContext, openStand
       const before = state().tool, ok = editor.commit(pick);
       if (ok && e.shiftKey && before?.type === 'place' && lastItem) editor.beginPlace(lastItem);
       else if (!ok && p.mode === 'object') editor.endTool();
-    } else if (p.mode === 'empty' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) editor.select(null);
+    } else if (p.mode === 'empty' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 5) {
+      if (pick?.space && pick.space !== s.space) editor.selectRoom(pick.space);
+      else editor.select(null);
+    }
   }, on);
   window.addEventListener('dblclick', (e) => {
-    if (!state().active || !onCanvas(e)) return;
+    if (editor.locked || !state().active || !onCanvas(e)) return;
     const pick = world.pick(e.clientX, e.clientY), o = pick?.object && state().home.objects.find((x) => x.uid === pick.object);
     if (o?.kind === 'stand') { editor.select(o.uid); openStand?.(o.uid, null); }
   }, on);
 
   // ---------- keyboard ----------
   window.addEventListener('keydown', (e) => {
-    if (!state().active || isTyping(e.target) || document.querySelector('.hm-modal')) return;
+    if (editor.locked || !state().active || (isTyping(e.target) && e.target !== rooms) || document.querySelector('.hm-modal')) return;
     const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? editor.redo() : editor.undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); editor.redo(); return; }
     if (mod && k === 's') { e.preventDefault(); act.save(); return; }
-    if (mod || e.altKey) return;
+    if (mod || e.altKey || e.target === rooms) return;
     if (k === 'r') { e.preventDefault(); editor.rotate(); }
     else if (e.key === 'Delete' || e.key === 'Backspace') { if (e.target.closest?.('button') && e.key === 'Backspace') return; e.preventDefault(); editor.remove(); }
     else if (e.key === 'Escape') {
