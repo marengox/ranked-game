@@ -1,41 +1,44 @@
-// The player home: the route's entry point. OWNER: home-world worker. Read src/home/README.md for the world API that edit mode uses.
-//   openHome({ container, owner, me, game, reducedMotion, onExit, homeOptions? }) -> { dispose(), world, controller(), setSky(sky), ready: Promise }
-//     setSky(sky): the sky of docs/ranked-game.md "Sky" (window view, ambient and sun light, lamps); safe to call before the world exists (the
-//     last one is applied as soon as it does). onToggleScheme is accepted and ignored: the home has no dark / light toggle, the scheme follows the sky.
-//     container: an element the home fills (its own canvas, HUD and overlay); owner: whose home (a player id);
-//     homeOptions: { preview, fetch } for loadHome (the demo flag and the offline fetch the game was loaded with)
-//     me: the viewer's player id or null; game: the loadGame() result (appearances, loadouts, inventory); onExit(): back to the stage.
-// Steps: load the home (src/game/home-client.js loadHome), build the world, put the characters in it
-// (yours walks, the owner idles when you visit), then hand the world to home-edit's UI (src/home/ui/index.js mountHomeUi, which
-// draws the Edit and Guestbook buttons and the panels; missing = no editing). dispose() frees everything.
+// Home owns its saved revision, renderer, characters and editor.
+import { loadHome } from '../game/home-client.js';
 import * as THREE from 'three';
 import { createWorld } from './world.js';
-import { createController, playClip, sitRoot, seatHeight } from './controller.js';
+import { createController } from './controller.js';
 import { createHomeHud } from './hud.js';
-import { spawnOf, ownerSpot, nearestFree, levelY } from './grid.js';
+import { spawnOf } from './grid.js';
+import { createOccupants } from './occupants.js';
 import { createCharacter } from '../voxel/character.js';
 import { PLAYERS } from '../game/world.js';
 import { defaultHome, validateHome } from '../game/home.js';
-import { loadHome } from '../game/home-client.js';
+import { mountHomeUi } from './ui/index.js';
 import { trophyById } from '../game/trophies.js';
-
-const uiModules = import.meta.glob('./ui/index.js');
 
 const esc = (s) => String(s).replace(/[<>&"]/g, '');
 
-export function openHome({ container, owner, me = null, game = null, reducedMotion = false, onExit = () => {}, onToggleScheme = null, homeOptions = {} }) {
+export function openHome({
+  container, owner, me = null, game = null, reducedMotion = false, homeOptions = {},
+  onExit = () => {}, onDoor = onExit, onMove = () => {}, peers = [], ownerOnline = false, sharedSeats = false, sky,
+}) {
+  let client;
+  const { preview = false } = homeOptions;
   const player = PLAYERS.find((p) => p.id === owner);
   const ownerName = player?.name ?? owner;
-  let disposed = false, world = null, ctl = null, hud = null, ui = null, client = null, observer = null, offs = [];
+  let disposed = false, world = null, ctl = null, hud = null, ui = null, observer = null, offs = [];
   const root = document.createElement('div');
   root.className = 'hw';
   root.dataset.owner = owner;
-  root.innerHTML = '<canvas class="hw-canvas" tabindex="-1" aria-label="A player home: click the floor to walk, a chair to sit."></canvas><div class="hw-loading" role="status">OPENING HOME</div>';
+  root.innerHTML = '<canvas class="hw-canvas" tabindex="-1" aria-label="A player home: click the floor to walk, a chair to sit, or stairs to climb. Press E near stairs."></canvas><div class="hw-loading" role="status">OPENING HOME</div>';
   container.innerHTML = '';
   container.append(root);
   const canvas = root.querySelector('canvas'), loading = root.querySelector('.hw-loading');
-  let pendingSky = null;
-  const handle = { world: null, dispose, ready: null, setSky(sky) { pendingSky = sky; try { world?.setSky(sky); } catch (error) { console.warn('home: setSky', error); } } };
+  let pendingSky = sky;
+  const handle = {
+    world: null, dispose, ready: null,
+    setSky(next) { pendingSky = next; world?.setSky(next); },
+    setStatus(text) { if (text) hud?.toast(text, 4800); },
+    canLeave: signal => ui.canLeave?.(signal) ?? true,
+    cancelExit: () => ctl?.cancelExit(),
+    refresh: minVersion => client.refresh({ strict: true, minVersion }),
+  };
 
   function fail(error) {
     console.warn('home:', error);
@@ -46,7 +49,7 @@ export function openHome({ container, owner, me = null, game = null, reducedMoti
 
   async function init() {
     client = await loadHome({ owner, me, game, ...homeOptions });
-    if (disposed) return;
+    if (disposed) { client.stop(); return; }
     let home = client.home;
     const v = validateHome(home);
     if (!v.ok) { console.warn('home: the stored home is not valid, showing the default', v.errors); home = defaultHome(); }
@@ -61,8 +64,7 @@ export function openHome({ container, owner, me = null, game = null, reducedMoti
     if (pendingSky) world.setSky(pendingSky);
     hud = createHomeHud({ root, owner, ownerName, me, onBack: () => onExit() });
 
-    // the people: me walking, the owner idling when I visit
-    const visiting = Boolean(me) && me !== owner, walker = me ?? null;
+    // Walking players and the offline resident share the same character factory.
     const spawn = spawnOf(world.home);
     const people = new Map();
     const addPerson = (id) => {
@@ -70,34 +72,53 @@ export function openHome({ container, owner, me = null, game = null, reducedMoti
       try { character = make(id); } catch (error) { console.warn(`home: no character for "${id}"`, error); return null; }
       const avatar = world.addCharacter(character);
       avatar.id = id;
+      const remove = avatar.remove;
+      avatar.remove = () => { people.delete(id); remove(); };
       people.set(id, avatar);
       return avatar;
     };
     // the label over what a click would use
-    const labelOf = ({ kind, obj, def, x, y }) => {
+    const stairLabel = ({ from, to }) => {
+      const name = world.home.spaces.find(s => s.id === to.space).name;
+      return (to.level > from.level ? 'Up to ' : 'Down to ') + name;
+    };
+    const labelOf = ({ kind, obj, def, stair, x, y }) => {
+      if (stair) return { title: stairLabel(stair), sub: 'Click to climb or press E nearby', x, y };
       const owner$ = Boolean(client.canEdit);
       const [title, sub] = {
         seat: [def?.name ?? 'Seat', 'Walk up and sit'],
         lectern: ['Guestbook', owner$ ? 'Read the entries' : 'Read it and sign'],
         stand: ['Armor stand', owner$ ? 'Change its outfit' : 'See its outfit'],
         trophy: [trophyById(obj?.ref)?.name ?? 'Trophy', owner$ ? 'See it, swap it or put it away' : 'Who won it, and when'],
+        passage: ['Doorway', 'Walk through'],
         door: ['Front door', 'Leave the home'],
       }[kind] ?? [kind, ''];
       return { title, sub, x, y };
     };
-    const mine = walker ? addPerson(walker) : null;
-    const theirs = visiting || !walker ? addPerson(owner) : null;
+    const cast = createOccupants({ world, me, owner, make: addPerson });
+    const { mine } = cast;
+    handle.setPeers = (next, online, decision) => {
+      // Update occupants first: a grant can coincide with the previous sitter
+      // leaving, or the offline resident settling into a different chair.
+      cast.setPeers(next, online, decision?.accepted ? decision : ctl?.state().seat);
+      if (decision && !world.editMode) ctl?.resolveSeat(decision.key, decision.accepted);
+    };
+    handle.setPeers(peers, ownerOnline);
+    offs.push(world.onFrame(cast.update));
     if (mine) {
       ctl = createController({
-        world, avatar: mine, start: spawn, reducedMotion,
+        world, avatar: mine, start: spawn, reducedMotion, canSit: cast.canSit, sharedSeats,
         onGuestbook: () => (ui?.openGuestbook ? ui.openGuestbook() : hud.toast('The guestbook is not ready yet')),
         onUse: ({ kind, uid }) => {
           const open = kind === 'stand' ? ui?.openStand : ui?.openTrophy;
           if (open) { hud.setTag(null); open(uid); } else hud.toast('That is not ready yet');
         },
         onHover: (info) => hud.setTag(info && labelOf(info)),
-        onExit: () => onExit(),
-        onBlocked: () => {},
+        onExit: onDoor,
+        onBlocked({ reason }) {
+          if (reason === 'seat-occupied') hud.toast('Someone is sitting here.');
+          if (reason === 'no-safe-cell') hud.toast('No clear place to stand. Use Back to leave.', 6000);
+        },
       });
       offs.push(world.onTap((e) => ctl.tap(e)));
       let hoverAt = 0;
@@ -109,50 +130,42 @@ export function openHome({ container, owner, me = null, game = null, reducedMoti
       offs.push(world.on('editmode', (on) => {
         ctl.setPaused(on);
         clearTimeout(frameTimer);
-        if (on) { before = world.rig.state(); frameTimer = setTimeout(() => world.frameRoom(undefined, { animate: true }), 400); }
+        if (on) { before = world.rig.state(); frameTimer = setTimeout(() => world.frameRoom(ui?.state().space, { animate: true }), 400); }
         else if (before) { world.setInsets({}); world.rig.set({ azimuth: before.azimuth, polar: before.polar, distance: before.distance }, { animate: true }); before = null; }
       }));
       offs.push(() => clearTimeout(frameTimer));
     }
     if (mine) offs.push(world.onFrame((dt) => {
-      const p = ctl.position, sp = world.home.spaces.find((s) => s.level === 0) ?? world.home.spaces[0];
-      const cx = sp.origin[0] + sp.size[0] / 2, cz = sp.origin[1] + sp.size[1] / 2;
-      world.setFollow({ x: p.x + (cx - p.x) * 0.4, y: p.y + 0.8, z: p.z + (cz - p.z) * 0.4 });
       ctl.update(dt);
+      const { x, z, yaw, level, mode, seat, seatRequest } = ctl.state();
+      const room = world.nav.spaceAt(level, Math.floor(x), Math.floor(z));
+      const stair = ctl.nearbyStair;
+      hud.setStair(stair && stairLabel(stair));
+      // Stay close to the player through a doorway; keep the original framing
+      // in a starter Home. Edit mode follows the selected room instead.
+      const bias = !room ? 0 : world.home.spaces.length === 1 ? 0.4 : 0.15;
+      world.setFollow({
+        x: bias ? x + ((room.x0 + room.x1) / 2 - x) * bias : x,
+        z: bias ? z + ((room.z0 + room.z1) / 2 - z) * bias : z,
+        y: ctl.position.y + 0.8,
+      });
+      onMove({ x, z, yaw, level, mode: mode === 'walk' ? 'walk' : 'idle', seat: seatRequest ?? seat?.key });
     }));
 
-    // the owner waits somewhere: on a seat if the home has one, else in the middle of the room
-    const placeOwner = () => {
-      if (!theirs) { world.setBlockers([]); return; }
-      const spot = ownerSpot(world.home, world.seats);
-      if (!spot) { theirs.set(-100, 0, -100); return; }
-      if (spot.seat) {
-        const r = sitRoot(spot.seat);
-        theirs.set(r.x, r.y, r.z, spot.yaw);
-        playClip(theirs, 'sit', { seat: seatHeight(spot.seat) });
-        world.setBlockers([]);
-      } else {
-        theirs.set(spot.x, levelY(0), spot.z, spot.yaw);
-        playClip(theirs, 'idle');
-        world.setBlockers([{ level: 0, x: spot.x, z: spot.z }]);
-      }
-    };
-    // after an edit, nobody may stand inside what was just placed
-    const settle = () => {
-      placeOwner();
-      if (!ctl) return;
-      const p = ctl.position, st = ctl.state();
-      if (st.mode === 'sitting' || st.mode === 'sit-down') return;
-      if (!world.nav.clear(0, p.x, p.z) || !world.nav.free(0, Math.floor(p.x), Math.floor(p.z))) {
-        const n = nearestFree(world.nav, 0, p.x, p.z);
-        if (n) ctl.teleport(n.x, n.z);
-      }
-    };
-    placeOwner();
-    offs.push(world.on('home', settle));
+    // A preview may have a chair in hand. Only a published layout or the
+    // departure from edit mode changes the floor under an occupant.
+    function settle() {
+      if (world.editMode) return;
+      cast.reconcile(ctl?.state().seat);
+      ctl?.reconcile();
+    }
+    offs.push(world.on('home', settle), world.on('editmode', settle));
 
-    // the data and the world change under us
-    offs.push(client.on?.('change', () => { if (client.home && validateHome(client.home).ok) world.setHome(client.home); }) ?? (() => {}));
+    // A Save announces its stored copy before the editor receives the reply. While
+    // editing, only the editor can decide what to show (including later private edits).
+    offs.push(client.on('change', ({ kind, home }) => {
+      if (kind === 'home' && !ui?.editing && validateHome(home).ok) world.setHome(home);
+    }));
     offs.push(game?.on?.('change', () => {
       for (const [id, a] of people) { a.character.setLoadout(game.loadouts?.[id] ?? {}); a.character.setAppearance?.(game.appearances?.[id]); }
     }) ?? (() => {}));
@@ -196,15 +209,9 @@ export function openHome({ container, owner, me = null, game = null, reducedMoti
       world.setInsets(i);
     }));
 
-    // home-edit's UI (Edit, Guestbook, catalog, panels): optional until it lands
-    const loadUi = Object.values(uiModules)[0];
-    if (loadUi) {
-      try {
-        const m = await loadUi();
-        if (disposed) return;
-        ui = m.mountHomeUi?.({ container: hud.ui, world, client, game, me, owner, reducedMotion }) ?? null;
-      } catch (error) { console.warn('home: the home UI failed to load', error); }
-    }
+    ui = mountHomeUi({ container: hud.ui, world, client, game, me, owner, reducedMotion, preview });
+    await world.ready;
+    if (disposed) return;
     loading.remove();
     root.dataset.ready = 'true';
     root.dispatchEvent(new CustomEvent('home-ready', { bubbles: true }));

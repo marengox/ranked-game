@@ -1,20 +1,26 @@
 // The player controller: your character walking around the home. Click-to-move (A* on the grid), WASD / arrows relative to
 // the camera, sitting on seats, the guestbook lectern and the front door. OWNER: home-world worker.
 //
-//   const ctl = createController({ world, avatar, start: { x, z, yaw, level }, onGuestbook, onUse, onHover, onExit, reducedMotion })
+//   const ctl = createController({ world, avatar, start: { x, z, yaw, level }, canSit, sharedSeats, onGuestbook, onUse, onHover, onExit, reducedMotion })
+//     canSit(seat)   false if another occupant holds seat.key (checked at tap, arrival, grant and rebind)
+//     sharedSeats    wait beside the cushion until resolveSeat grants the request (default false)
 //     onUse({ kind: 'stand' | 'trophy', uid, obj })   called once the character has walked up to an armor stand or a trophy (like the lectern's onGuestbook)
-//     onHover(info | null)   info = { kind: 'seat' | 'lectern' | 'stand' | 'trophy' | 'door', uid?, obj?, def?, x, y }: what the pointer is over that a click
+//     onHover(info | null)   info = { kind: 'seat' | 'lectern' | 'stand' | 'trophy' | 'door' | 'passage' | 'stairs', stair?, uid?, obj?, def?, x, y }: what the pointer is over that a click
 //                            would use (the highlight and the pointer cursor are set here; the label is the host's)
 //   ctl.update(dt)                      called every frame by index.js (world.onFrame)
 //   ctl.tap({ clientX, clientY })       a click on the canvas: walk, sit, or use what is under it
 //   ctl.hover(clientX, clientY)         pointer move: cursor and highlight for what can be used
 //   ctl.setPaused(bool)                 edit mode: no keys, no clicks; whatever is under way is dropped
-//   ctl.teleport(x, z)                  put the character down (after the home changed under it)
-//   ctl.state() -> { mode, x, z, yaw, seat }   mode: 'idle' | 'walk' | 'sitting' | 'sit-down' | 'stand-up'
+//   ctl.reconcile()                     after applying a layout (not a preview); false if no safe landing on this floor
+//   ctl.resolveSeat(key, accepted)      answer the current request, or revoke a held seat with false
+//   ctl.cancelExit()                    resume after a failed departure; false if the doorway has no safe landing
+//   ctl.teleport(x, z)                  put the character down
+//   ctl.state() -> { mode, x, z, yaw, level, seat, seatRequest }   seatRequest is a key only while waiting, otherwise null
+//                                      mode: 'idle' | 'walk' | 'sitting' | 'sit-down' | 'stand-up'
 //   ctl.dispose()
 // avatar is what world.addCharacter returned. The walk and sit clips are played when the character has them (rig-ext) and
 // fall back to idle when it does not.
-import { findPath, nearestFree, moveDisc, PLAYER_RADIUS, levelY } from './grid.js';
+import { findPath, nearestFree, spawnOf, moveDisc, PLAYER_RADIUS, levelY } from './grid.js';
 import { furnitureById } from '../game/furniture.js';
 import { VOXEL } from '../voxel/contract.js';
 
@@ -48,13 +54,14 @@ export function playClip(avatar, name, opts) {
 // What a click on an object does, besides walking up to it: seats sit, the lectern opens the guestbook, stands and trophies open their card.
 export const useKind = (obj, def) => (def?.special === 'guestbook' ? 'lectern' : def?.seat ? 'seat' : obj?.kind === 'stand' ? 'stand' : obj?.kind === 'trophy' ? 'trophy' : null);
 
-export function createController({ world, avatar, start, onGuestbook = () => {}, onUse = () => {}, onHover = () => {}, onExit = () => {}, onBlocked = () => {}, reducedMotion = false }) {
-  const level = start.level ?? 0, base = levelY(level);
-  let x = start.x, z = start.z, yaw = start.yaw ?? 0, mode = 'idle', paused = false, seat = null, exited = false, disposed = false;
-  let path = [], pending = null, tween = null, stuck = 0, hoverUid = null;
+export function createController({ world, avatar, start, canSit = () => true, sharedSeats = false, onGuestbook = () => {}, onUse = () => {}, onHover = () => {}, onExit = () => {}, onBlocked = () => {}, reducedMotion = false }) {
+  let level = start.level ?? 0, height = levelY(level);
+  let x = start.x, z = start.z, yaw = start.yaw ?? 0, mode = 'idle', paused = false, seat = null, waiting = null, exitDoor = null, disposed = false;
+  let path = [], pending = null, tween = null, stuck = 0, hoverUid = null, stranded = false;
   const held = new Set();
 
-  const apply = () => avatar.set(x, base, z, yaw);
+  const apply = () => avatar.set(x, height, z, yaw, level);
+  world.setLevel?.(level);
   apply();
   const nav = () => world.nav;
   const blocked = (reason, extra) => { onBlocked({ reason, ...extra }); world.emit('walkBlocked', { reason, ...extra }); };
@@ -62,24 +69,64 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
   // ---- keyboard ----
   const typing = (e) => e.target?.closest?.('input, textarea, select, [contenteditable="true"], dialog, [role="dialog"]');
   const onKeyDown = (e) => {
-    if (paused || typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (paused || stranded || exitDoor || typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (KEYS[k]) { held.add(k); e.preventDefault(); }
-    else if (k === 'escape' && seat) standUp();
+    const stair = k === 'e' && nearbyStair();
+    if (stair || (k === 'e' && tween?.kind === 'stairs')) {
+      e.preventDefault(); // the camera otherwise treats E as orbit
+      if (!e.repeat && stair) useStair(stair);
+    } else if (KEYS[k]) {
+      if (!e.repeat) { waiting = null; held.add(k); }
+      e.preventDefault();
+    } else if (k === 'escape') {
+      waiting = null;
+      if (seat) standUp();
+      else if (sharedSeats && pending?.kind === 'sit') cancel();
+    }
   };
   const onKeyUp = (e) => held.delete(e.key.toLowerCase());
   const onBlur = () => held.clear();
-  addEventListener('keydown', onKeyDown);
+  addEventListener('keydown', onKeyDown, true);
   addEventListener('keyup', onKeyUp);
   addEventListener('blur', onBlur);
 
   // ---- sitting ----
+  const currentSeat = (key) => world.seats.find((s) => s.key === key && s.level === level);
+  function departure(s) {
+    if (!s?.approach) return null;
+    const [cx, cz] = s.approach, px = cx + 0.5, pz = cz + 0.5;
+    return nav().canLand(level, px, pz) ? { x: px, z: pz } : null;
+  }
   function standUp(then) {
     if (!seat || mode === 'stand-up') return;
-    const ap = seat.approach ? { x: seat.approach[0] + 0.5, z: seat.approach[1] + 0.5 } : { x, z };
+    const ap = departure(currentSeat(seat.key));
+    if (!ap) { if (reconcile()) then?.(); return; }
     tween = { kind: 'stand', t: -(reducedMotion ? 0 : STAND_DELAY), dur: reducedMotion ? 0.01 : STAND_TIME, from: { x, z }, to: ap, then };
     mode = 'stand-up';
     playClip(avatar, 'idle');
+  }
+  function available(s) {
+    if (canSit(s)) return true;
+    blocked('seat-occupied', { seat: s });
+    return false;
+  }
+  function requestSeat(s) {
+    if (!sharedSeats) return sitDown(s);
+    waiting = s;
+    mode = 'idle';
+    playClip(avatar, 'idle');
+  }
+  function resolveSeat(key, accepted) {
+    if (!sharedSeats || disposed) return;
+    if (waiting && waiting.key === key) {
+      const s = waiting;
+      waiting = null;
+      if (currentSeat(key) !== s) return reconcile();
+      if (!accepted) return blocked('seat-occupied', { seat: s });
+      if (available(s)) sitDown(s);
+    } else if (!accepted && seat && seat.key === key) {
+      return settle(false);
+    }
   }
   function sitDown(s) {
     seat = s;
@@ -89,8 +136,55 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
     playClip(avatar, 'sit', { seat: seatHeight(s) });
   }
 
+  // Seat objects and every waypoint belong to one version of the layout. Keep the cushion key,
+  // not its old transform, approach, or a route queued behind a stand-up.
+  function reconcile() { return settle(mode !== 'stand-up'); }
+  function settle(keepSeat) {
+    if (exitDoor) return true; // Outside during travel; cancelExit checks the latest layout if we stay.
+    if (tween?.kind === 'stairs') {
+      const end = tween.from.level === level ? tween.from : tween.to;
+      x = end.x; z = end.z + 1;
+    }
+    // A published edit can move the cushion between floors, or remove a floor entirely.
+    const current = seat && world.seats.find(s => s.key === seat.key && s.approach);
+    if (current && keepSeat) level = current.level;
+    if (!nav().spaces.some(s => s.level === level)) {
+      const spawn = spawnOf(world.home);
+      ({ level, x, z, yaw } = spawn);
+      held.clear();
+    }
+    height = levelY(level);
+    world.setLevel?.(level);
+    const ap = current?.level === level ? departure(current) : null;
+    cancel(); tween = null; stuck = 0; stranded = false;
+    if (keepSeat && ap && canSit(current)) {
+      seat = current; mode = 'sitting';
+      x = seat.x; z = seat.z; yaw = seat.yaw;
+      playClip(avatar, 'sit', { seat: seatHeight(seat) });
+      apply();
+      return true;
+    }
+    let landing = ap;
+    if (!landing && nav().spaceAt(level, Math.floor(x), Math.floor(z))) {
+      landing = nav().canLand(level, x, z) ? { x, z } : nearestFree(nav(), level, x, z, Infinity);
+    }
+    return land(landing);
+  }
+
+  function land(landing) {
+    seat = null; mode = 'idle';
+    playClip(avatar, 'idle');
+    if (!landing) {
+      // No legal destination: retain the last transform and wait for a usable layout.
+      held.clear(); stranded = true; blocked('no-safe-cell');
+      return false;
+    }
+    x = landing.x; z = landing.z; apply();
+    return true;
+  }
+
   // ---- walking ----
-  function cancel() { path = []; pending = null; world.setMarker(null); }
+  function cancel() { path = []; pending = null; waiting = null; world.setMarker(null); }
   function walkTo(cell, then = null) {
     const route = () => {
       const p = findPath(nav(), level, { x, z }, cell);
@@ -103,24 +197,79 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
   }
   // A free cell next to (or at) a point, for clicks on things you cannot stand on.
   const freeNear = (px, pz) => { const n = nearestFree(nav(), level, px, pz); return n ? [Math.floor(n.x), Math.floor(n.z)] : null; };
-  const mark = (c) => world.setMarker({ x: c[0] + 0.5, y: base, z: c[1] + 0.5 });
+  const mark = (c) => world.setMarker({ x: c[0] + 0.5, y: height, z: c[1] + 0.5 });
 
-  // The front door a ground point is in front of (a door that leads outside).
-  function doorAt(g) {
+  // The south tile at either end is a clear landing. A click routes there first;
+  // E uses the same route from nearby. Hold the lower cutaway while on the steps.
+  function nearbyStair() {
+    if (paused || exitDoor || stranded || seat || tween) return null;
+    return nav().stairs.find(({ from }) => from.level === level && Math.hypot(x - from.x, z - from.z) < 1.65) ?? null;
+  }
+  function useStair(stair) {
+    if (stair.from.level !== level) return;
+    const { from, to } = stair;
+    if (!nav().canLand(to.level, to.x, to.z + 1)) return blocked('no-path');
+    held.clear(); cancel();
+    const cell = [Math.floor(from.x), Math.floor(from.z) + 1];
+    if (walkTo(cell, { kind: 'stairs', from, to })) mark(cell);
+  }
+  function climb(k) {
+    const { from, to } = tween, up = to.level > from.level;
+    // Approach the first tread, ascend the run, then step out of the hatch.
+    // Run the same motion backwards when descending.
+    const t = up ? k : 1 - k, lower = Math.min(from.level, to.level);
+    const rise = Math.max(0, Math.min(1, (t - 0.15) / 0.55));
+    const next = t < 0.7 ? lower : lower + 1;
+    if (level !== next) { level = next; world.setLevel(level); }
+    height = levelY(lower + rise);
+    x = from.x;
+    z = from.z + 1 - (t < 0.7 ? Math.min(0.5, t / 0.3) + 0.875 * rise : 1.375 * (1 - t) / 0.3);
+    yaw = up === (t < 0.7) ? Math.PI : 0;
+    apply();
+    if (k >= 1) { tween = null; mode = 'idle'; playClip(avatar, 'idle'); }
+  }
+
+  // The inside lip of a linked threshold still means “cross”. For the
+  // outside door only accept a click on the step, never on a floor tile.
+  function doorAt({ ground: g, cell }) {
+    const room = nav().spaceAt(level, Math.floor(x), Math.floor(z));
     for (const d of nav().doors) {
-      if (d.to !== null || d.level !== level) continue;
+      if (d.level !== level || (d.to === null ? cell : room?.id !== d.space)) continue;
       const along = d.wall === 'n' || d.wall === 's', c0 = d.cells[0], cs = d.cells[d.cells.length - 1];
       const lo = along ? c0[0] : c0[1], hi = (along ? cs[0] : cs[1]) + 1, v = along ? g.x : g.z;
       const depth = (g.x - (c0[0] + 0.5)) * d.out[0] + (g.z - (c0[1] + 0.5)) * d.out[1];
-      if (v >= lo - 0.3 && v <= hi + 0.3 && depth > -0.2 && depth < 2.6) return d;
+      if (v < lo || v > hi) continue;
+      if (d.to === null ? depth >= 0.5 && depth <= 1.5 : Math.abs(depth - 0.5) <= 0.25) return d;
     }
     return null;
   }
-  function goOut(d) {
-    const mid = d.cells[Math.floor(d.cells.length / 2)], even = d.cells.length % 2 === 0;
-    const cx = mid[0] + 0.5 - (even ? 0.5 * Math.abs(d.out[1]) : 0), cz = mid[1] + 0.5 - (even ? 0.5 * Math.abs(d.out[0]) : 0);
-    if (!walkTo(mid, { kind: 'exit' })) return;
-    path.push({ x: cx + d.out[0] * 1.1, z: cz + d.out[1] * 1.1 });
+  // Prefer the middle of the opening, then a clear cell of the same door. Never
+  // fall back to a different entrance or search beyond a blocked doorway.
+  function doorLanding(d) {
+    const first = d.cells[0], last = d.cells[d.cells.length - 1];
+    const x = (first[0] + last[0] + 1) / 2, z = (first[1] + last[1] + 1) / 2;
+    if (nav().canLand(level, x, z)) return { x, z };
+    for (const [cx, cz] of d.cells) {
+      if (nav().canLand(level, cx + 0.5, cz + 0.5)) return { x: cx + 0.5, z: cz + 0.5 };
+    }
+    return null;
+  }
+  function useDoor(d) {
+    if (d.to !== null) {
+      const [cx, cz] = d.cells[Math.floor(d.cells.length / 2)];
+      const cell = [cx + d.out[0], cz + d.out[1]];
+      if (walkTo(cell)) mark(cell);
+      return;
+    }
+    const p = doorLanding(d);
+    if (!p) return blocked('no-path');
+    walkTo([Math.floor(p.x), Math.floor(p.z)], { kind: 'exit', outside: { x: p.x + d.out[0] * 1.1, z: p.z + d.out[1] * 1.1 } });
+  }
+  function cancelExit() {
+    if (!exitDoor || disposed) return;
+    const door = nav().doors.find((d) => d.to === null && d.level === level && d.space === exitDoor.space && d.wall === exitDoor.wall && d.at === exitDoor.at);
+    exitDoor = null;
+    return land(door && doorLanding(door));
   }
 
   function objectUnder(hit) {
@@ -129,19 +278,28 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
   }
 
   function tap({ clientX, clientY }) {
-    if (paused || exited || disposed) return;
+    if (paused || stranded || exitDoor || disposed || tween?.kind === 'stairs') return;
     const hit = world.pick(clientX, clientY);
     if (!hit) return;
+    waiting = null;
+    if (hit.stair) return useStair(hit.stair);
     const o = objectUnder(hit);
     const kind = o && useKind(o.obj, o.def);
     if (kind === 'lectern' || kind === 'stand' || kind === 'trophy') return useObject(o.obj, kind);
     if (o?.def?.seat) {
-      const cands = world.seats.filter((s) => s.uid === o.obj.uid && s.approach), g = hit.ground ?? { x, z };
-      cands.sort((a, b) => Math.hypot(a.x - g.x, a.z - g.z) - Math.hypot(b.x - g.x, b.z - g.z));
+      // At an angle the ray can reach the floor behind the other cushion.
+      // Compare the visible seats to the pointer, not to the floor intersection.
+      const cands = world.seats.filter((s) => s.uid === o.obj.uid && s.level === level && s.approach);
+      const distance = (s) => {
+        const point = world.project(s.x, s.y, s.z);
+        return Math.hypot(point.x - clientX, point.y - clientY);
+      };
+      cands.sort((a, b) => distance(a) - distance(b));
       if (cands.length) return useSeat(cands[0]);
+      return blocked('no-path');
     }
-    const door = hit.ground && !o && !hit.cell ? doorAt(hit.ground) : null;
-    if (door) return goOut(door);
+    const door = hit.ground && !o ? doorAt(hit) : null;
+    if (door) return useDoor(door);
     if (o) { // something you cannot stand on: walk up to it
       const p = world.objectEntry(o.obj.uid)?.place, c = p ? freeNear(p.x, p.z) : null;
       if (c && walkTo(c)) mark(c);
@@ -155,11 +313,12 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
   }
 
   function useSeat(s) {
-    if (seat?.key === s.key) return;
+    if (seat?.key === s.key || !available(s)) return;
+    const ap = departure(s);
+    if (!ap) return blocked('no-path');
     cancel();
-    mark(s.approach);
-    if (!seat && Math.hypot(x - (s.approach[0] + 0.5), z - (s.approach[1] + 0.5)) < 0.2) { sitDown(s); return; }
-    walkTo(s.approach, { kind: 'sit', seat: s });
+    if (!seat && Math.hypot(x - ap.x, z - ap.z) < 0.2) return requestSeat(s);
+    if (walkTo(s.approach, { kind: 'sit', key: s.key })) mark(s.approach);
   }
   // The lectern, an armor stand or a trophy: walk up to a free cell beside it (or use it at once when already close), face it, then use it.
   const fire = (kind, obj) => (kind === 'lectern' ? onGuestbook() : onUse({ kind, uid: obj.uid, obj }));
@@ -186,30 +345,39 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
     pending = null; path = [];
     world.setMarker(null);
     if (!p) return;
-    if (p.kind === 'sit') sitDown(p.seat);
-    else if (p.kind === 'lectern' || p.kind === 'stand' || p.kind === 'trophy') { faceTowards(p.at.x, p.at.z); fire(p.kind, p.obj); }
-    else if (p.kind === 'exit' && !exited) { exited = true; onExit(); }
+    if (p.kind === 'stairs') {
+      tween = { ...p, t: 0, dur: reducedMotion ? 0.01 : 1.45 };
+      playClip(avatar, 'walk', { speed: SPEED });
+      onHover(null);
+    } else if (p.kind === 'sit') {
+      const s = currentSeat(p.key), ap = departure(s);
+      if (!ap || Math.hypot(x - ap.x, z - ap.z) >= 0.2) { reconcile(); return; }
+      if (available(s)) requestSeat(s);
+    } else if (p.kind === 'lectern' || p.kind === 'stand' || p.kind === 'trophy') { faceTowards(p.at.x, p.at.z); fire(p.kind, p.obj); }
+    else if (p.kind === 'exit') path = [p.outside];
   }
 
   // ---- hover ----
   function hover(clientX, clientY) {
-    if (paused || disposed) { world.canvas.style.cursor = ''; return; }
+    if (paused || disposed || tween?.kind === 'stairs') { world.canvas.style.cursor = ''; return; }
     const hit = world.pick(clientX, clientY), o = objectUnder(hit);
     const kind = o && useKind(o.obj, o.def), use = kind ? o.obj.uid : null;
-    const door = !o && hit?.ground && !hit.cell ? doorAt(hit.ground) : null;
+    const door = !o && hit?.ground ? doorAt(hit) : null;
     if (use !== hoverUid) { hoverUid = use; world.setHover(use); }
-    world.canvas.style.cursor = use || door ? 'pointer' : '';
-    onHover(use ? { kind, uid: use, obj: o.obj, def: o.def, x: clientX, y: clientY } : door ? { kind: 'door', x: clientX, y: clientY } : null);
+    world.canvas.style.cursor = hit?.stair || use || door ? 'pointer' : '';
+    if (hit?.stair) return onHover({ kind: 'stairs', stair: hit.stair, x: clientX, y: clientY });
+    onHover(use ? { kind, uid: use, obj: o.obj, def: o.def, x: clientX, y: clientY } : door ? { kind: door.to ? 'passage' : 'door', x: clientX, y: clientY } : null);
   }
 
   // ---- per frame ----
   function update(dt) {
-    if (disposed) return;
+    if (disposed || paused || stranded || exitDoor) return;
     if (tween) {
       tween.t += dt;
       const k = Math.max(0, Math.min(1, tween.t / tween.dur)), e = ease(k);
+      if (tween.kind === 'stairs') return climb(k);
       x = tween.from.x + (tween.to.x - tween.from.x) * e; z = tween.from.z + (tween.to.z - tween.from.z) * e;
-      if (tween.kind === 'sit') yaw = tween.from.yaw + tween.dyaw * e;
+      if (tween.kind === 'sit') yaw = k >= 1 ? seat.yaw : tween.from.yaw + tween.dyaw * e;
       apply();
       if (k >= 1) {
         if (tween.kind === 'sit') { tween = null; mode = 'sitting'; }
@@ -217,11 +385,11 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
       }
       return;
     }
-    if (mode === 'sitting') { if (!paused && held.size) standUp(); return; }
+    if (mode === 'sitting') { if (held.size) standUp(); return; }
     // intent: keys beat a click path
     let ix = 0, iz = 0;
-    if (!paused) for (const k of held) { ix += KEYS[k][0]; iz += KEYS[k][1]; }
-    let dx = 0, dz = 0, moving = false;
+    for (const k of held) { ix += KEYS[k][0]; iz += KEYS[k][1]; }
+    let dx = 0, dz = 0, moving = false, step = SPEED * dt;
     if (ix || iz) {
       cancel();
       const f = world.rig.forward(), r = { x: -f.z, z: f.x }, len = Math.hypot(ix, iz);
@@ -230,10 +398,11 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
     } else if (path.length) {
       const t = path[0], ex = t.x - x, ez = t.z - z, dist = Math.hypot(ex, ez);
       if (dist < 0.06) { path.shift(); if (!path.length) arrive(); }
-      else { dx = ex / dist; dz = ez / dist; moving = true; }
+      else { dx = ex / dist; dz = ez / dist; step = Math.min(step, dist); moving = true; }
     } else if (pending) arrive();
+    if (tween) return; // arrive() started sitting; don't replace the clip and mode with idle.
     if (moving) {
-      const step = SPEED * dt, m = moveDisc(nav(), level, { x, z }, dx * step, dz * step, PLAYER_RADIUS), moved = Math.hypot(m.x - x, m.z - z);
+      const from = { x, z }, m = moveDisc(nav(), level, from, dx * step, dz * step, PLAYER_RADIUS), moved = Math.hypot(m.x - x, m.z - z);
       x = m.x; z = m.z;
       if (m.hit && moved < step * 0.35) {
         stuck += dt;
@@ -242,23 +411,30 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
       if (moved > 1e-4) yaw = turnTo(yaw, Math.atan2(dx, dz), TURN * dt);
       mode = 'walk';
       playClip(avatar, 'walk', { speed: moved / Math.max(dt, 1e-3) });
-      if (!exited) throughDoor();
+      throughDoor(from);
     } else { mode = path.length || pending ? 'walk' : 'idle'; if (mode === 'idle') playClip(avatar, 'idle'); stuck = 0; }
     apply();
   }
-  // Walking out of the front door by key leaves the home too.
-  function throughDoor() {
+  // Clicks and keys both leave only on crossing the threshold, even after standing up.
+  function throughDoor(from) {
     for (const d of nav().doors) {
       if (d.to !== null || d.level !== level) continue;
       const sp = nav().spaces.find((s) => s.id === d.space), out = d.out;
       const depth = out[0] ? (out[0] > 0 ? x - sp.x1 : sp.x0 - x) : (out[1] > 0 ? z - sp.z1 : sp.z0 - z);
       const along = out[0] ? z : x, c0 = d.cells[0], cs = d.cells[d.cells.length - 1], lo = out[0] ? c0[1] : c0[0], hi = (out[0] ? cs[1] : cs[0]) + 1;
-      if (depth > 0.45 && along > lo && along < hi) { exited = true; onExit(); return; }
+      const advance = (x - from.x) * out[0] + (z - from.z) * out[1];
+      if (depth > 0.45 && depth - advance <= 0.45 && along > lo && along < hi) {
+        exitDoor = d;
+        held.clear(); cancel(); stuck = 0;
+        mode = 'idle'; playClip(avatar, 'idle');
+        onExit();
+        return;
+      }
     }
   }
 
   return {
-    update, tap, hover,
+    update, tap, hover, reconcile, resolveSeat, cancelExit,
     clearHover() { hoverUid = null; world.setHover(null); world.canvas.style.cursor = ''; onHover(null); },
     setPaused(v) {
       paused = Boolean(v);
@@ -266,9 +442,10 @@ export function createController({ world, avatar, start, onGuestbook = () => {},
       held.clear(); cancel(); world.setHover(null); world.canvas.style.cursor = ''; hoverUid = null; onHover(null);
       if (mode === 'walk') { mode = 'idle'; playClip(avatar, 'idle'); }
     },
-    teleport(px, pz) { cancel(); tween = null; seat = null; x = px; z = pz; mode = 'idle'; playClip(avatar, 'idle'); apply(); },
-    state: () => ({ mode, x, z, yaw, seat }),
-    get position() { return { x, y: base, z }; },
-    dispose() { disposed = true; removeEventListener('keydown', onKeyDown); removeEventListener('keyup', onKeyUp); removeEventListener('blur', onBlur); },
+    teleport(px, pz) { cancel(); height = levelY(level); stranded = false; tween = null; seat = null; x = px; z = pz; mode = 'idle'; playClip(avatar, 'idle'); apply(); },
+    state: () => ({ mode, x, z, yaw, level, seat, seatRequest: waiting?.key ?? null }),
+    get nearbyStair() { return nearbyStair(); },
+    get position() { return { x, y: height, z }; },
+    dispose() { disposed = true; waiting = null; removeEventListener('keydown', onKeyDown, true); removeEventListener('keyup', onKeyUp); removeEventListener('blur', onBlur); },
   };
 }
