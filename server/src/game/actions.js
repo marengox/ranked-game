@@ -178,7 +178,7 @@ export const ACTIONS = new Map([
     guard: (db, { actor }) => db.homeVersion(actor),
     async plan(db, p, { actor }) {
       const state = await db.home(actor), { owned, earned } = await holdingsOf(db, actor);
-      const checked = checkHomeSet(p.home, { owned, earned, placed: state?.placed ?? [] });
+      const checked = checkHomeSet(p.home, { owned, earned, placed: state?.placed ?? [], previous: state?.home });
       if (!checked.ok) throw Object.assign(refuse(400, describeHomeErrors(checked.errors), 'bad_home'), { errors: checked.errors });
       const before = state?.placed ?? [];
       if (homeKey(checked.home) === homeKey(state?.home ?? defaultHome()) && checked.placed.length === before.length && checked.placed.every((id) => before.includes(id))) return null;

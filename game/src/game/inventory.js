@@ -113,7 +113,13 @@ async function fetchServerGame(fetchFn, query, timeoutMs, etag = null) {
     return validServerGame(data) ? { game: data, etag: headerOf(res, 'etag'), why: null } : { game: null, why: 'unexpected payload' };
   } catch (e) { return { game: null, why: String(e?.message ?? e) }; }
 }
-export const newKey = () => globalThis.crypto?.randomUUID?.() ?? `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
+export function newKey() {
+  // Unlike randomUUID, getRandomValues is also available over plain HTTP.
+  const { crypto } = globalThis;
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
 const sameLoadout = (a, b) => SLOT_IDS.every((slot) => (a?.[slot] ?? null) === (b?.[slot] ?? null));
 const sameEntries = (a, b) => (a ?? []).length === (b ?? []).length && (a ?? []).every((g, i) => g.item === b[i].item && g.week === b[i].week);
 
