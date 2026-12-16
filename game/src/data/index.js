@@ -31,7 +31,21 @@ export async function loadData({ search = location.search, fetchFn = (...a) => f
   const demo = query.get('demo') === '1';
   const preview = demo ? '?demo=1' : '';
   const fromFixture = async (source = 'fixture') => { const f = await fixture(); return { me: f.me.player, board: f.board, demo: true, source }; };
-  if (query.get('fixture') === '1') return fromFixture();
+  if (query.get('fixture') === '1') {
+    const data = await fromFixture();
+    const seed = query.get('world');
+    if (!seed) return data;
+
+    // An opt-in regional walk, with enough neighbours to found other
+    // villages. Keep the original four players, including the viewer.
+    const players = data.board.players.slice();
+    const starter = players.at(-1);
+    while (players.length < 124) {
+      const place = players.length + 1;
+      players.push({ ...starter, id: 'resident-' + place, name: 'Resident ' + place, place, events: [] });
+    }
+    return { ...data, board: { ...data.board, players }, seed };
+  }
   try {
     const board = await getJson(`api/board${preview}`, fetchFn);
     // Personal settings never go on the shared board. The game still works without them.
