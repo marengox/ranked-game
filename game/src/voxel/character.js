@@ -28,19 +28,20 @@
 //   reducedMotion defaults to the user's prefers-reduced-motion. itemArt(id) and body override the registry and the
 //   body (tests, tools). Item modules: docs/ranked-game-voxel-art.md.
 import { VOXEL, BONES as BONE_NAMES } from './contract.js';
-import { toMesh } from './engine.js';
+import { meshFromBuffers, toMesh } from './engine.js';
 import { buildModel } from './model.js';
 import { createComposer, GRID_BONES } from './rig/compose.js';
-import { createSkeleton, anchorOf, jointRest, GRIDS } from './rig/skeleton.js';
+import { createSkeleton, anchorOf, GRIDS } from './rig/skeleton.js';
 import { evalClip, blendPoses, clipSeconds, isLoop, isHold, walkCadence, DEFAULT_WALK_SPEED, DEFAULT_SEAT } from './rig/clips.js';
-import { bbox } from './rig/kit.js';
+import { itemModel, outfitBounds } from './rig/outfit.js';
+import { defaultItemArt } from './rig/registry.js';
 import { CLIPS } from './contract.js';
 
 const BLEND = 0.14;      // seconds to blend into a new clip from wherever the last one was
 const BLEND_STAND = 0.4; // ... and from a sit (standing up is slower than falling over)
 const wantsReduced = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-export function createCharacter({ THREE, player, appearance, loadout = {}, reducedMotion, itemArt, body, mannequin = false } = {}) {
+export function createCharacter({ THREE, player, appearance, loadout = {}, reducedMotion, itemArt, body, mannequin = false, outfit } = {}) {
   const composer = createComposer({ ...(itemArt ? { itemArt } : null), ...(body ? { body } : null) });
   const sk = createSkeleton(THREE), meshes = {}, grids = {};
   let reduced = reducedMotion ?? wantsReduced();
@@ -49,13 +50,12 @@ export function createCharacter({ THREE, player, appearance, loadout = {}, reduc
   // A bone's mesh is rebuilt whole (toMesh brings the outline hull along); the old one is disposed with its hull.
   const free = (o) => o.traverse((x) => { x.geometry?.dispose(); x.geometry?.userData?.hullGeometry?.dispose(); x.material?.dispose?.(); });
   const meshOf = (g, bone) => toMesh(THREE, g, { scale: VOXEL, origin: GRIDS[bone].origin, ramps: comp.ramps });
-  function meshBone(bone) {
-    const g = comp.grids[bone];
+  function installBone(bone, mesh) {
     if (meshes[bone]) { meshes[bone].removeFromParent(); free(meshes[bone]); }
-    meshes[bone] = meshOf(g, bone); meshes[bone].name = bone + ':mesh';
-    meshes[bone].visible = g.v.some(Boolean);
-    sk.bones[bone].add(meshes[bone]);
-    grids[bone] = g;
+    mesh.name = bone + ':mesh';
+    mesh.visible = mesh.geometry.attributes.position.count > 0;
+    sk.bones[bone].add(mesh);
+    meshes[bone] = mesh;
   }
 
   // ---- held / attached models ----
@@ -65,53 +65,38 @@ export function createCharacter({ THREE, player, appearance, loadout = {}, reduc
     if (kind === 'held') {
       holder.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(...a.axis).normalize());
     }
-    const m = entry.model, isGridModel = !m.parts;
-    const model = isGridModel ? { parts: { main: { grid: m, pivot: kind === 'held' ? entry.grip : entry.at, at: [0, 0, 0] } } } : m;
+    const model = itemModel(entry, kind);
     const built = buildModel(THREE, model, { scale: VOXEL, ramps: entry.ramps ?? undefined });
     if (entry.rotate) built.root.rotation.set(...entry.rotate);
     holder.add(built.root);
     sk.bones[a.bone].add(holder);
     return { holder, built, animate: entry.animate, entry };
   }
-  function syncModels() {
+  function syncModels({ held, attached }) {
     const want = new Map();
-    for (const h of comp.held) want.set('held:' + h.slot + ':' + h.id, [h, 'held']);
-    for (const a of comp.attached) want.set('attached:' + a.slot + ':' + a.id, [a, 'attached']);
+    for (const h of held) want.set('held:' + h.slot + ':' + h.id, [h, 'held']);
+    for (const a of attached) want.set('attached:' + a.slot + ':' + a.id, [a, 'attached']);
     for (const [key, m] of models) if (!want.has(key) || want.get(key)[0] !== m.entry) { m.holder.removeFromParent(); m.built.dispose(); models.delete(key); }
     for (const [key, [entry, kind]] of want) if (!models.has(key)) models.set(key, hang(entry, kind));
   }
 
-  // ---- bounds (rest pose, in world units) ----
-  function measure() {
-    let top = 0, rad = 0;
-    const take = (joint, g, origin) => {
-      const b = bbox(g);
-      if (!b) return;
-      top = Math.max(top, joint[1] + b.y1 - origin[1]);
-      rad = Math.max(rad, Math.abs(joint[0] + b.x0 - origin[0]), Math.abs(joint[0] + b.x1 - origin[0]), Math.abs(joint[2] + b.z0 - origin[2]), Math.abs(joint[2] + b.z1 - origin[2]));
-    };
-    for (const bone of GRID_BONES) take(jointRest(bone), comp.grids[bone], GRIDS[bone].origin);
-    for (const a of comp.attached) {
-      const an = anchorOf(a.anchor), j = jointRest(an.bone).map((v, i) => v + an.at[i]);
-      if (a.model.parts) for (const p of Object.values(a.model.parts)) take(j.map((v, i) => v + (p.at?.[i] ?? 0)), p.grid, p.pivot ?? [0, 0, 0]);
-      else take(j, a.model, a.at);
-    }
-    box = { height: top * VOXEL, radius: Math.max(rad, 4) * VOXEL };
-  }
-
   // Compose from what we hold (look + loadout) and remesh what changed: the composer returns the same grid object for a
   // bone whose inputs did not change, so a new hairstyle remeshes the head only, a new tunic the torso and arms.
+  const compose = () => composer.compose({ player, appearance: look, loadout: worn, mannequin });
   function rebuild() {
-    comp = composer.compose({ player, appearance: look, loadout: worn, mannequin });
-    for (const bone of GRID_BONES) if (grids[bone] !== comp.grids[bone]) meshBone(bone);
+    comp = compose();
+    for (const bone of GRID_BONES) if (grids[bone] !== comp.grids[bone]) {
+      grids[bone] = comp.grids[bone];
+      installBone(bone, meshOf(grids[bone], bone));
+    }
     // the closed-eyes head (a second head mesh shown while blinking), only when the body offers it and the face shows
     if ((comp.blink?.head ?? null) !== blinkGrid) {
       if (blinkMesh) { blinkMesh.removeFromParent(); free(blinkMesh); blinkMesh = null; }
       blinkGrid = comp.blink?.head ?? null;
       if (blinkGrid) { blinkMesh = meshOf(blinkGrid, 'head'); blinkMesh.visible = false; sk.bones.head.add(blinkMesh); }
     }
-    syncModels();
-    measure();
+    syncModels(comp);
+    box = outfitBounds(comp);
     applyAnimation(); // pose the new models at once
   }
   const setLoadout = (next) => { worn = next ?? {}; rebuild(); };
@@ -156,8 +141,26 @@ export function createCharacter({ THREE, player, appearance, loadout = {}, reduc
     if (resolve) { resolve(); resolve = null; }
   }
 
-  setLoadout(loadout);
-  applyAnimation();
+  if (outfit) {
+    // A remote's first outfit can arrive already meshed. Only the live rig,
+    // materials and item animation functions belong on the rendering thread.
+    for (const bone of GRID_BONES) installBone(bone, meshFromBuffers(THREE, outfit.bones[bone]));
+    if (outfit.blink) {
+      blinkGrid = outfit.blink;
+      blinkMesh = meshFromBuffers(THREE, outfit.blink);
+      sk.bones.head.add(blinkMesh);
+    }
+    for (const entry of [...outfit.held, ...outfit.attached]) {
+      entry.animate = (itemArt ?? defaultItemArt)(entry.id)?.animate;
+    }
+    syncModels(outfit);
+    box = outfit.bounds;
+    applyAnimation();
+  } else rebuild();
+
+  // The viewer can still request source grids explicitly. Walking and posing
+  // a prepared character never call the composer.
+  const composition = () => comp ??= compose();
 
   return {
     root: sk.root,
@@ -199,12 +202,13 @@ export function createCharacter({ THREE, player, appearance, loadout = {}, reduc
       // everything drawn now: visible meshes, outline hulls included (what the viewer's tris readout shows)
       let triangles = 0, voxels = 0;
       sk.root.traverse((o) => { if (o.isMesh && o.geometry?.index) { let v = true; for (let p = o; p; p = p.parent) if (!p.visible) v = false; if (v) triangles += o.geometry.index.count / 3; } });
-      for (const bone of GRID_BONES) voxels += comp.grids[bone].v.filter(Boolean).length;
+      const source = composition();
+      for (const bone of GRID_BONES) voxels += source.grids[bone].v.filter(Boolean).length;
       return { triangles, voxels };
     },
     setReducedMotion(v) { reduced = !!v; },
-    composition: () => comp,
-    appearance: () => comp.appearance,
+    composition,
+    appearance: () => comp ? comp.appearance : outfit.appearance,
     dispose() {
       if (resolve) { resolve(); resolve = null; }
       for (const m of models.values()) m.built.dispose();

@@ -10,7 +10,7 @@
 //   animate?(parts, { clip, t, k }),   // set parts[name].rotation / .position (offsets from rest) each frame;
 //                                      // clip: 'idle' | 'hit' | 'attack' | 'defeated', t: seconds, k: 0..1 for one-shots
 // }
-import { toMesh, RAMPS } from './engine.js';
+import { toMesh, meshFromBuffers, RAMPS } from './engine.js';
 
 // opts.ramps: extra ramps below the model's (e.g. an item module's); a part's own ramps win over the model's.
 export function buildModel(THREE, model, { scale, ramps: extra } = {}) {
@@ -19,7 +19,8 @@ export function buildModel(THREE, model, { scale, ramps: extra } = {}) {
   for (const name of names) {
     const p = model.parts[name], joint = new THREE.Group();
     joint.name = name;
-    const mesh = toMesh(THREE, p.grid, { scale, origin: p.pivot, ramps: { ...RAMPS, ...extra, ...model.ramps, ...p.ramps } });
+    const mesh = p.buffers ? meshFromBuffers(THREE, p.buffers)
+      : toMesh(THREE, p.grid, { scale, origin: p.pivot, ramps: { ...RAMPS, ...extra, ...model.ramps, ...p.ramps } });
     joint.add(mesh);
     parts[name] = joint;
   }
