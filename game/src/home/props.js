@@ -19,6 +19,9 @@ import { footprintOf, STAND } from '../game/home.js';
 import { furnitureArt } from './art/furniture/index.js';
 import { trophyArt } from './art/trophies/index.js';
 
+// Multi-seat art also exposes .seat for old single-seat previews.
+const cushions = (art) => art?.seats ?? art?.seat ?? null;
+
 const standModules = import.meta.glob('./art/stand.js', { eager: true });
 const standArt = Object.values(standModules)[0]?.default ?? null;
 
@@ -162,14 +165,14 @@ export function createProps({ THREE, reducedMotion = false, makeFigure = null, s
     return {
       group, animate: anim, art: shown.art, placeholder: shown.placeholder, figure,
       light: lightOf(shown.art, shown.scale) ?? (shown.placeholder ? placeholderLight(obj) : null),
-      seats: shown.art?.seat ?? null,
+      seats: cushions(shown.art),
       dispose() { figure?.dispose(); if (entry.animated) shown.dispose?.(); },
     };
   }
 
   return {
     build,
-    seatSpecs: (ref) => furnitureArt(ref)?.seat ?? null,
+    seatSpecs: (ref) => cushions(furnitureArt(ref)),
     voxelOf: (ref) => furnitureArt(ref)?.voxel ?? VOXEL,
     footprint: (obj) => footprintOf(obj),
     isStand: (obj) => obj.kind === 'stand' && obj.ref === STAND,

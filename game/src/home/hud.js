@@ -20,7 +20,7 @@ export function createHomeHud({ root, owner, ownerName, me, onBack }) {
   bar.className = 'hw-hud';
   bar.innerHTML = `
     <nav class="box hw-bar" aria-label="Home">
-      <button type="button" class="ib bar hw-back" data-back title="Back to the stage" aria-label="Back to the stage">${uiIcon('back')}<span>BACK</span></button>
+      <button type="button" class="ib bar hw-back" data-back title="Back" aria-label="Back">${uiIcon('back')}<span>BACK</span></button>
       <span class="sep"></span>
       <span class="hw-who" style="--pc:var(--p-${esc(owner)})"><span class="hw-face">${portraitHtml(owner)}</span>
         <span class="hw-name"><b>${esc(UP(ownerName))}'S HOME</b><small data-sub>${mine ? 'Your home' : 'Visiting'}</small></span></span>
@@ -28,6 +28,7 @@ export function createHomeHud({ root, owner, ownerName, me, onBack }) {
       <a class="ib bar hw-work" href="#work/${esc(owner)}" title="${mine ? 'Your work: daily LP, match history, what scored' : esc(ownerName) + '&#39;s work and match history'}" aria-label="${mine ? 'Your work: daily LP, match history, what scored' : esc(ownerName) + '&#39;s work and match history'}">${uiIcon('work')}<span>WORK</span></a>
       <button type="button" class="ib bar hw-rules" data-rules title="The rule book: the home's controls, your gear and rewards" aria-label="Open the rule book">${uiIcon('rules')}<span>RULES</span></button>
     </nav>
+    <div class="hw-stair box" data-stair hidden role="status"></div>
     <div class="hw-toast box" data-toast hidden role="status"></div>
     <div class="hw-tag box" data-tag hidden role="tooltip"></div>`;
   const ui = document.createElement('div');
@@ -37,9 +38,16 @@ export function createHomeHud({ root, owner, ownerName, me, onBack }) {
   bar.querySelector('[data-back]').addEventListener('click', () => onBack?.());
   bar.querySelector('[data-rules]').addEventListener('click', () => import('../hud/rules/index.js').then((m) => m.openRules({ chapter: 'home' })));
   const toastEl = bar.querySelector('[data-toast]'), tagEl = bar.querySelector('[data-tag]');
-  let toastTimer = 0;
+  const stairEl = bar.querySelector('[data-stair]');
+  let toastTimer = 0, lastStair = null;
   return {
     ui, bar,
+    setStair(label) {
+      if (lastStair === label) return;
+      lastStair = label;
+      stairEl.hidden = !label;
+      stairEl.textContent = label ? 'E · ' + label : '';
+    },
     setTag(tag) {
       if (!tag) { if (!tagEl.hidden) tagEl.hidden = true; return; }
       const html = `<b>${esc(tag.title)}</b>${tag.sub ? `<small>${esc(tag.sub)}</small>` : ''}`;

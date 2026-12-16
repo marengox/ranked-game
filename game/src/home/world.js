@@ -40,7 +40,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
 
   // ---- state ----
   let current = home, disposed = false, editMode = false, wallMode = 'auto', time = 0, last = 0;
-  let nav = buildNav(home), seats = [], spaceSig = null, blockers = [];
+  let nav, seats, spaceSig, level = home.spaces[0].level, framed = null;
   const spaces = new Map(); // id -> { space, built, group, alpha: { n, e, s, w }, objects: Set }
   const objects = new Map(); // uid -> { obj, sig, place, group, built, wall? }
   const listeners = new Map(), frameFns = new Set(), characters = new Set();
@@ -64,7 +64,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   }
   function setSky(next, fromScheme = false) {
     if (!next || typeof next !== 'object') return;
-    skyNow = next; skyTarget = skyLook(next);
+    skyNow = next; skyTarget = next.look ?? skyLook(next);
     if (!skyGiven || reducedMotion) { look = skyTarget; blendT = 1; lookFrom = null; }
     else { lookFrom = look; blendT = 0; }
     if (!fromScheme) skyGiven = true;
@@ -89,13 +89,13 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     for (const r of spaces.values()) { roomGroup.remove(r.group); r.built.dispose(); }
     spaces.clear();
     for (const space of current.spaces) {
-      const built = rooms.build(space), group = new THREE.Group();
+      const built = rooms.build(space, nav.stairs), group = new THREE.Group();
       group.position.set(space.origin[0], levelY(space.level), space.origin[1]);
       group.add(built.group);
       roomGroup.add(group);
       spaces.set(space.id, { space, built, group, alpha: { n: 1, e: 1, s: 1, w: 1 }, bounds: new THREE.Box3(new THREE.Vector3(space.origin[0], levelY(space.level), space.origin[1]), new THREE.Vector3(space.origin[0] + space.size[0], levelY(space.level) + STOREY, space.origin[1] + space.size[1])) });
     }
-    buildGrid();
+    roomGroup.updateMatrixWorld(true);
   }
 
   // The grid shown in edit mode: one line set over every floor.
@@ -104,6 +104,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     if (gridLines) { overlay.remove(gridLines); gridLines.geometry.dispose(); gridLines.material.dispose(); }
     const pts = [];
     for (const s of current.spaces) {
+      if (s.level !== level) continue;
       const [ox, oz] = s.origin, y = levelY(s.level) + 0.012;
       for (let x = 0; x <= s.size[0]; x++) pts.push(ox + x, y, oz, ox + x, y, oz + s.size[1]);
       for (let z = 0; z <= s.size[1]; z++) pts.push(ox, y, oz + z, ox + s.size[0], y, oz + z);
@@ -141,14 +142,14 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     e.built.dispose();
     objects.delete(uid);
   }
-  function syncObjects() {
+  function syncObjects(spacesSame) {
     const want = new Map(current.objects.map((o) => [o.uid, o]));
     for (const uid of [...objects.keys()]) if (!want.has(uid)) removeObject(uid);
     for (const [uid, o] of want) {
       const e = objects.get(uid);
       if (!e) { addObject(o); continue; }
       const sig = objSig(o);
-      if (sig === e.sig) { e.obj = o; continue; }
+      if (spacesSame && sig === e.sig) { e.obj = o; continue; }
       const sameLook = e.obj.kind === o.kind && e.obj.ref === o.ref && sameJson(e.obj.data?.loadout, o.data?.loadout);
       if (!sameLook) { removeObject(uid); addObject(o); continue; }
       e.obj = o; e.sig = sig; e.place = placementOf(current, o); e.wall = mountOf(o) === 'wall' ? { space: o.space, wall: o.wall } : null;
@@ -161,12 +162,12 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     lampSources = [];
     for (const e of objects.values()) {
       const l = e.built.light;
-      if (!l) continue;
+      if (!l || e.place.level !== level) continue;
       const pos = new THREE.Vector3(...l.at).applyMatrix4(e.group.matrixWorld);
       lampSources.push({ spec: l, pos, phase: Math.random() * 6.28 });
     }
     // too many: keep the ones nearest the middle of the first space
-    const room = current.spaces[0], mid = new THREE.Vector3(room.origin[0] + room.size[0] / 2, 1, room.origin[1] + room.size[1] / 2);
+    const room = current.spaces.find(s => s.level === level), mid = new THREE.Vector3(room.origin[0] + room.size[0] / 2, levelY(level) + 1, room.origin[1] + room.size[1] / 2);
     lampSources.sort((a, b) => a.pos.distanceToSquared(mid) - b.pos.distanceToSquared(mid));
     lamps.forEach((light, i) => {
       const src = lampSources[i];
@@ -198,7 +199,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
       return Array.isArray(art) ? art.map(fix) : fix(art);
     };
     seats = seatsOf(current, scale);
-    nav = buildNav(current, { extra: blockers });
+    nav = buildNav(current);
   }
 
   // ---- wall cut-away ----
@@ -206,12 +207,16 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   function updateWalls(dt) {
     camera.getWorldPosition(camPos);
     for (const r of spaces.values()) {
+      if (!r.group.visible) continue;
       const b = r.bounds;
       const outside = { n: b.min.z - camPos.z, s: camPos.z - b.max.z, w: b.min.x - camPos.x, e: camPos.x - b.max.x };
       for (const wall of ['n', 'e', 's', 'w']) {
         const side = r.built.walls[wall];
         if (!side) continue;
-        const target = wallMode === 'all' ? 1 : wallMode === 'none' ? 0 : 1 - smooth(-0.4, 0.9, outside[wall]);
+        // Both faces of a shared wall obscure the adjoining space. Keep the
+        // sill and threshold, raising only the room being decorated.
+        const cut = side.linked && !(editMode && r.space.id === framed);
+        const target = wallMode === 'all' ? 1 : wallMode === 'none' || cut ? 0 : 1 - smooth(-0.4, 0.9, outside[wall]);
         const a = r.alpha[wall], next = reducedMotion ? target : a + Math.sign(target - a) * Math.min(Math.abs(target - a), dt * 5);
         if (next === a && r.applied?.[wall] === a) continue;
         r.alpha[wall] = next;
@@ -228,6 +233,24 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   }
   const wallShown = (spaceId, wall) => (spaces.get(spaceId)?.alpha[wall] ?? 0) > 0.5;
 
+  // Rendering, interaction and the editor share one cutaway. Only the
+  // controller changes an occupant's floor; a preview changes the view alone.
+  function showFloor(rebuild) {
+    if (rebuild) buildGrid();
+    for (const r of spaces.values()) { r.group.visible = r.space.level === level; r.applied = null; }
+    for (const e of objects.values()) e.group.visible = e.place.level === level;
+    for (const c of characters) c.holder.visible = c.level === level;
+    assignLamps();
+    updateWalls(1);
+    fitBox(selBox, selected); fitBox(hoverBox, hovered && hovered !== selected ? hovered : null);
+  }
+  function setLevel(next) {
+    if (next === level || !current.spaces.some(s => s.level === next)) return;
+    level = next;
+    clearGhost(); setHover(null); setMarker(null);
+    showFloor(true);
+  }
+
   // ---- characters ----
   const shadowGeo = new THREE.CircleGeometry(0.3, 18), shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false });
   function addCharacter(character, { shadow = true } = {}) {
@@ -236,12 +259,18 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     let blob = null;
     if (shadow) { blob = new THREE.Mesh(shadowGeo, shadowMat); blob.rotation.x = -Math.PI / 2; blob.position.y = 0.015; blob.renderOrder = 1; holder.add(blob); }
     charGroup.add(holder);
-    const entry = { character, holder, blob };
+    const entry = { character, holder, blob, level: 0 };
+    holder.visible = level === 0;
     characters.add(entry);
     return {
       character, holder,
       // place the holder; the character's own root stays at its feet inside it
-      set(x, y, z, yaw) { holder.position.set(x, y, z); if (yaw !== undefined) character.root.rotation.y = yaw; },
+      set(x, y, z, yaw, floor = y / STOREY) {
+        entry.level = floor;
+        holder.visible = floor === level;
+        holder.position.set(x, y, z);
+        if (yaw !== undefined) character.root.rotation.y = yaw;
+      },
       showShadow(v) { if (blob) blob.visible = v; },
       remove() { characters.delete(entry); charGroup.remove(holder); character.dispose?.(); },
     };
@@ -257,7 +286,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   }
   const visibleChain = (o) => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
   function pickObject() {
-    const hits = ray.intersectObjects(objectGroup.children, true);
+    const hits = ray.intersectObjects(objectGroup.children.filter(o => o.visible), true);
     for (const h of hits) {
       if (h.object.name === 'outline' || !visibleChain(h.object)) continue;
       for (let p = h.object; p; p = p.parent) if (p.userData.uid) return { uid: p.userData.uid, t: h.distance };
@@ -269,22 +298,21 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     setRay(clientX, clientY);
     const o = ray.ray.origin, d = ray.ray.direction;
     const hit = pickObject();
-    let floor = null;
-    for (const level of new Set(current.spaces.map((s) => s.level))) {
-      const p = rayPlaneY(o, d, levelY(level));
-      const c = p && cellAt(current, p.x, p.z, level);
-      if (c && (!floor || p.t < floor.t)) floor = { ...c, point: { x: p.x, y: p.y, z: p.z }, t: p.t };
-    }
-    const wall = rayWall(current, o, d, {}) ;
-    const wallOk = wall && wallShown(wall.space, wall.wall) ? { wall: wall.wall, along: wall.along, y: wall.y, space: wall.space, t: wall.t } : null;
-    const g0 = rayPlaneY(o, d, levelY(current.spaces[0].level));
-    if (!hit && !floor && !wallOk && !g0) return null;
+    const p = rayPlaneY(o, d, levelY(level));
+    const floor = p && cellAt(current, p.x, p.z, level);
+    const shown = [...spaces.values()].filter(r => r.group.visible);
+    const wall = rayWall(current, o, d, { spaceIds: shown.map(r => r.space.id) });
+    const wallOk = wall && wallShown(wall.space, wall.wall) ? wall : null;
+    const step = !editMode && ray.intersectObjects(shown.flatMap(r => r.built.stairs), false)[0];
+    const stair = step && (!hit || step.distance < hit.t) ? step.object.userData.stair : null;
+    if (!hit && !stair && !wallOk && !p) return null;
     return {
-      ground: g0 ? { x: g0.x, z: g0.z } : null,
-      object: hit?.uid ?? null,
+      ground: p ? { x: p.x, z: p.z } : null,
+      stair,
+      object: stair ? null : hit?.uid ?? null,
       space: floor?.space ?? wallOk?.space ?? null,
       cell: floor?.cell ?? null,
-      point: floor?.point ?? null,
+      point: floor ? { x: p.x, y: p.y, z: p.z } : null,
       wall: wallOk ? { wall: wallOk.wall, along: wallOk.along, y: wallOk.y } : null,
       wallSpace: wallOk?.space ?? null,
     };
@@ -300,7 +328,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   }
   // setGhost(g | null): g = { kind, ref, space, at, rot, wall?, y?, valid, loadout? }
   function setGhost(g) {
-    if (!g || !current.spaces.some((s) => s.id === g.space)) { clearGhost(); return; }
+    if (!g || !current.spaces.some((s) => s.id === g.space && s.level === level)) { clearGhost(); return; }
     const obj = { uid: '__ghost', kind: g.kind ?? 'furniture', ref: g.ref, space: g.space, at: g.at, rot: g.rot ?? 0, wall: g.wall, y: g.y, data: { loadout: g.loadout ?? {} } };
     const key = `${obj.kind}:${obj.ref}:${JSON.stringify(g.loadout ?? {})}`;
     if (ghost.key !== key) {
@@ -349,7 +377,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   const tmpBox = new THREE.Box3();
   function fitBox(line, uid, pad = 0.04) {
     const e = uid && objects.get(uid);
-    if (!e) { line.visible = false; return; }
+    if (!e?.group.visible) { line.visible = false; return; }
     tmpBox.makeEmpty();
     e.group.traverse((m) => { if (m.isMesh && m.name !== 'outline' && m.geometry) { m.geometry.boundingBox ?? m.geometry.computeBoundingBox(); const b = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld); tmpBox.union(b); } });
     if (tmpBox.isEmpty()) { line.visible = false; return; }
@@ -399,8 +427,8 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     applyInsets(dt);
     updateWalls(dt);
     const state = { t: time, dt };
-    for (const e of objects.values()) e.built.animate?.(state);
-    for (const c of characters) c.character.update(dt);
+    for (const e of objects.values()) if (e.group.visible) e.built.animate?.(state);
+    for (const c of characters) if (c.holder.visible) c.character.update(dt);
     if (!reducedMotion) {
       for (const l of lamps) if (l.userData.base) l.intensity = l.userData.base * (1 + 0.035 * Math.sin(time * 9 + l.userData.phase) + 0.02 * Math.sin(time * 23.7 + l.userData.phase * 2));
       if (marker.visible) marker.scale.setScalar(1 + 0.15 * Math.sin(time * 7));
@@ -415,6 +443,8 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     THREE, canvas, container, renderer, scene, camera, rig,
     get home() { return current; },
     get nav() { return nav; },
+    get level() { return level; },
+    setLevel,
     get seats() { return seats; },
     get editMode() { return editMode; },
     get scheme() { return skyNow.scheme === 'light' ? 'light' : 'dark'; },
@@ -426,13 +456,11 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
       if (!next?.spaces?.length) throw new Error('setHome: a home needs at least one space');
       const spacesSame = spaceSig === JSON.stringify(next.spaces);
       current = next;
-      if (!spacesSame) { spaceSig = JSON.stringify(next.spaces); rebuildRooms(); }
-      syncObjects();
       refreshNav();
-      assignLamps();
-      for (const r of spaces.values()) r.applied = null;
-      updateWalls(1);
-      fitBox(selBox, selected); fitBox(hoverBox, hovered && hovered !== selected ? hovered : null);
+      if (!spacesSame) { spaceSig = JSON.stringify(next.spaces); rebuildRooms(); }
+      syncObjects(spacesSame);
+      if (!current.spaces.some(s => s.level === level)) setLevel(current.spaces[0].level);
+      else showFloor(!spacesSame);
       emit('home', current);
     },
     pick,
@@ -458,13 +486,12 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     setCameraView(view, opts) { rig.set(view, opts); },
     // Centre the view on a space and zoom to fit it in the part of the canvas the insets leave free.
     frameRoom(spaceId, { animate = false } = {}) {
-      const s = current.spaces.find((x) => x.id === spaceId) ?? current.spaces[0];
+      const s = current.spaces.find(x => x.id === spaceId && x.level === level) ?? current.spaces.find(x => x.level === level);
+      framed = s.id;
       const c = { x: s.origin[0] + s.size[0] / 2, y: levelY(s.level) + 0.6, z: s.origin[1] + s.size[1] / 2 };
       const W = canvas.clientWidth || 1, H = canvas.clientHeight || 1, freeW = Math.max(200, W - insetGoal.left - insetGoal.right), freeH = Math.max(200, H - insetGoal.top - insetGoal.bottom);
       rig.set({ target: c, distance: rig.fit(s.size[0], s.size[1], STOREY, freeW / freeH) * Math.max(1, H / freeH) }, { animate });
     },
-    // Parked characters block paths: [{ level, x, z }] (world position). Rebuilds the navigation.
-    setBlockers(list) { blockers = list ?? []; nav = buildNav(current, { extra: blockers }); },
     cellToWorld(spaceId, x, z) { const s = current.spaces.find((q) => q.id === spaceId); return s ? { x: s.origin[0] + x + 0.5, y: levelY(s.level), z: s.origin[1] + z + 0.5 } : null; },
     occupancy(spaceId) {
       const s = current.spaces.find((q) => q.id === spaceId), out = [];
@@ -475,7 +502,7 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     objectEntry: (uid) => objects.get(uid) ?? null,
     objectScreenPoint(uid) { // CSS px of the top of an object, for tags and panels
       const e = objects.get(uid);
-      if (!e) return null;
+      if (!e || e.place.level !== level) return null;
       const v = new THREE.Vector3(e.place.x, e.place.y + 1.2, e.place.z).project(camera), r = canvas.getBoundingClientRect();
       return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height, behind: v.z > 1 };
     },
@@ -515,14 +542,11 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
   addEventListener('resize', resize);
   resize();
   applyLook();
-  spaceSig = JSON.stringify(current.spaces);
-  rebuildRooms();
-  syncObjects();
-  refreshNav();
-  assignLamps();
-  updateWalls(1);
+  world.setHome(home);
   world.frameRoom(current.spaces[0].id);
   rig.snap(rig.state().target);
-  raf = requestAnimationFrame(frame);
+  // Render after openHome has added its actors, without waiting for an animation
+  // frame: the browser can pause RAF until a doorway transition is ready.
+  world.ready = Promise.resolve().then(() => frame(performance.now()));
   return world;
 }
