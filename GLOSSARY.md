@@ -57,3 +57,25 @@ _Avoid_: prospect, company, account
 **Stage**:
 How far a relationship has gone: outreach, reply, meeting, qualified or deal. Outreach, reply and meeting count once per party, qualified once per counterparty, and deal once per separate signed document with that counterparty.
 _Avoid_: step, tier
+
+## Shared world
+
+**World**:
+The persistent landscape shared by one company's players, including their homes, villages and wilderness.
+_Avoid_: lobby, season map
+
+**Village**:
+A group of homes and public places connected by lanes around a shared centre. One world can contain many villages.
+_Avoid_: street, housing strip
+
+**Address**:
+A player's lasting claim to a particular plot in the world, independent of rank and roster order.
+_Avoid_: leaderboard position, spawn point
+
+**Home**:
+The player's own place at their address, where they can build, decorate and receive visitors.
+_Avoid_: profile, lobby
+
+**Gate**:
+The place on the public side of a home's front walk where a visitor arrives or returns to the village.
+_Avoid_: door, threshold
