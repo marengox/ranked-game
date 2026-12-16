@@ -374,3 +374,25 @@ test('demo: homes, guestbooks and appearances work in memory, never touch the da
   assert.equal((await (await live('/ranked/api/home/cleo', as('ben@northwind.example'))).json()).guestbook.length, 0);
   assert.equal(await count(db, 'game_guestbook'), 0);
 });
+
+test('only committed room changes publish a layout, including automatic trophies', async () => {
+  const changes = [];
+  const game = createGame({
+    db: new MemoryGameStore(), playerIds: () => ['ben'],
+    onHomeChanged: (owner, layout) => changes.push({ owner, ...layout }),
+  });
+  const home = defaultHome();
+  const edit = { type: 'home.set', key: 'move-chair', baseVersion: 0, payload: { home } };
+  home.objects.find(o => o.uid === 'armchair').at = [2, 3];
+  const moved = await game.act('ben', edit);
+  assert.deepEqual(changes, [{ owner: 'ben', version: moved.version, home: moved.event.payload.home }]);
+  assert.equal((await setHome(game, 'ben', home, moved.version)).noop, true);
+  await assert.rejects(setHome(game, 'ben', defaultHome(), 0), rejected(409, 'stale'));
+  await grant(game, 'ben', 'echo-shroud');
+  assert.equal(await game.settle('ben'), 1);
+  assert.equal(await game.settle('ben'), 0);
+  assert.equal((await game.act('ben', edit)).duplicate, true);
+  const saved = await game.home('ben');
+  assert.equal(changes.length, 2);
+  assert.deepEqual(changes[1], { owner: 'ben', version: saved.version, home: saved.home });
+});
