@@ -14,6 +14,7 @@ import { loadJudges } from './judge-runner.js';
 import { readSettings } from '../core/settings.js';
 import { judgeContext } from '../context/index.js';
 import { createGame, createDemoGame, launchWeekFrom, PgGameStore } from '../game/index.js';
+import { createPresence } from '../game/presence.js';
 import { demoBoard } from '../demo/demo.js';
 import { createJob, scheduleJob } from '../jobs/scheduler.js';
 import { createConnectorHost } from '../connectors/host.js';
@@ -28,7 +29,15 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   let launchWeek = null, configKey, configVersion = 0, refreshing;
   const boardSnapshot = createBoardSnapshot(store, { now, configVersion: () => configVersion });
   store.boardSnapshot = boardSnapshot; // shared Store supplied to connector feeds
-  const game = createGame({ db: new PgGameStore(store), board: async () => (await boardSnapshot()).board, now, log, launchWeek: () => launchWeek ?? launchWeekFrom('') });
+  const gameDb = new PgGameStore(store);
+  const presence = createPresence({
+    now, readHome: (owner) => gameDb.home(owner),
+    isPlayer: async (id) => (await db.query('SELECT 1 FROM players WHERE active AND id = $1', [id])).rows.length > 0,
+  });
+  const game = createGame({
+    db: gameDb, board: async () => (await boardSnapshot()).board, now, log,
+    launchWeek: () => launchWeek ?? launchWeekFrom(''), onHomeChanged: presence.homeChanged,
+  });
   const sky = createSky({ fetchFn: fetch, fallback: async () => (await readSettings(db))['company.office'] });
   let demoGame = null;
   let processing = null, live = null, stops = [], judge = givenJudge, idle = null;
@@ -77,7 +86,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const activity = () => readActivity(store, { now, game });
 
   return {
-    store, game, sky, refresh, boardSnapshot, versions, activity, now, connectors: host, reloadConnectors, request,
+    store, game, presence, sky, refresh, boardSnapshot, versions, activity, now, connectors: host, reloadConnectors, request,
     get handlers() { return handlers; },
     // Uses this judge from now on (tests use a fake runner; null goes back to unjudged events).
     useJudge(next) { judge = next; if (current) rebuildHandlers(); },
@@ -101,6 +110,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
       for (const stop of stops) stop();
       stops = [];
       host.close();
+      presence.close();
       live?.close();
       processing?.close();
     },

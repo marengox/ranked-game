@@ -1,0 +1,50 @@
+.village{position:fixed;inset:0;z-index:5;overflow:hidden;background:var(--page);user-select:none}
+.village-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+.village-bar,.village-prompt,.village-status{position:absolute;z-index:2;display:flex;align-items:center;gap:var(--gap)}
+.village-bar{top:var(--edge);left:var(--edge);gap:6px;padding:3px 6px;font:var(--fs-sm)/1 var(--f-head)}
+.village .ib{flex-direction:row;align-items:center;min-height:34px;gap:7px;padding:5px 8px}
+.village .ib .ui-ic{margin:0}
+.village-prompt,.village-status{font:500 clamp(14px,1.9vh,18px)/1.2 var(--f-body);pointer-events:none}
+.village-status{top:var(--edge);right:var(--edge);max-width:50vw}
+.village-prompt{left:50%;bottom:var(--edge);transform:translateX(-50%);width:max-content;max-width:95%;padding:6px 12px;text-align:center}
+.village-prompt .ib{pointer-events:auto;min-width:0;font-size:var(--fs-sm);color:var(--ink)}
+.village-prompt .ib>span:not(.ui-ic){overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.village-prompt kbd{font:inherit;border:2px solid var(--rule);padding:4px;color:var(--accent)}
+
+/* The same seasonal frame for the fieldbook, counter, keeper and survey. */
+.village-panel.box {
+  position:fixed; inset:0; margin:auto; width:min(680px,94vw); max-height:94vh; max-width:94vw;
+  overflow:auto; background:var(--panel-solid); background-clip:padding-box; padding:12px 16px 16px;
+  font:500 clamp(16px,2.2vh,20px)/1.38 var(--f-body);
+}
+.village-panel::backdrop { background:rgba(15,12,30,.48) }
+.village-panel header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px }
+.village-panel h2 { margin:5px 0 0; font:var(--fs-md)/1.4 var(--f-head) }
+.village-panel small { color:var(--ink2) }
+.village-panel header small { display:block; line-height:1.15 }
+.village-panel .ib { justify-content:center; font-size:var(--fs-sm); line-height:1.35; color:var(--ink) }
+.village-toast.box {
+  position:absolute; bottom:calc(var(--edge) + 82px); z-index:2; max-width:88%;
+  left:50%; transform:translateX(-50%); text-align:center; pointer-events:none;
+  font:500 clamp(15px,2.2vh,21px)/1.3 var(--f-body);
+}
+.village-bar .bar { justify-content:center; color:var(--ink); font-size:var(--fs-xs) }
+.vp-book { display:grid; gap:10px; font:500 clamp(16px,2vh,19px)/1.28 var(--f-body) }
+.vp-note { color:var(--ink2); border-top:2px solid var(--rule); padding-top:9px }
+.vp-filters,.vp-actions { display:flex; gap:6px; flex-wrap:wrap }
+.vp-filters .vp-action { flex:auto; min-width:0; font-size:var(--fs-xs); padding:5px }
+.vp-columns { display:grid; grid-template-columns:35% 1fr; gap:14px }
+.vp-list { display:flex; flex-direction:column; gap:5px; padding-right:5px; height:clamp(220px,49vh,475px) }
+.vp-list .vp-action { flex:none; flex-direction:column; align-items:start; gap:2px; text-align:left; padding:8px }
+.vp-list small { font:500 clamp(14px,1.9vh,17px)/1.16 var(--f-body); color:var(--ink2) }
+.vp-detail { display:flex; flex-direction:column; align-items:center; text-align:center; gap:9px; min-width:0; padding:3px }
+.vp-land { width:min(100%,42vh); height:auto; image-rendering:pixelated; box-shadow:0 0 0 3px #402338 }
+.vp-title { margin-top:6px; color:var(--accent); font:var(--fs-sm)/1.5 var(--f-head) }
+.vp-info { font-size:clamp(15px,2vh,19px); max-width:36ch }
+.vp-actions { justify-content:center; margin-top:auto }
+.vp-actions .ib { padding:10px; border-color:var(--accent) }
+@media(max-height:750px) {
+  .vp-land { width:min(100%,32vh) }
+  .village-panel.box { padding:8px 12px }
+  .village-panel header { margin-bottom:8px }
+}

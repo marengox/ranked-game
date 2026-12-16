@@ -10,6 +10,7 @@
 // A style without art gets a flat neutral tile.
 import { toGeometry, Grid3, fill, Box, RAMPS } from '../voxel/engine.js';
 import { VOXEL } from '../voxel/contract.js';
+import { buildStair } from './stairs.js';
 import { STOREY } from '../game/home.js';
 import { floorStyle, wallStyle } from './art/styles/index.js';
 
@@ -85,7 +86,7 @@ export function createRooms({ THREE, skyMaterial = null }) {
     return m.compose(new THREE.Vector3(...t), q, s);
   }
 
-  function build(space) {
+  function build(space, flights = []) {
     const [w, d] = space.size, group = new THREE.Group(), disposables = [];
     group.name = `space:${space.id}`;
     // floor
@@ -94,17 +95,53 @@ export function createRooms({ THREE, skyMaterial = null }) {
     for (let x = 0; x < w; x++) for (let z = 0; z < d; z++) { m4.makeTranslation(x, -FLOOR_H * VOXEL, z); floor.setMatrixAt(n++, m4); }
     floor.instanceMatrix.needsUpdate = true; floor.frustumCulled = false; floor.name = 'floor';
     group.add(floor);
-    disposables.push(floor.material);
+    disposables.push(floor, floor.material);
+    const stairs = [];
+    for (const flight of flights) {
+      const { from } = flight;
+      if (from.space !== space.id) continue;
+      const mesh = buildStair(THREE, flight);
+      mesh.position.set(from.x - space.origin[0], 0, from.z - space.origin[1]);
+      group.add(mesh); stairs.push(mesh);
+      disposables.push(mesh.geometry, mesh.material);
+    }
     // base slab under the floor (the diorama's plinth)
     const lip = 0.18, base = flat(w + lip * 2, 0.55, d + lip * 2, space.kind === 'room' ? '#2b2433' : '#3a4a2c', w / 2, -FLOOR_H * VOXEL - 0.275, d / 2);
     base.name = 'base';
     group.add(base);
+    // Keep a low outline around outdoor plots and between cut-away rooms.
+    // Door thresholds remain visible even when their lintels are hidden.
+    for (const wall of ['n', 'e', 's', 'w']) {
+      const doors = (space.openings ?? []).filter(o => o.kind === 'door' && o.wall === wall).sort((a, b) => a.at - b.at);
+      if (space.kind === 'room' && !doors.length) continue;
+      const horizontal = wall === 'n' || wall === 's', len = horizontal ? w : d;
+      const strip = (a, b, height, depth, color, y = height / 2) => {
+        if (a >= b) return;
+        const c = (a + b) / 2;
+        const x = horizontal ? c : wall === 'w' ? -depth / 2 : w + depth / 2;
+        const z = !horizontal ? c : wall === 'n' ? -depth / 2 : d + depth / 2;
+        const m = flat(horizontal ? b - a : depth, height, horizontal ? depth : b - a, color, x, y, z);
+        group.add(m);
+        disposables.push(m.geometry, m.material);
+      };
+      let start = 0;
+      const edge = end => strip(start, end, 0.2, 0.12, space.kind === 'garden' ? '#66804a' : WOOD);
+      for (const o of doors) {
+        if (o.to) {
+          edge(o.at);
+          strip(o.at, o.at + o.width, 0.025, 0.17, '#daa95f');
+        } else strip(o.at, o.at + o.width, 0.2, 0.95, '#756279', -0.12);
+        start = o.at + o.width;
+      }
+      if (space.kind !== 'room' || doors.some(o => o.to)) edge(len);
+    }
     const walls = {};
     if (space.kind === 'room') {
       const wg = wallGeo(space.style.walls);
       for (const wall of ['n', 'e', 's', 'w']) {
         const len = wall === 'n' || wall === 's' ? w : d, mate = mat({ transparent: false }), side = { material: mate, meshes: [], extras: [] };
         const ops = (space.openings ?? []).filter((o) => o.wall === wall);
+        side.linked = ops.some(o => o.kind === 'door' && o.to);
         const kind = (a) => ops.find((o) => a >= o.at && a < o.at + o.width)?.kind ?? null;
         const lists = { full: [], door: [], sill: [], lintel: [] };
         for (let a = 0; a < len; a++) {
@@ -118,7 +155,7 @@ export function createRooms({ THREE, skyMaterial = null }) {
           const im = new THREE.InstancedMesh(wg[name], mate, cells.length);
           cells.forEach((a, i) => im.setMatrixAt(i, wallMatrix(wall, a, w, d)));
           im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; im.name = `wall:${wall}:${name}`;
-          group.add(im); side.meshes.push(im);
+          group.add(im); side.meshes.push(im); disposables.push(im);
         }
         // frames of the openings
         for (const o of ops) {
@@ -132,9 +169,8 @@ export function createRooms({ THREE, skyMaterial = null }) {
             frame.add(flat(t, DOOR_H, depth, WOOD, x0 + t / 2, DOOR_H / 2, -depth / 2 + 0.02));
             frame.add(flat(t, DOOR_H, depth, WOOD, x1 - t / 2, DOOR_H / 2, -depth / 2 + 0.02));
             frame.add(flat(o.width, t, depth, WOOD_LIGHT, o.width / 2, DOOR_H - t / 2, -depth / 2 + 0.02));
-            // threshold and the step outside
+            // threshold
             frame.add(flat(o.width, 0.05, depth, '#5d5568', o.width / 2, -0.02, -depth / 2 + 0.02));
-            if (!o.to) frame.add(flat(o.width + 0.3, 0.18, 0.9, '#6e6676', o.width / 2, -0.09 - 0.04, -depth - 0.45 + 0.04));
           } else {
             const y0 = SILL, y1 = SILL + WINDOW_H;
             frame.add(flat(t, WINDOW_H, depth, WOOD, x0 + t / 2, (y0 + y1) / 2, -depth / 2 + 0.02));
@@ -167,7 +203,7 @@ export function createRooms({ THREE, skyMaterial = null }) {
       }
     }
     disposables.push(base.geometry, base.material);
-    return { group, walls, floor, dispose() { disposables.forEach((x) => x.dispose()); } };
+    return { group, walls, floor, stairs, dispose() { disposables.forEach((x) => x.dispose()); } };
   }
 
   return { build, dispose() { for (const s of geoCache.values()) for (const g of Object.values(s)) g.dispose(); geoCache.clear(); } };

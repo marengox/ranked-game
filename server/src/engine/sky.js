@@ -61,7 +61,8 @@ export function defaultLocation(place) {
 const NONE = (at) => ({ weather: 'clear', intensity: 0, at: new Date(at).toISOString(), source: 'none', location: null });
 const cellKey = (c) => c.lat.toFixed(1) + ',' + c.lon.toFixed(1);
 
-// createSky({ fallback, fetchFn, now }) -> { read(location | null) -> Promise<Result>, size() }. Never rejects.
+// createSky({ fallback, fetchFn, now }) -> { read(location | null, options?) -> Promise<Result>, size() }. Never rejects.
+// includePending: tell the World when to recheck a provisional answer, not a failed or unconfigured cell.
 // fallback: the default place, or an async function returning it (read per request, so a settings change applies).
 export function createSky({ fallback = null, fetchFn = globalThis.fetch, now = Date.now, ttlMs = TTL_MS, timeoutMs = FETCH_TIMEOUT_MS, waitMs = FIRST_WAIT_MS, maxCells = MAX_CELLS, demo = false } = {}) {
   const cache = new Map(); // key -> { value, at, failedAt, promise }
@@ -91,7 +92,7 @@ export function createSky({ fallback = null, fetchFn = globalThis.fetch, now = D
 
   return {
     size: () => cache.size,
-    async read(location = null) {
+    async read(location = null, { includePending = false } = {}) {
       try {
         const t = now();
         if (demo) return NONE(t);
@@ -113,8 +114,11 @@ export function createSky({ fallback = null, fetchFn = globalThis.fetch, now = D
           await Promise.race([entry.promise, new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
           clearTimeout(timer);
         }
-        if (entry.value && t - entry.at < STALE_MS + ttlMs) return entry.value;
-        return NONE(t);
+        const value = entry.value && t - entry.at < STALE_MS + ttlMs ? entry.value : NONE(t);
+        if (!includePending || !entry.promise) return value;
+        // A cold read has already waited; a stale read returns immediately.
+        // Never store the hint on the cached value shared with the Stage.
+        return { ...value, refreshAfterMs: Math.max(1, timeoutMs - (now() - t)) };
       } catch { return NONE(Date.now()); }
     },
   };

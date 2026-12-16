@@ -1,5 +1,5 @@
 // Player homes: the document format, validation, the default home and automatic trophy placement. Pure, shared by
-// the game (home scene, edit mode) and the server (validation of home actions). Read docs/ranked-game-home.md.
+// the game (home scene, edit mode) and the server (validation of home actions). See estate.js for construction plans.
 // OWNER (after the foundation): game-state-ext worker (keep the format; extend it compatibly).
 //
 // home = {
@@ -14,12 +14,12 @@
 // Floor and rug objects: at = the cell of the footprint's min corner after rotation (rot 1 and 3 swap w and d).
 // Wall objects: wall + at[0] = the cell along that wall (west to east on n/s, north to south on e/w), y = the height
 // cell of its bottom; footprint [w, h] runs along the wall and up. Rotation doesn't apply to wall objects.
-// Multiple rooms, storeys (level), gardens and yards are part of the format already; v1 ships one room.
+// Multiple rooms, storeys (level), gardens and yards all use the same v1 document.
 //
 // Extensions by game-state-ext (compatible: the format itself is unchanged):
 //   sanitizeHome(raw)                 -> a clean copy with only the known fields (the server stores this, never the raw body)
 //   settleHome({ home, placed }, earned) -> { home, placed, added }: auto-places earned trophies that were never placed
-//   checkHomeSet(raw, { owned, earned, placed }) -> { ok, errors, home, placed }: what the server (and the offline
+//   checkHomeSet(raw, { owned, earned, placed, previous }) -> { ok, errors, home, placed }: what the server (and the offline
 //                                        fallback) run for a save: sanitize, validateHome with the owner's items and
 //                                        trophies, then settle. The same function on both sides.
 //   normalizeGuestbookText(text), GUESTBOOK: the guestbook's text rules and limits, for both sides
@@ -30,6 +30,8 @@
 import { furnitureById, FLOOR_STYLES, WALL_STYLES } from './furniture.js';
 import { trophyById } from './trophies.js';
 import { itemById, SLOT_IDS } from './catalog.js';
+import { starterRoom, trophyEdge, footprintOf, mountOf, estateError, passageError } from './estate.js';
+export { footprintOf, mountOf };
 
 export const HOME_VERSION = 1;
 export const STOREY = 3;
@@ -41,12 +43,6 @@ export const GUESTBOOK = Object.freeze({ maxText: LIMITS.guestbookText, perDay: 
 
 const err = (path, message) => ({ path, message });
 export const wallLength = (space, wall) => (wall === 'n' || wall === 's' ? space.size[0] : space.size[1]);
-export function footprintOf(obj) {
-  if (obj.kind === 'stand' || obj.kind === 'trophy') return [1, 1];
-  const fp = furnitureById(obj.ref)?.footprint ?? [1, 1];
-  return obj.rot % 2 ? [fp[1], fp[0]] : fp;
-}
-export const mountOf = (obj) => (obj.kind === 'furniture' ? furnitureById(obj.ref)?.mount ?? 'floor' : 'floor');
 // The floor cells a floor/rug object covers, as 'x,z' strings.
 export function cellsOf(obj) {
   const [w, d] = footprintOf(obj), out = [];
@@ -110,7 +106,7 @@ export function validateHome(home, ctx = {}) {
       if (!WALLS.includes(o.wall)) return errors.push(err(p, 'Wall objects need a wall'));
       const [w, h] = furnitureById(o.ref).footprint, y = o.y ?? 0;
       if (!Number.isInteger(y) || o.at[0] < 0 || o.at[0] + w > wallLength(s, o.wall) || y < 0 || y + h > STOREY) return errors.push(err(p, 'Outside the wall'));
-      for (const op of s.openings ?? []) if (op.wall === o.wall && o.at[0] < op.at + op.width && op.at < o.at[0] + w) errors.push(err(p, 'Over a door or window'));
+      for (const op of s.openings ?? []) if (op.wall === o.wall && o.at[0] < op.at + op.width && op.at < o.at[0] + w) errors.push({ ...err(p, 'Over a door or window'), code: 'blocked_access' });
       for (const c of wallCellsOf(o)) { const k = `${s.id}|${c}`; if (walls.has(k)) errors.push(err(p, `Overlaps ${walls.get(k)}`)); walls.set(k, o.uid); }
     } else {
       if (![0, 1, 2, 3].includes(o.rot)) errors.push(err(p, 'Rotation must be 0..3'));
@@ -131,6 +127,10 @@ export function validateHome(home, ctx = {}) {
   });
   if (stands > LIMITS.stands) errors.push(err('objects', `At most ${LIMITS.stands} armor stands`));
   if (guestbooks > 1) errors.push(err('objects', 'Only one guestbook'));
+  if (!errors.length) {
+    const blocked = passageError(home);
+    if (blocked) errors.push(blocked);
+  }
   return { ok: errors.length === 0, errors };
 }
 
@@ -139,7 +139,7 @@ export function defaultHome() {
   const o = (uid, kind, ref, at, rot = 0, extra = {}) => ({ uid, kind, ref, space: 'main', at, rot, ...extra });
   return {
     v: HOME_VERSION,
-    spaces: [{ id: 'main', kind: 'room', name: 'Home', level: 0, origin: [0, 0], size: [10, 8], style: { floor: 'oak-planks', walls: 'plaster' }, openings: [{ wall: 's', at: 4, width: 2, kind: 'door', to: null }] }],
+    spaces: [starterRoom()],
     objects: [
       o('bed', 'furniture', 'single-bed', [0, 0]),
       o('side-table', 'furniture', 'side-table', [1, 0]),
@@ -170,15 +170,18 @@ export function autoPlaceTrophies(home, earned = []) {
     const c = op.wall === 'n' ? [op.at + a, 0] : op.wall === 's' ? [op.at + a, d - 1] : op.wall === 'w' ? [0, op.at + a] : [w - 1, op.at + a];
     taken.add(`${c[0]},${c[1]}`);
   }
-  const edge = [];
-  for (let x = 0; x < w; x++) edge.push([x, 0]);
-  for (let z = 1; z < d; z++) edge.push([w - 1, z]);
-  for (let z = 1; z < d; z++) edge.push([0, z]);
-  for (let x = 1; x < w - 1; x++) edge.push([x, d - 1]);
+  const edge = trophyEdge(room);
   let n = 0;
   for (const id of earned) {
     if (have.has(id) || !trophyById(id)) continue;
-    const spot = edge.find(([x, z]) => !taken.has(`${x},${z}`));
+    if (out.objects.length >= LIMITS.objects) break;
+    const spot = edge.find(([x, z]) => {
+      if (taken.has(`${x},${z}`)) return false;
+      // Settlement runs after validation (and on its own for new grants).
+      // A free edge cell can be the last path between two rooms.
+      const candidate = { kind: 'trophy', ref: id, space: room.id, at: [x, z] };
+      return !passageError({ ...out, objects: [...out.objects, candidate] });
+    });
     if (!spot) break;
     taken.add(`${spot[0]},${spot[1]}`);
     let uid; do uid = `trophy-${++n}`; while (out.objects.some((o) => o.uid === uid));
@@ -237,11 +240,16 @@ export function settleHome({ home, placed = [] }, earned = []) {
 // (owned or earned left out: that part is not checked, which is all a client without the owner's items can do)
 // A save: the owner's whole document, sanitized and validated against their items and earned trophies, then settled
 // (a trophy earned since the owner's last look is placed; one they put away is not).
-export function checkHomeSet(raw, { owned, earned, placed = [] } = {}) {
+// previous is the owner's trusted stored document, never part of raw.
+export function checkHomeSet(raw, { owned, earned, placed = [], previous } = {}) {
   const clean = sanitizeHome(raw);
   let result;
   try { result = validateHome(clean, { owned, trophies: earned && new Set(earned) }); } catch { result = { ok: false, errors: [err('', 'That is not a valid home')] }; }
   if (!result.ok) return { ok: false, errors: result.errors, home: null, placed };
+  if (owned || previous) {
+    const reason = estateError(clean, owned, previous);
+    if (reason) return { ok: false, errors: [err('spaces', reason)], home: null, placed };
+  }
   const settled = settleHome({ home: clean, placed }, earned ?? []);
   return { ok: true, errors: [], home: settled.home, placed: settled.placed };
 }

@@ -15,6 +15,30 @@ const place = (v) => {
   return Object.keys(v).every((k) => k === 'lat' || k === 'lon') ? null : 'only lat and lon are allowed';
 };
 
+// Fixed world cells around the HQ fountain. Keep in sync with the place picker in web/src/pages/admin/Regions.jsx.
+const PLACES = [[28, 0], [-28, 0], [0, -28], [0, 28]];
+const regions = (value) => {
+  if (!Array.isArray(value)) return 'must be a list of regions';
+  if (value.length > PLACES.length) return `Choose at most ${PLACES.length} regions.`;
+  const ids = new Set(['hq']);
+  const used = new Set();
+  for (const [i, region] of value.entries()) {
+    const row = `Region ${i + 1}:`;
+    if (!region || typeof region !== 'object' || Array.isArray(region)) return `${row} expected a city and a place.`;
+    if (Object.keys(region).some((k) => !['id', 'name', 'lat', 'lon', 'x', 'z'].includes(k))) return `${row} only id, name, lat, lon, x and z are allowed.`;
+    const { id, name, lat, lon, x, z } = region;
+    if (typeof id !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(id) || ids.has(id)) return `${row} each region needs a unique, valid id.`;
+    if (typeof name !== 'string' || !name.trim() || name.length > 60 || /[\x00-\x1f]/.test(name)) return `${row} enter a city name of 1 to 60 characters.`;
+    const problem = place({ lat, lon });
+    if (problem) return `${row} ${problem}`;
+    const anchor = PLACES.find(([ax, az]) => ax === x && az === z);
+    if (!anchor || used.has(anchor)) return `${row} choose an unused place near HQ.`;
+    ids.add(id);
+    used.add(anchor);
+  }
+  return null;
+};
+
 registerSettings({
   // Until this weekly close, late data keeps its real week (importing history when the company starts). Empty: never.
   'engine.backfillUntil': { default: '', validate: optionalDate, label: 'Backfill history until (a weekly close)' },
@@ -23,8 +47,9 @@ registerSettings({
   'engine.launchDay': { default: '', validate: optionalDate, label: '1.0 launch (its first game day; empty: the day after the first start)' },
   // The first weekly close that can grant game rewards. Empty: the first week of the first season.
   'game.launchWeek': { default: '', validate: optionalDate, label: 'First week that grants game rewards' },
-  // The default place for the game's weather when a viewer shares no location.
-  'company.office': { default: null, validate: place, label: 'Office location (weather)' },
+  // HQ also supplies the Stage's weather when the viewer shares no location.
+  'company.office': { default: null, validate: place, label: 'HQ location (daylight and weather)' },
+  'company.regions': { default: [], validate: regions, label: 'Office weather regions' },
 });
 
 export async function readPlayers(q, { all = false } = {}) {
