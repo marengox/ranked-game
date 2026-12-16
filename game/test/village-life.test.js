@@ -51,8 +51,9 @@ function setup(t) {
       };
     },
   };
+  const names = new Map([['ada', 'Ada']]);
   const life = createVillageLife({
-    district, me: 'ada', store, players: [{ id: 'ada', name: 'Ada' }],
+    district, me: 'ada', store, names,
     hud, view: { scene, addScenery(group) { scene.add(group); } },
     now: () => ms, sunLongitude: 0, reducedMotion: true,
     ride: () => moves.push('mount'), launchBoat: () => moves.push('boat'),
@@ -73,7 +74,7 @@ function setup(t) {
     life.dispose();
     if (!old) delete globalThis.document; else globalThis.document = old;
   });
-  return { life, store, scene, district, update, moves, click, get panel() { return panel; }, advance(n) { ms += n; } };
+  return { life, store, scene, district, names, update, moves, click, get panel() { return panel; }, advance(n) { ms += n; } };
 }
 
 test('a keeper, a working counter and a landmark dispatch through the same picker; disposal removes their meshes', async t => {
@@ -108,6 +109,38 @@ test('a keeper, a working counter and a landmark dispatch through the same picke
   assert.ok(!life.busy);
   life.dispose();
   assert.equal(scene.children.length, 0);
+});
+
+test('Homes keeps the search open as the board and active Gates arrive in either order', t => {
+  const h = setup(t);
+  const { life, district, moves, click, names } = h;
+  const ada = { id: 'ada', slot: 0 }, wren = { id: 'wren', slot: 1 };
+  life.open('homes');
+  const find = name => h.panel.content.all.find(n => n.textContent === name);
+  const search = h.panel.content.all.find(n => n.tagName === 'input');
+  search.value = 'wre';
+  search.dispatchEvent(new Event('input'));
+  assert.ok(find('0 Homes'));
+
+  // The street may arrive before a new player's board entry.
+  district.syncHomes([ada, wren]);
+  life.syncHomes();
+  assert.ok(find('0 Homes'));
+  names.set('wren', 'Wren');
+  life.syncHomes();
+  assert.ok(find('Wren'));
+  // A player with historical scores can stay on the board while inactive.
+  district.syncHomes([ada]);
+  life.syncHomes();
+  assert.ok(find('0 Homes'));
+  assert.equal(find('Visit'), undefined);
+  district.syncHomes([ada, wren]);
+  life.syncHomes();
+  assert.equal(h.panel.content.all.find(n => n.tagName === 'input'), search);
+  assert.equal(search.value, 'wre');
+  assert.ok(find('Wren'));
+  click('Visit');
+  assert.deepEqual(moves, ['wren']);
 });
 
 test('a player opts in from shore, sees a peer, finishes at rest and can start a skiff without leaking the session', async t => {

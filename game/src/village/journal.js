@@ -14,7 +14,7 @@ const activities = [
   ['swim', 'First swim', null, 'Step into the water to swim.'],
 ];
 
-export function createJournal({ root, scene, district, me, players, openPanel, notify, travelTo, visitHome, store }) {
+export function createJournal({ root, scene, district, me, names, openPanel, notify, travelTo, visitHome, store }) {
   const doc = root.ownerDocument;
   function node(tag, cls, text = '') {
     const el = doc.createElement(tag);
@@ -36,7 +36,7 @@ export function createJournal({ root, scene, district, me, players, openPanel, n
   const cue = node('div', 'box vj-cue');
   cue.hidden = true;
   root.append(cue);
-  let close, tracking, disposed = false, refresh;
+  let close, tracking, disposed = false, refresh, refreshHomes;
   book.ready.then(() => refresh?.());
 
   function update(dt, pose) {
@@ -156,9 +156,7 @@ export function createJournal({ root, scene, district, me, players, openPanel, n
   }
 
   function homes(page) {
-    const names = new Map(players.map(p => [p.id, p.name]));
-    const entries = district.homes.filter(h => h.id !== me && names.has(h.id))
-      .map(({ id }) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
+    let entries;
     const search = node('input', 'vj-select');
     search.type = 'search';
     search.placeholder = 'Find a Home by name';
@@ -188,8 +186,15 @@ export function createJournal({ root, scene, district, me, players, openPanel, n
     }
     search.value = '';
     search.addEventListener('input', filter);
-    filter();
     page.append(search, list);
+    // Rebuild just the results, not the dialog or focused search field.
+    function sync() {
+      entries = district.homes.filter(h => h.id !== me && names.has(h.id))
+        .map(({ id }) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
+      filter();
+    }
+    sync();
+    return sync;
   }
 
   let show;
@@ -204,8 +209,9 @@ export function createJournal({ root, scene, district, me, players, openPanel, n
       page.replaceChildren();
       page.scrollTop = 0;
       if (book.failed) page.append(caption('Sync interrupted · new notes may not be saved'));
+      refreshHomes = null;
       if (tab === 'map') map(page, site?.id);
-      else if (tab === 'homes') homes(page);
+      else if (tab === 'homes') refreshHomes = homes(page);
       else if (tab === 'activities') life(page);
       else journal(page, site);
       refresh = tab === 'homes' ? null : () => show(tab, site);
@@ -219,12 +225,13 @@ export function createJournal({ root, scene, district, me, players, openPanel, n
     show(tab, featured);
     close = openPanel({
       title: 'Fieldbook', kicker: 'Personal journal', content,
-      onClose() { close = refresh = show = null; },
+      onClose() { close = refresh = refreshHomes = show = null; },
     });
   }
 
   return {
     root: art.root, targets: district.discoveries, update, open, record: book.record, nearby: book.nearby,
+    syncHomes() { refreshHomes?.(); },
     use(site) {
       if (disposed || !book.inspect(site)) return false;
       if (tracking?.name === site.clue) tracking = null;

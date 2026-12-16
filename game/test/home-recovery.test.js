@@ -152,6 +152,89 @@ test('Keep Draft freezes edits until failed admission aborts; disposal preserves
   assert.equal(open().resume(), false);
 });
 
+test('Keep Draft reopens a merged ninth stand for repair without losing the private finish', async () => {
+  const { client, open, edit } = fixture();
+  const initial = open();
+  initial.start();
+  const stand = { kind: 'stand', ref: 'armor-stand' };
+  for (let i = 0; i < 6; i++) assert.equal(initial.placeAuto(stand), true);
+  assert.equal(await initial.save(), true);
+
+  const mine = edit('keep'), other = open('stay', { storage: memoryStorage() });
+  other.start();
+  for (const [editor, x] of [[mine, 2], [other, 3]]) {
+    editor.beginPlace(stand);
+    assert.equal(editor.commit({ space: 'main', cell: [x, 1] }), true);
+  }
+  const privateId = mine.state().selectedObject.uid;
+  assert.equal(await other.save(), true);
+  assert.equal(await mine.save(), false);
+  assert.match(mine.state().error.details.join(' '), /8 armor stands/);
+  assert.equal(await mine.canLeave(signal()), true);
+  mine.dispose();
+
+  const next = open();
+  assert.equal(next.resume(), true);
+  assert.equal(style(next.home).walls, 'brick');
+  assert.equal(next.home.objects.filter(o => o.kind === 'stand').length, 9);
+  assert.equal(checkHomeSet(next.home).ok, false);
+  assert.equal(await next.save(), false, 'the public limit still applies');
+  assert.equal(style(client.home).walls, 'plaster');
+  next.select(privateId);
+  next.remove();
+  assert.equal(await next.save(), true);
+  assert.equal(style(client.home).walls, 'brick');
+  assert.equal(open().resume(), false);
+});
+
+test('reopening a crowded merge retains every piece and both copies of a disputed trophy', async () => {
+  const { client, open, edit } = fixture();
+  const home = defaultHome();
+  home.spaces[0].size = [20, 20];
+  home.objects = Array.from({ length: 148 }, (_, i) => ({
+    uid: `plant-${i}`, kind: 'furniture', ref: 'potted-plant', space: 'main', at: [i % 20, Math.floor(i / 20)], rot: 0,
+  }));
+  client.home = checkHomeSet(home).home;
+  const mine = edit('keep'), other = open('stay', { storage: memoryStorage() });
+  other.start();
+  for (const [editor, x] of [[mine, 1], [other, 2]]) {
+    editor.beginPlace({ kind: 'trophy', ref: 'trophy-echo' });
+    assert.equal(editor.commit({ space: 'main', cell: [x, 10] }), true);
+    editor.beginPlace({ kind: 'furniture', ref: 'potted-plant' });
+    assert.equal(editor.commit({ space: 'main', cell: [x, 11] }), true);
+  }
+  assert.equal(await other.save(), true);
+  assert.equal(await mine.save(), false);
+  assert.match(mine.state().error.details.join(' '), /150 objects/);
+  assert.match(mine.state().error.details.join(' '), /placed twice/);
+  const ids = mine.home.objects.map(o => o.uid);
+  assert.equal(ids.length, 152);
+  assert.equal(await mine.canLeave(signal()), true);
+  mine.dispose();
+
+  const next = open();
+  assert.equal(next.resume(), true);
+  assert.deepEqual(next.home.objects.map(o => o.uid), ids);
+  assert.equal(next.home.objects.filter(o => o.kind === 'trophy').length, 2);
+  assert.equal(checkHomeSet(next.home).ok, false);
+  assert.equal(await next.save(), false);
+  assert.equal(client.home.objects.length, 150);
+});
+
+test('recovery rejects malformed pieces and invalid saved bases even alongside a repairable overlap', () => {
+  const { open } = fixture();
+  const home = defaultHome();
+  home.objects.push({ ...home.objects[0], uid: 'second-bed' });
+  const snapshot = { home, base: { version: 0, home: defaultHome() } };
+  const resume = () => open('stay', { storage: { getItem: () => JSON.stringify(snapshot) } }).resume();
+  assert.equal(resume(), true);
+  home.objects.at(-1).uid = home.objects[0].uid;
+  assert.equal(resume(), false);
+  home.objects.at(-1).uid = 'second-bed';
+  snapshot.base.home = home;
+  assert.equal(resume(), false);
+});
+
 test('blocked storage never reports Keep Draft as successful', async () => {
   const { edit } = fixture();
   const ed = edit('keep', { storage: { setItem() { throw new Error('full'); } } });

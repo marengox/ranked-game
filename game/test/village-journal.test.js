@@ -184,16 +184,16 @@ test('the public journal routes visits, opens an illustrated note, and never tur
   const { district } = fixture(), scene = new Scene();
   const root = mockDocument().createElement('div');
   const trips = [], visits = [], saved = [];
-  const players = [{ id: 'me', name: 'One' }, { id: 'guest', name: '<two>' }];
+  const names = new Map([['me', 'One'], ['guest', '<two>']]);
   // The directory must remain searchable past the first visible batch.
   for (let i = 2; i < 500; i++) {
     const id = 'owner-' + i;
-    players.push({ id, name: 'Owner ' + i });
+    names.set(id, 'Owner ' + i);
     district.homes.push({ id, center: { x: i * 20, z: -500 } });
   }
   let panel;
   const journal = createJournal({
-    root, scene, district, me: 'me', players,
+    root, scene, district, me: 'me', names,
     store: {
       async get() { return { cells: [], records: {} }; },
       async record(id) { saved.push(id); return { records: { [id]: { count: 1 } } }; },

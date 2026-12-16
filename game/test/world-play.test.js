@@ -179,6 +179,32 @@ test('a plot choice keeps the survey, moves the saved building, and reopens on t
   again.dispose();
 });
 
+test('an open Village updates surveyed Gates without changing terrain or waiting for the board', async t => {
+  const ada = { id: 'ada', slot: 0 }, wren = { id: 'wren', slot: 1 };
+  let addresses = [ada];
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ district: {
+    seed: 'demo', surveySize: addresses.length + 64, addresses,
+  } }));
+  const { play, visit } = playHarness({ source: 'api', board: { players: [{ id: 'ada', name: 'Ada' }] } });
+  const { view, dispose } = await (await visit('village'))();
+  t.after(dispose);
+  const { lots, homes } = view.district;
+  const first = homes[0];
+  addresses = [ada, wren, { id: 'later', slot: lots.length }];
+  await play.refreshWorld();
+  assert.deepEqual(homes.map(h => h.id), ['ada', 'wren']);
+  const gate = homes[1].gate;
+  addresses = [ada];
+  await play.refreshWorld();
+  assert.deepEqual(homes, [first]);
+  addresses = [ada, wren];
+  await play.refreshWorld();
+  assert.equal(homes[1].gate, gate);
+  assert.equal(homes[0], first);
+  assert.equal(view.district.lots, lots);
+  assert.equal(view.changes, 3);
+});
+
 test('a late street read cannot reverse a newer relocation or redraw an unchanged Village', async t => {
   const street = slot => Response.json({ district: {
     seed: 'demo', surveySize: 66, addresses: [{ id: 'ada', stage: 2, slot }, { id: 'ben', stage: 0, slot: 4 }],

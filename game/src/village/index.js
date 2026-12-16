@@ -17,7 +17,10 @@ export function openVillage({
   container, district, me, game, players = [], reducedMotion = false, spawn, fromHome, sky,
   store, plots, now, sunLongitude, onEnter, onExit, onMove = () => {}, pixelRatio,
 }) {
-  const hud = mountHud(container, players, me, onExit, !!plots);
+  // The board supplies names, the district supplies active Gates. Their
+  // requests run in parallel, so either one can complete the directory.
+  const names = new Map(players.map(p => [p.id, p.name]));
+  const hud = mountHud(container, names, me, onExit, !!plots);
   const { root, canvas } = hud;
   const start = spawn && district.clear(spawn.x, spawn.z) ? spawn : district.spawn;
   let renderer, view, art, actors, life, input, observer, pose;
@@ -80,9 +83,9 @@ export function openVillage({
     const { camera, scene } = view;
     art = createVillageArt({ district, reducedMotion, camera });
     view.addScenery(art.root);
-    actors = createVillageActors({ scene, camera, district, me, game, players, reducedMotion, createTravelVisual });
+    actors = createVillageActors({ scene, camera, district, me, game, names, reducedMotion, createTravelVisual });
     life = createVillageLife({
-      hud, view, district, me, players, store, plots, now, sunLongitude, reducedMotion,
+      hud, view, district, me, names, store, plots, now, sunLongitude, reducedMotion,
       ride() { if (input.ride()) hud.notify('On horseback · E to dismount'); },
       launchBoat(venue) { if (input.launchBoat(venue)) hud.notify('Under sail · E to swim'); },
       travelTo: point => input.travelTo(point),
@@ -120,7 +123,16 @@ export function openVillage({
         actors.setPeers(peers);
         life.setPeers(peers);
       },
+      setPlayers(next) {
+        if (next.length === names.size && next.every(p => names.get(p.id) === p.name)) return;
+        names.clear();
+        for (const { id, name } of next) names.set(id, name);
+        hud.syncNames();
+        actors.syncNames();
+        life.syncHomes();
+      },
       syncHomes() {
+        life.syncHomes();
         if (art.syncHomes()) view.invalidateShadows();
         // If a previously bare lot appears under a walker, step out to that
         // Gate, not the square. Never move spectators elsewhere in town.

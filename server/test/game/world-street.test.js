@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { addPlayer, removePlayer, updatePlayer } from '../../src/api/players.js';
 import { createSession, SESSION_COOKIE } from '../../src/core/sessions.js';
 import { seedDemo } from '../../src/demo/seed.js';
 import { engineFor } from '../../src/engine/service.js';
@@ -61,4 +62,38 @@ test('a visitor learns only the built stage, and a deliberate plot move invalida
   assert.equal((await ben.get('/play/api/home/ada')).data.home.spaces[1].id, 'study');
   const demo = await ben.get('/play/api/world?demo=1&district=1');
   assert.equal(find(demo.data.district).stage, 0);
+});
+
+test('an open Village learns of new, inactive and returning neighbours without a Home save or move', async t => {
+  const app = await startApp();
+  const { db } = app;
+  const engine = engineFor({ db });
+  t.after(() => { engine.close(); return app.close(); });
+  await seedDemo(db, { now: new Date() });
+  const { rows: [ada] } = await db.query("SELECT user_id FROM players WHERE id = 'ada'");
+  const viewer = app.client();
+  viewer.jar.set(SESSION_COOKIE, await createSession(db, ada.user_id));
+  const version = async () => (await viewer.get('/play/api/versions')).data.worldVersion;
+  const gate = async () => (await viewer.get('/play/api/world?district=1')).data.district.addresses.find(a => a.id === 'wren');
+
+  const before = await version();
+  assert.equal(await gate(), undefined);
+  await addPlayer(db, { name: 'Finch', active: false });
+  await updatePlayer(db, 'ada', { lane: 'design' });
+  assert.equal(await version(), before, 'no change to active Gates');
+  await addPlayer(db, { name: 'Wren' });
+  const added = await version(), first = await gate();
+  assert.ok(first);
+  assert.notEqual(added, before, 'new Gate');
+  await updatePlayer(db, 'wren', { active: false });
+  const away = await version();
+  assert.equal(await gate(), undefined);
+  assert.notEqual(away, added, 'inactive Gate');
+  await updatePlayer(db, 'wren', { active: true });
+  assert.deepEqual(await gate(), first);
+  const restored = await version();
+  assert.notEqual(restored, away, 'restored Gate');
+  await removePlayer(db, 'wren');
+  assert.equal(await gate(), undefined);
+  assert.notEqual(await version(), restored, 'deleted Gate');
 });

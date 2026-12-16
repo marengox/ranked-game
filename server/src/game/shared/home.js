@@ -42,6 +42,9 @@ export const LIMITS = Object.freeze({ spaces: 12, objects: 150, stands: 8, minSi
 export const GUESTBOOK = Object.freeze({ maxText: LIMITS.guestbookText, perDay: 3, shown: 200 });
 
 const err = (path, message) => ({ path, message });
+// Two valid edits can conflict when combined. The pieces are safe to display
+// in a private draft, but the owner must repair the layout before saving.
+const conflict = (path, message) => ({ path, message, code: 'layout_conflict' });
 export const wallLength = (space, wall) => (wall === 'n' || wall === 's' ? space.size[0] : space.size[1]);
 // The floor cells a floor/rug object covers, as 'x,z' strings.
 export function cellsOf(obj) {
@@ -82,7 +85,7 @@ export function validateHome(home, ctx = {}) {
       if (!WALLS.includes(o.wall) || !['door', 'window'].includes(o.kind) || !Number.isInteger(o.at) || !Number.isInteger(o.width) || o.width < 1 || o.at < 0 || o.at + o.width > wallLength(s, o.wall)) errors.push(err(`${p}.openings[${j}]`, 'Bad opening'));
     }
   });
-  if (objects.length > LIMITS.objects) errors.push(err('objects', `At most ${LIMITS.objects} objects`));
+  if (objects.length > LIMITS.objects) errors.push(conflict('objects', `At most ${LIMITS.objects} objects`));
   const uids = new Set(), floor = new Map(), rugs = new Map(), walls = new Map(), trophiesPlaced = new Set();
   let stands = 0, guestbooks = 0;
   objects.forEach((o, i) => {
@@ -96,7 +99,7 @@ export function validateHome(home, ctx = {}) {
     else if (o.kind === 'stand') { if (o.ref !== STAND) return errors.push(err(p, `Unknown stand "${o.ref}"`)); stands++; }
     else if (o.kind === 'trophy') {
       if (!trophyById(o.ref)) return errors.push(err(p, `Unknown trophy "${o.ref}"`));
-      if (trophiesPlaced.has(o.ref)) errors.push(err(p, `Trophy "${o.ref}" placed twice`));
+      if (trophiesPlaced.has(o.ref)) errors.push(conflict(p, `Trophy "${o.ref}" placed twice`));
       trophiesPlaced.add(o.ref);
       if (ctx.trophies && !ctx.trophies.has(o.ref)) errors.push(err(p, `Trophy "${o.ref}" not earned`));
     } else return errors.push(err(p, `Unknown object kind "${o.kind}"`));
@@ -107,13 +110,13 @@ export function validateHome(home, ctx = {}) {
       const [w, h] = furnitureById(o.ref).footprint, y = o.y ?? 0;
       if (!Number.isInteger(y) || o.at[0] < 0 || o.at[0] + w > wallLength(s, o.wall) || y < 0 || y + h > STOREY) return errors.push(err(p, 'Outside the wall'));
       for (const op of s.openings ?? []) if (op.wall === o.wall && o.at[0] < op.at + op.width && op.at < o.at[0] + w) errors.push({ ...err(p, 'Over a door or window'), code: 'blocked_access' });
-      for (const c of wallCellsOf(o)) { const k = `${s.id}|${c}`; if (walls.has(k)) errors.push(err(p, `Overlaps ${walls.get(k)}`)); walls.set(k, o.uid); }
+      for (const c of wallCellsOf(o)) { const k = `${s.id}|${c}`; if (walls.has(k)) errors.push(conflict(p, `Overlaps ${walls.get(k)}`)); walls.set(k, o.uid); }
     } else {
       if (![0, 1, 2, 3].includes(o.rot)) errors.push(err(p, 'Rotation must be 0..3'));
       const [w, d] = footprintOf(o);
       if (o.at[0] < 0 || o.at[1] < 0 || o.at[0] + w > s.size[0] || o.at[1] + d > s.size[1]) return errors.push(err(p, 'Outside the room'));
       const layer = mount === 'rug' ? rugs : floor;
-      for (const c of cellsOf(o)) { const k = `${s.id}|${c}`; if (layer.has(k)) errors.push(err(p, `Overlaps ${layer.get(k)}`)); layer.set(k, o.uid); }
+      for (const c of cellsOf(o)) { const k = `${s.id}|${c}`; if (layer.has(k)) errors.push(conflict(p, `Overlaps ${layer.get(k)}`)); layer.set(k, o.uid); }
     }
     if (o.kind === 'stand') {
       const l = o.data?.loadout ?? {};
@@ -125,8 +128,8 @@ export function validateHome(home, ctx = {}) {
       }
     }
   });
-  if (stands > LIMITS.stands) errors.push(err('objects', `At most ${LIMITS.stands} armor stands`));
-  if (guestbooks > 1) errors.push(err('objects', 'Only one guestbook'));
+  if (stands > LIMITS.stands) errors.push(conflict('objects', `At most ${LIMITS.stands} armor stands`));
+  if (guestbooks > 1) errors.push(conflict('objects', 'Only one guestbook'));
   if (!errors.length) {
     const blocked = passageError(home);
     if (blocked) errors.push(blocked);
@@ -199,6 +202,19 @@ const pair = (v) => (Array.isArray(v) ? v.slice(0, 2) : v);
 // It never throws and never repairs a wrong value: validateHome still sees it and rejects. Lists are cut one past their
 // limit so the limit error shows without walking a huge array.
 export function sanitizeHome(raw) {
+  return cleanHome(raw, LIMITS.objects);
+}
+
+// A merge can exceed the publication limit by more than one piece. Only
+// validated private checkpoints may keep the full list for repair.
+export function recoverHomeDraft(raw) {
+  if (!Array.isArray(raw?.objects)) return null;
+  const { errors } = validateHome(raw);
+  if (errors.some(e => e.code !== 'layout_conflict' && e.code !== 'blocked_access')) return null;
+  return cleanHome(raw, raw.objects.length);
+}
+
+function cleanHome(raw, maxObjects) {
   if (!isObj(raw)) return raw;
   const list = (v, max) => (Array.isArray(v) ? v.slice(0, max + 1) : []);
   return {
@@ -211,7 +227,7 @@ export function sanitizeHome(raw) {
         openings: list(s.openings, LIMITS.openings).map((o) => (isObj(o) ? { wall: o.wall, at: o.at, width: o.width, kind: o.kind, to: typeof o.to === 'string' ? o.to.slice(0, LIMITS.uid) : null } : {})),
       };
     }),
-    objects: list(raw.objects, LIMITS.objects).map((o) => {
+    objects: list(raw.objects, maxObjects).map((o) => {
       if (!isObj(o)) return {};
       const out = { uid: o.uid, kind: o.kind, ref: o.ref, space: o.space, at: pair(o.at), rot: o.rot };
       if (o.wall !== undefined) out.wall = o.wall;

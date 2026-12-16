@@ -54,6 +54,7 @@ test('live routes enforce player auth, isolate demo and invalidate board even wi
   const next=new TextDecoder().decode((await reader.read()).value);
   const after=JSON.parse(next.split('data: ')[1].split('\n')[0]);
   assert.notEqual(after.boardVersion,before.boardVersion);assert.equal(after.gameVersion,before.gameVersion);
+  assert.equal(after.worldVersion,before.worldVersion, 'scoring alone does not invalidate the Village');
   assert.equal(live.size,1);
   abort.abort();await reader.cancel().catch(()=>{});await until(()=>live.size===0);
   assert.equal((await(await fetch(base+'activity',{headers:user})).json()).items.length,0);

@@ -144,7 +144,7 @@ test('nearby riders share only GPU resources and release them exactly once, neve
 test('real local actor receives borrowed travel immediately and settles across the waterline', t => {
   const scene = new THREE.Scene();
   const actors = createVillageActors({
-    scene, me: 'traveller', players: [], createTravelVisual,
+    scene, me: 'traveller', names: new Map(), createTravelVisual,
     district: { height: () => 0, ground: (x, z) => z >= 1 ? 'water' : 'sand' },
   });
   t.after(() => actors.dispose());

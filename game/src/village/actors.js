@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createCrowd } from './crowd.js';
 import { createCharacter } from '../voxel/character.js';
 
-// Paint once per arrival. A world-space sprite follows the avatar, tests depth against
+// Paint once per arrival or name change. A world-space sprite follows the avatar, tests depth against
 // buildings and needs neither per-frame text layout nor a DOM overlay.
 function nameplate(name, height) {
   const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
@@ -41,8 +41,7 @@ function nameplate(name, height) {
 // bone, so do not rebuild rigs on every packet, camera turn or rank tie.
 const NEIGHBOURS = 5;
 
-export function createVillageActors({ scene, me, game, players, reducedMotion, district, camera, createTravelVisual }) {
-  const names = new Map(players.map(p => [p.id, p.name]));
+export function createVillageActors({ scene, me, game, names, reducedMotion, district, camera, createTravelVisual }) {
   const shadowGeo = new THREE.CircleGeometry(0.31, 20);
   const shadowMat = new THREE.MeshBasicMaterial({ color: 0x211824, transparent: true, opacity: 0.24, depthWrite: false });
   const peers = new Map();
@@ -105,11 +104,28 @@ export function createVillageActors({ scene, me, game, players, reducedMotion, d
     shadow.renderOrder = 1;
     root.userData.playerId = id;
     root.add(character.root, shadow);
-    const marker = target && nameplate(names.get(id) || 'Player', character.bounds().height);
-    if (marker) root.add(marker);
-    actor.rig = { root, character, marker, labelY: marker?.position.y, shadow, speed: 0 };
+    actor.rig = { root, character, shadow, speed: 0 };
+    if (target) syncName(actor);
     scene.add(root);
     if (target) animate(actor, target, 0, 0);
+  }
+
+  function releaseMarker(marker) {
+    if (!marker) return;
+    marker.removeFromParent();
+    marker.material.map.dispose();
+    marker.material.dispose(); // Three owns the shared Sprite geometry.
+  }
+
+  function syncName({ id, rig }) {
+    if (!rig) return;
+    const name = names.get(id) || 'Player';
+    if (rig.name === name) return;
+    releaseMarker(rig.marker);
+    rig.name = name;
+    rig.marker = nameplate(name, rig.character.bounds().height);
+    rig.labelY = rig.marker.position.y;
+    rig.root.add(rig.marker);
   }
 
   function release(actor) {
@@ -118,10 +134,7 @@ export function createVillageActors({ scene, me, game, players, reducedMotion, d
     root.removeFromParent();
     travel?.dispose();
     character.dispose();
-    if (marker) {
-      marker.material.map.dispose();
-      marker.material.dispose(); // Three owns the shared Sprite geometry.
-    }
+    releaseMarker(marker);
     actor.rig = null;
   }
 
@@ -283,6 +296,7 @@ export function createVillageActors({ scene, me, game, players, reducedMotion, d
   return {
     ready: Promise.resolve(),
     setPeers,
+    syncNames() { peers.forEach(syncName); },
     counts() {
       const self = local?.rig ? 1 : 0, instanced = crowd?.count ?? 0;
       const total = peers.size + self;

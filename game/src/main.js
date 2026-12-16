@@ -154,6 +154,7 @@ async function start() {
     const next = derive(board, deriveOpts); // derive before touching the last good board
     data.board = board;
     usePlayers(board);
+    play.village?.setPlayers(board.players);
     s = next;
     root.dataset.art = s.theme;
     hud.render(s, { game, me: data.me, demo: data.demo, googleWarning: data.googleWarning, branding });

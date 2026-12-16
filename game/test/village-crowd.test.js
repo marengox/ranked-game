@@ -20,8 +20,8 @@ function square(t, options = {}) {
   t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   camera.position.set(0, 10, 10);
-  const players = peers.map(({ id }) => ({ id, name: id }));
-  const actors = createVillageActors({ scene, camera, players, me: me.id, ...options });
+  const names = new Map(peers.map(({ id }) => [id, id]));
+  const actors = createVillageActors({ scene, camera, names, me: me.id, ...options });
   actors.update(0, me);
   t.after(() => actors.dispose());
   return { actors, scene, labels };

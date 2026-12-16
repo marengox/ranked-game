@@ -9,14 +9,14 @@ import { openPlotPicker } from './plot-picker.js';
 const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function createVillageLife({
-  hud, view, district, me, players, store, plots, reducedMotion, now = Date.now, sunLongitude,
+  hud, view, district, me, names, store, plots, reducedMotion, now = Date.now, sunLongitude,
   ride, launchBoat, travelTo, visitHome,
 }) {
   const { scene, camera } = view;
   const { root, notify, openPanel } = hud;
   const venues = createVenues({ district, camera });
   view.addScenery(venues.root);
-  const journal = createJournal({ root, scene, district, me, players, openPanel, notify, travelTo, visitHome, store });
+  const journal = createJournal({ root, scene, district, me, names, openPanel, notify, travelTo, visitHome, store });
   const activities = createActivities({
     root, scene, district, me, now, reducedMotion, notify, openPanel, ride, launchBoat,
     openJournal: () => journal.open('journal'), record: journal.record,
@@ -65,7 +65,7 @@ export function createVillageLife({
   return {
     roots: [venues.root, residents.root, journal.root],
     target: id => counters.get(id) ?? journal.targets.find(t => t.id === id) ?? residents.targets.find(t => t.id === id),
-    nearby, use, open, setPeers: activities.setPeers,
+    nearby, use, open, setPeers: activities.setPeers, syncHomes: journal.syncHomes,
     get busy() { return hud.busy; },
     get running() { return activities.activity === 'guild'; },
     cancel() { return hud.closePanel?.() || activities.cancel(); },

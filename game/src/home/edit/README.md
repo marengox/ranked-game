@@ -23,7 +23,7 @@ In Edit Home, choose Build and add one of the available plans to the private dra
 
 The floor and room picker, Build's room list and canvas picks change the active space. `editor.selectRoom(id)` keeps a held piece in hand for moves between floors. The Room tab and keyboard placement target the selected space. Outdoors, only the floor has a finish.
 
-A rebase keeps the longer compatible plan and merges finishes and objects separately. If tabs chose different plans, the draft stays private until the owner accepts the saved plan. Move pieces from draft-only rooms to a shared room before accepting. A blocked new passage can be repaired after reload.
+A rebase keeps the longer compatible plan and merges finishes and objects separately. If tabs chose different plans, the draft stays private until the owner accepts the saved plan. Move pieces from draft-only rooms to a shared room before accepting. If a merge blocks a passage, overlaps pieces, exceeds a furniture limit or places the same trophy twice, Keep Draft preserves the entire layout for repair after reload. Save still rejects it until fixed.
 
 ## Leaving and returning
 

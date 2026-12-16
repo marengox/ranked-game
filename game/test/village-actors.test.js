@@ -4,7 +4,6 @@ import * as THREE from 'three';
 import { defaultAppearance } from '../src/game/appearance.js';
 import { createVillageActors } from '../src/village/actors.js';
 
-const players = [{ id: 'ben', name: 'Ben' }, { id: 'cleo', name: 'Cleo' }, { id: 'ada', name: 'Ada' }];
 const idle = { x: 2, z: -3, yaw: 0, mode: 'idle' };
 const peer = { ...idle, id: 'cleo', x: -2, yaw: Math.PI - 0.1 };
 
@@ -20,9 +19,10 @@ function village(t, game = {}, district) {
   } };
   t.after(() => { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; });
   const scene = new THREE.Scene();
-  const actors = createVillageActors({ scene, district, players, me: 'ben', game, reducedMotion: true });
+  const names = new Map([['ben', 'Ben'], ['cleo', 'Cleo'], ['ada', 'Ada']]);
+  const actors = createVillageActors({ scene, district, names, me: 'ben', game, reducedMotion: true });
   t.after(() => actors.dispose());
-  return { actors, scene, labels };
+  return { actors, scene, labels, names };
 }
 
 test('village: only the local rig until a snapshot, feet follow input immediately, reduced gait returns to still idle', async (t) => {
@@ -42,6 +42,22 @@ test('village: only the local rig until a snapshot, feet follow input immediatel
   actors.update(0.2, idle);
   assert.equal(leg.rotation.x, rest);
   assert.deepEqual(labels, []);
+});
+
+test('a neighbour arriving before the board gets their name without rebuilding their rig', t => {
+  const { actors, scene, labels, names } = village(t);
+  actors.setPeers([{ ...peer, id: 'wren' }]);
+  const remote = scene.children[1];
+  const marker = remote.getObjectByProperty('isSprite', true);
+  let freed = 0;
+  marker.material.map.addEventListener('dispose', () => freed++);
+  names.set('wren', 'Wren');
+  actors.syncNames();
+  actors.syncNames();
+  assert.equal(scene.children[1], remote);
+  assert.equal(marker.parent, null);
+  assert.equal(freed, 1);
+  assert.deepEqual(labels, ['Player', 'Wren']);
 });
 
 function shadowOn(root, surface) {

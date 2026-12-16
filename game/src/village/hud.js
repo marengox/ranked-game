@@ -12,7 +12,7 @@ function label(target, names, me) {
   return 'Talk to ' + target.name;
 }
 
-export function mountHud(container, players, me, onExit, canChoose) {
+export function mountHud(container, names, me, onExit, canChoose) {
   const root = document.createElement('div');
   root.className = 'village';
   root.innerHTML = `
@@ -32,7 +32,6 @@ export function mountHud(container, players, me, onExit, canChoose) {
   const canvas = root.querySelector('canvas');
   const status = root.querySelector('.village-status'), toast = root.querySelector('.village-toast');
   const walk = root.querySelector('[data-walk]'), enter = root.querySelector('[data-enter]');
-  const names = new Map(players.map(p => [p.id, p.name]));
   root.querySelector('[data-back]').addEventListener('click', onExit);
   root.querySelector('[data-page="plots"]').hidden = !canChoose;
   container.append(root);
@@ -92,6 +91,7 @@ export function mountHud(container, players, me, onExit, canChoose) {
       status.textContent = text ?? '';
       status.hidden = !text;
     },
+    syncNames() { previous = undefined; },
     prompt(target, hidden) {
       if (prompt.hidden !== hidden) prompt.hidden = hidden;
       if (target === previous) return;
