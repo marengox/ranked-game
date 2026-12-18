@@ -3,6 +3,7 @@
 import { getJson } from '../data/index.js';
 import { loadHome, savedHomeStage } from '../game/home-client.js';
 import { estateStage } from '../game/estate.js';
+import { hallLayout } from '../game/halls.js';
 import { createJournalStore } from './journal.js';
 import { createPlots } from './plots.js';
 import { spawnOf } from '../home/grid.js';
@@ -14,10 +15,34 @@ const statusText = {
   reconnecting: 'Reconnecting…',
   superseded: 'You’re playing in another tab.',
   home_full: 'This home already has twelve visitors.',
+  hall_full: 'This hall is full (48 players).',
   unavailable: 'Unable to connect to the village.',
 };
 
-const importScene = kind => kind === 'home' ? import('../home/index.js') : import('../village/index.js');
+const importScene = kind => kind === 'home'
+  ? import('../home/index.js')
+  : kind === 'hall'
+    ? import('../hall/index.js')
+    : import('../village/index.js');
+
+export function hallDoorSpawn(district, venueId) {
+  const venue = district.venues?.find(v => v.id === venueId);
+  if (!venue) return district.spawn;
+  const front = venue.front ?? { x: 0, z: 1 };
+  const defaultYaw = Math.atan2(front.x, front.z);
+  if (venue.door && Number.isFinite(venue.door.x) && Number.isFinite(venue.door.z)) {
+    const door = {
+      x: venue.door.x,
+      z: venue.door.z,
+      yaw: Number.isFinite(venue.door.yaw) ? venue.door.yaw : defaultYaw,
+    };
+    if (!district.clear || district.clear(door.x, door.z)) return door;
+  }
+  const stepped = { x: venue.x + front.x * 1.2, z: venue.z + front.z * 1.2, yaw: defaultYaw };
+  if (!district.clear || district.clear(stepped.x, stepped.z)) return stepped;
+  const base = { x: venue.x, z: venue.z, yaw: defaultYaw };
+  return !district.clear || district.clear(base.x, base.z) ? base : district.spawn;
+}
 
 export function createWorldPlay({ data, game, container, live, clock, reducedMotion, offline, loadScene = importScene }) {
   const { me, demo } = data;
@@ -68,7 +93,9 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
     signal.addEventListener('abort', () => {
       if (active === previous) previous?.view.cancelExit?.();
     }, { once: true });
-    const home = kind === 'home';
+    const home = kind === 'home', hall = kind === 'hall', indoor = home || hall;
+    const hallDoc = hall ? hallLayout(id) : null;
+    if (hall && !hallDoc) throw Object.assign(new Error('No such hall'), { code: 'bad_place' });
     const [snapshot, scene, client] = await Promise.all([
       readWorld(),
       loadScene(kind),
@@ -76,9 +103,15 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
     ]);
     signal.throwIfAborted();
     const district = layout(snapshot.district);
-    const gate = district.homes.find(h => h.id === id)?.gate ?? district.spawn;
-    const start = home ? spawnOf(client.home) : gate;
-    const place = home ? 'home/' + id : 'village';
+    const gate = home
+      ? district.homes.find(h => h.id === id)?.gate ?? district.spawn
+      : hall
+        ? hallDoorSpawn(district, id)
+        : previous?.kind === 'hall' && !id
+          ? hallDoorSpawn(district, previous.id)
+          : district.homes.find(h => h.id === id)?.gate ?? district.spawn;
+    const start = home ? spawnOf(client.home) : hall ? spawnOf(hallDoc) : gate;
+    const place = home ? 'home/' + id : hall ? 'hall/' + id : 'village';
     let weather = snapshot.weather, received = performance.now(), position = gate;
     const sky = () => weather ? worldSkyAt(weather, position.x, position.z, performance.now() - received) : clock.get();
     let room, view, peers = [], ownerOnline = live, status;
@@ -93,15 +126,15 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
     }
     function onMove(pose) {
       room.move(pose);
-      if (!home && weather) {
+      if (!indoor && weather) {
         position = pose;
         view.setSky(sky());
       }
     }
 
     function syncHomes() {
-      if (!home) return view.syncHomes();
-      position = district.homes.find(h => h.id === id)?.gate ?? district.spawn;
+      if (!indoor) return view.syncHomes();
+      if (home) position = district.homes.find(h => h.id === id)?.gate ?? district.spawn;
       if (weather) view.setSky(sky());
     }
     const plots = addressBook.canChoose && {
@@ -125,18 +158,21 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
       const options = { container, me, game, reducedMotion, sky: sky(), onExit: back, onMove };
       view = home
         ? scene.openHome({ ...options, owner: id, client, preview: demo, onDoor: door, peers, ownerOnline, sharedSeats: shared })
-        : scene.openVillage({
-          ...options, district, players: data.board.players, spawn: start, store, plots,
-          now: () => weather ? weather.at + performance.now() - received : Date.now(),
-          sunLongitude: weather?.sun.lon ?? 0,
-          fromHome: previous?.kind === 'home' && previous.id === id ? id : undefined,
-          onEnter(owner) { location.hash = '#home/' + owner; },
-        });
-      if (!home) view.setPeers(peers);
+        : hall
+          ? scene.openHall({ ...options, venueId: id, data, live, preview: demo, onExit: door ?? back, onDoor: door ?? back, peers, sharedSeats: shared })
+          : scene.openVillage({
+            ...options, district, players: data.board.players, spawn: start, store, plots,
+            now: () => weather ? weather.at + performance.now() - received : Date.now(),
+            sunLongitude: weather?.sun.lon ?? 0,
+            fromHome: previous?.kind === 'home' && previous.id === id ? id : undefined,
+            onEnter(owner) { location.hash = '#home/' + owner; },
+            onEnterHall(venue) { const vid = typeof venue === 'string' ? venue : venue?.id; if (vid) location.hash = '#hall/' + vid; },
+          });
+      if (!indoor) view.setPeers(peers);
       if (status) view.setStatus(status);
       active = { view, kind, id, client, syncHomes };
-      // Keep sunlight and storms moving at rest. Indoors we sample the Gate.
-      const tick = weather && setInterval(() => view.setSky(sky()), home ? 15000 : 500);
+      // Keep sunlight and storms moving at rest. Indoors we sample the Gate / hall doorway.
+      const tick = weather && setInterval(() => view.setSky(sky()), indoor ? 15000 : 500);
       const offClock = !weather && clock.onChange(next => view.setSky(next));
       // Entry and each normal poll may get one provisional report. Check the
       // shared cache once after the provider deadline, without delaying entry.
@@ -174,7 +210,7 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
     mount.admit = async () => {
       // Loading precedes the leave prompt. Bring along the accepted Home,
       // never the editor draft or an older pre-Save street snapshot.
-      if (!home && previous?.client) {
+      if (!indoor && previous?.client) {
         const building = district.homes.find(h => h.id === previous.id);
         if (building) building.stage = Math.max(building.stage, estateStage(previous.client.home));
       }
@@ -188,6 +224,7 @@ export function createWorldPlay({ data, game, container, live, clock, reducedMot
   return {
     load, refreshWorld,
     get home() { return active?.kind === 'home' ? active.view : null; },
+    get hall() { return active?.kind === 'hall' ? active.view : null; },
     get village() { return active?.kind === 'village' ? active.view : null; },
     refresh(version) {
       latestVersion = version;

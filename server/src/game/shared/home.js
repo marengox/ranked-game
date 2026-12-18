@@ -95,7 +95,7 @@ export function validateHome(home, ctx = {}) {
     uids.add(o.uid);
     const s = byId.get(o.space);
     if (!s) return errors.push(err(p, `Unknown space "${o.space}"`));
-    if (o.kind === 'furniture') { const fdef = furnitureById(o.ref); if (!fdef) return errors.push(err(p, `Unknown furniture "${o.ref}"`)); if (fdef.special === 'guestbook') guestbooks++; }
+    if (o.kind === 'furniture') { const fdef = furnitureById(o.ref); if (!fdef) return errors.push(err(p, `Unknown furniture "${o.ref}"`)); if (fdef.hallOnly && !ctx.allowHallOnly) return errors.push(err(p, `Furniture "${o.ref}" is only for shared halls`)); if (fdef.special === 'guestbook') guestbooks++; }
     else if (o.kind === 'stand') { if (o.ref !== STAND) return errors.push(err(p, `Unknown stand "${o.ref}"`)); stands++; }
     else if (o.kind === 'trophy') {
       if (!trophyById(o.ref)) return errors.push(err(p, `Unknown trophy "${o.ref}"`));

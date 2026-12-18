@@ -106,6 +106,12 @@ export function estateStage(home) {
 
 const flights = [[0, 3, 2.5, 4.5], [3, 6, 7.5, 2.5], [6, 7, 3.5, 3.5]];
 export function stairsOf(home) {
+  if (Array.isArray(home?.stairs) && home.stairs.length) {
+    return home.stairs.filter((s) => s?.from && s?.to).map(({ from, to }) => ({
+      from: { space: from.space, level: from.level, x: from.x, z: from.z },
+      to: { space: to.space, level: to.level, x: to.x, z: to.z },
+    }));
+  }
   return stairPairs(home, estateStage(home));
 }
 
@@ -192,9 +198,10 @@ export const mountOf = (obj) => (obj.kind === 'furniture' ? furnitureById(obj.re
 // Stair treads are solid; the cell immediately south is the landing.
 export function passageError(home) {
   if (home.spaces.length < 2) return null;
+  const flights = stairsOf(home);
   const built = estateStage(home);
-  if (!built) return null;
-  const stairs = stairPairs(home, built).flatMap(({ from, to }) => [from, to]);
+  if (!built && !flights.length) return null;
+  const stairs = flights.flatMap(({ from, to }) => [from, to]);
   for (const s of home.spaces) {
     const [w, d] = s.size;
     const exits = new Map(), blocked = new Set();
