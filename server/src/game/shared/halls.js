@@ -15,7 +15,7 @@ export const GUILD_TROPHY_SLOTS = Object.freeze([
 const HALL_INFO = Object.freeze({
   tavern: Object.freeze({ name: 'The Amber Bell', subtitle: 'Tavern & Parlor', levels: 2 }),
   guild: Object.freeze({ name: 'Swallow Guild Hall', subtitle: 'Hall of Champions', levels: 2 }),
-  library: Object.freeze({ name: 'The Map Room', subtitle: 'Library & Study', levels: 1 }),
+  library: Object.freeze({ name: 'The Map Room', subtitle: 'Library & Study', levels: 2 }),
 });
 
 const GAME_REF = Object.freeze({
@@ -112,8 +112,10 @@ function buildTavern(venueId) {
   ];
   const stairs = [
     {
-      from: { space: 'ground', level: 0, x: 14.5, z: 2.5 },
-      to: { space: 'balcony', level: 1, x: 14.5, z: 2.5 },
+      kind: 'spiral',
+      rot: 0,
+      from: { space: 'ground', level: 0, x: 14, z: 2 },
+      to: { space: 'balcony', level: 1, x: 14, z: 2 },
     },
   ];
   const objects = [
@@ -156,7 +158,7 @@ function buildTavern(venueId) {
     }),
     ...gameTable(venueId, {
       shortId: 'checkers-1', game: 'checkers', label: 'Fireside Checkers',
-      space: 'ground', at: [11, 2], seats: twoSeatsEW(11, 2),
+      space: 'ground', at: [10, 2], seats: twoSeatsEW(10, 2),
     }),
 
     // Upstairs balcony: 1 Poker, 1 Chess, cozy seating & lanterns
@@ -171,7 +173,7 @@ function buildTavern(venueId) {
     furn('balcony-armchair-1', 'armchair', 'balcony', [0, 4], 1),
     furn('balcony-armchair-2', 'armchair', 'balcony', [1, 5], 2),
     furn('balcony-lantern-w', 'lantern', 'balcony', [0, 1], 0),
-    furn('balcony-lamp-e', 'floor-lamp', 'balcony', [12, 1], 0),
+    furn('balcony-lamp-e', 'floor-lamp', 'balcony', [12, 0], 0),
     furn('balcony-plant-ne', 'potted-plant', 'balcony', [15, 0], 0),
     furn('balcony-rug-poker', 'rug-round', 'balcony', [3, 2], 0),
     furn('balcony-rug-east', 'rug-long', 'balcony', [8, 4], 0),
@@ -192,15 +194,17 @@ function buildGuild(venueId) {
       { wall: 'e', at: 4, width: 2, kind: 'window', to: null },
       { wall: 'e', at: 9, width: 2, kind: 'window', to: null },
     ]),
-    room('gallery', 'Upper Gallery', 1, [0, 0], [18, 5], 'stone-tiles', 'stone', [
+    room('gallery', 'Upper Gallery', 1, [0, 0], [18, 6], 'stone-tiles', 'stone', [
       { wall: 'n', at: 5, width: 2, kind: 'window', to: null },
       { wall: 'n', at: 11, width: 2, kind: 'window', to: null },
     ]),
   ];
   const stairs = [
     {
-      from: { space: 'ground', level: 0, x: 16.5, z: 2.5 },
-      to: { space: 'gallery', level: 1, x: 16.5, z: 2.5 },
+      kind: 'grand-winding',
+      rot: 0,
+      from: { space: 'ground', level: 0, x: 15.5, z: 3.5 },
+      to: { space: 'gallery', level: 1, x: 15.5, z: 3.5 },
     },
   ];
   const objects = [
@@ -213,7 +217,7 @@ function buildGuild(venueId) {
     wallFurn('guild-banner-2', 'guild-crest-banner', 'ground', 'n', 9, 1, { data: { bannerSlot: 2 } }),
     wallFurn('guild-banner-3', 'guild-crest-banner', 'ground', 'n', 11, 1, { data: { bannerSlot: 3 } }),
     wallFurn('guild-banner-4', 'guild-crest-banner', 'ground', 'n', 13, 1, { data: { bannerSlot: 4 } }),
-    wallFurn('guild-sconce-n2', 'wall-sconce', 'ground', 'n', 14, 1),
+    wallFurn('guild-sconce-n2', 'wall-sconce', 'ground', 'n', 15, 1),
     wallFurn('guild-sconce-w1', 'wall-sconce', 'ground', 'w', 2, 1),
     wallFurn('guild-sconce-w2', 'wall-sconce', 'ground', 'w', 7, 1),
     wallFurn('guild-sconce-w3', 'wall-sconce', 'ground', 'w', 12, 1),
@@ -231,7 +235,7 @@ function buildGuild(venueId) {
     furn('guild-tree-sw', 'potted-tree', 'ground', [1, 12], 0),
     furn('guild-tree-se', 'potted-tree', 'ground', [16, 12], 0),
     furn('guild-armchair-w', 'armchair', 'ground', [1, 6], 1),
-    furn('guild-armchair-e', 'armchair', 'ground', [16, 6], 3),
+    furn('guild-armchair-e', 'armchair', 'ground', [16, 7], 3),
 
     // Ground floor game tables: 1 Poker, 2 Chess, 1 Liar's Dice
     ...gameTable(venueId, {
@@ -244,7 +248,7 @@ function buildGuild(venueId) {
     }),
     ...gameTable(venueId, {
       shortId: 'chess-2', game: 'chess', label: 'East Strategist Chess',
-      space: 'ground', at: [13, 4], seats: twoSeatsEW(13, 4),
+      space: 'ground', at: [12, 4], seats: twoSeatsEW(12, 4),
     }),
     ...gameTable(venueId, {
       shortId: 'dice-1', game: 'liars-dice', label: 'Guild Liar\'s Dice',
@@ -258,9 +262,9 @@ function buildGuild(venueId) {
     }),
     furn('gallery-armchair-1', 'armchair', 'gallery', [2, 2], 0),
     furn('gallery-armchair-2', 'armchair', 'gallery', [4, 2], 0),
-    furn('gallery-armchair-3', 'armchair', 'gallery', [12, 2], 0),
+    furn('gallery-armchair-3', 'armchair', 'gallery', [11, 2], 0),
     furn('gallery-lamp-w', 'floor-lamp', 'gallery', [1, 1], 0),
-    furn('gallery-lamp-e', 'floor-lamp', 'gallery', [14, 1], 0),
+    furn('gallery-lamp-e', 'floor-lamp', 'gallery', [12, 1], 0),
     furn('gallery-rug-center', 'rug-long', 'gallery', [7, 3], 0),
     wallFurn('gallery-banner-w', 'guild-crest-banner', 'gallery', 'n', 2, 1),
     wallFurn('gallery-banner-c', 'guild-crest-banner', 'gallery', 'n', 8, 1),
@@ -278,6 +282,20 @@ function buildLibrary(venueId) {
       { wall: 'w', at: 5, width: 2, kind: 'window', to: null },
       { wall: 'e', at: 5, width: 2, kind: 'window', to: null },
     ]),
+    room('mezzanine', 'Reading Mezzanine', 1, [0, 0], [14, 5], 'birch-parquet', 'wood-panel', [
+      { wall: 'n', at: 3, width: 2, kind: 'window', to: null },
+      { wall: 'n', at: 9, width: 2, kind: 'window', to: null },
+    ]),
+  ];
+  const stairs = [
+    {
+      kind: 'l-shaped',
+      turn: 'left',
+      finish: 'library',
+      rot: 0,
+      from: { space: 'ground', level: 0, x: 11, z: 2.5 },
+      to: { space: 'mezzanine', level: 1, x: 11, z: 2.5 },
+    },
   ];
   const objects = [
     // Bookshelves, grand hearth & reading lamps
@@ -294,10 +312,8 @@ function buildLibrary(venueId) {
     furn('lib-shelf-w2', 'bookshelf', 'ground', [0, 3], 1),
     furn('lib-shelf-w3', 'bookshelf', 'ground', [0, 8], 1),
     furn('lib-shelf-w4', 'bookshelf', 'ground', [0, 9], 1),
-    furn('lib-shelf-e1', 'bookshelf', 'ground', [13, 2], 3),
-    furn('lib-shelf-e2', 'bookshelf', 'ground', [13, 3], 3),
-    furn('lib-shelf-e3', 'bookshelf', 'ground', [13, 8], 3),
-    furn('lib-shelf-e4', 'bookshelf', 'ground', [13, 9], 3),
+    furn('lib-plant-e1', 'potted-plant', 'ground', [13, 7], 0),
+    furn('lib-lamp-e1', 'floor-lamp', 'ground', [13, 8], 0),
 
     // Map table, reading armchairs & rugs
     furn('lib-map-table', 'map-table', 'ground', [6, 3], 0),
@@ -323,7 +339,7 @@ function buildLibrary(venueId) {
     }),
     ...gameTable(venueId, {
       shortId: 'chess-2', game: 'chess', label: 'East Study Chess',
-      space: 'ground', at: [10, 3], seats: twoSeatsEW(10, 3),
+      space: 'ground', at: [6, 6], seats: twoSeatsEW(6, 6),
     }),
     ...gameTable(venueId, {
       shortId: 'checkers-1', game: 'checkers', label: 'Parlour Checkers',
@@ -331,10 +347,34 @@ function buildLibrary(venueId) {
     }),
     ...gameTable(venueId, {
       shortId: 'dice-1', game: 'liars-dice', label: 'Cartographer\'s Liar\'s Dice',
-      space: 'ground', at: [9, 7], chairRef: 'wooden-chair', seats: fourSeats(9, 7),
+      space: 'ground', at: [10, 7], chairRef: 'wooden-chair', seats: fourSeats(10, 7),
+    }),
+
+    // Upper Reading Mezzanine: bookshelves, reading armchairs & Grandmaster Chess
+    furn('mezz-lamp-nw', 'floor-lamp', 'mezzanine', [0, 0], 0),
+    furn('mezz-shelf-n1', 'bookshelf', 'mezzanine', [1, 0], 0),
+    furn('mezz-shelf-n2', 'bookshelf', 'mezzanine', [2, 0], 0),
+    furn('mezz-shelf-n3', 'bookshelf', 'mezzanine', [5, 0], 0),
+    furn('mezz-shelf-n4', 'bookshelf', 'mezzanine', [6, 0], 0),
+    furn('mezz-shelf-n5', 'bookshelf', 'mezzanine', [7, 0], 0),
+    furn('mezz-shelf-n6', 'bookshelf', 'mezzanine', [8, 0], 0),
+    furn('mezz-shelf-n7', 'bookshelf', 'mezzanine', [12, 0], 0),
+    furn('mezz-lamp-ne', 'floor-lamp', 'mezzanine', [13, 0], 0),
+    furn('mezz-armchair-1', 'armchair', 'mezzanine', [1, 3], 1),
+    furn('mezz-armchair-2', 'armchair', 'mezzanine', [2, 4], 2),
+    furn('mezz-armchair-3', 'armchair', 'mezzanine', [8, 3], 3),
+    furn('mezz-lamp-sw', 'floor-lamp', 'mezzanine', [0, 4], 0),
+    furn('mezz-plant-se', 'potted-plant', 'mezzanine', [13, 4], 0),
+    furn('mezz-rug-chess', 'rug-long', 'mezzanine', [4, 2], 0),
+    wallFurn('mezz-sconce-1', 'wall-sconce', 'mezzanine', 'n', 2, 1),
+    wallFurn('mezz-sconce-2', 'wall-sconce', 'mezzanine', 'n', 7, 1),
+    wallFurn('mezz-painting-w', 'painting', 'mezzanine', 'w', 2, 1),
+    ...gameTable(venueId, {
+      shortId: 'chess-3', game: 'chess', label: 'Grandmaster Chess',
+      space: 'mezzanine', at: [5, 2], seats: twoSeatsEW(5, 2),
     }),
   ];
-  return { v: HOME_VERSION, spaces, objects, stairs: [] };
+  return { v: HOME_VERSION, spaces, objects, stairs };
 }
 
 export function hallLayout(venueId) {

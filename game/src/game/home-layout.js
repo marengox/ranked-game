@@ -6,6 +6,7 @@
 // "local". Rotation: rot r turns an object r * 90 degrees about +y (three.js), a model faces +z at rot 0, so rot 3 faces west.
 import { STOREY, footprintOf, mountOf } from './home.js';
 import { stairsOf } from './estate.js';
+import { cellsOfStair, landingCells } from './stairs.js';
 import { furnitureById } from './furniture.js';
 
 export const PLAYER_RADIUS = 0.24;
@@ -56,12 +57,27 @@ export function buildNav(home) {
       boxes.push({ level: p.level, x0: cx + x, z0: cz + z, x1: cx + x + 1, z1: cz + z + 1, kind: 'object', uid: o.uid });
     }
   }
-  // The same flight is approached from either floor. Keep a solid tread column
-  // out of ordinary paths; its landing is one cell south on both floors.
-  const stairs = stairsOf(home).flatMap(({ from, to }) => [{ from, to }, { from: to, to: from }]);
-  for (const { from: { level, x, z } } of stairs) {
-    blockedCells.set(keyOf(level, Math.floor(x), Math.floor(z)), null);
-    boxes.push({ level, x0: x - 0.5, x1: x + 0.5, z0: z - 0.5, z1: z + 0.5, kind: 'stairs' });
+  // The same flight is approached from either floor. Keep every occupied stair cell
+  // out of ordinary paths; each directed flight carries its own approach/arrival landings.
+  const stairs = stairsOf(home).flatMap((f) => [
+    f,
+    {
+      ...f,
+      from: f.to,
+      to: f.from,
+      landingFrom: f.landingTo,
+      landingTo: f.landingFrom,
+      boxFrom: f.boxTo,
+      boxTo: f.boxFrom,
+    },
+  ]);
+  for (const s of stairs) {
+    const { level } = s.from;
+    for (const [cx, cz] of cellsOfStair(s.from, s)) {
+      blockedCells.set(keyOf(level, cx, cz), null);
+    }
+    const { x0, x1, z0, z1 } = s.boxFrom;
+    boxes.push({ level, x0, x1, z0, z1, kind: 'stairs' });
   }
   // walls: boxes outside the room, split at doors (windows keep their wall: they have a sill)
   for (const s of spaces) {
@@ -137,7 +153,12 @@ function connectedToDoor(nav, level) {
     seen.add(key); queue.push([x, z]);
   }
   for (const d of nav.doors) if (d.level === level && d.to === null) for (const [x, z] of d.cells) add(x, z);
-  for (const { from, to } of nav.stairs) if (from.level === level && to.level < level) add(Math.floor(from.x), Math.floor(from.z) + 1);
+  for (const s of nav.stairs) {
+    if (s.from.level === level && s.to.level < level) {
+      const landing = s.landingFrom ?? { x: s.from.x, z: s.from.z + 1 };
+      for (const [cx, cz] of landingCells(landing)) add(cx, cz);
+    }
+  }
   const steps = Object.values(OUT);
   for (const [x, z] of queue) {
     for (const [dx, dz] of steps) if (nav.stepOk(level, x, z, dx, dz)) add(x + dx, z + dz);

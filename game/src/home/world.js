@@ -303,8 +303,13 @@ export function createWorld({ canvas, container = canvas.parentElement, home, sc
     const shown = [...spaces.values()].filter(r => r.group.visible);
     const wall = rayWall(current, o, d, { spaceIds: shown.map(r => r.space.id) });
     const wallOk = wall && wallShown(wall.space, wall.wall) ? wall : null;
-    const step = !editMode && ray.intersectObjects(shown.flatMap(r => r.built.stairs), false)[0];
-    const stair = step && (!hit || step.distance < hit.t) ? step.object.userData.stair : null;
+    const step = !editMode && ray.intersectObjects(shown.flatMap(r => r.built.stairs), true)[0];
+    let stair = null;
+    if (step && (!hit || step.distance < hit.t)) {
+      for (let node = step.object; node; node = node.parent) {
+        if (node.userData.stair) { stair = node.userData.stair; break; }
+      }
+    }
     if (!hit && !stair && !wallOk && !p) return null;
     return {
       ground: p ? { x: p.x, z: p.z } : null,
