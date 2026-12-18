@@ -37,10 +37,10 @@ test('HTTP /play/api/tables enforces auth, player check, demo guard, origin chec
   assert.equal((await app.client().get(`${TABLES_URL}?place=hall/tavern`)).status, 401);
   assert.equal((await guest.get(`${TABLES_URL}?place=hall/tavern`)).status, 403);
   assert.equal((await ada.get(`${TABLES_URL}?place=hall/tavern&demo=1`)).status, 403);
-  assert.equal((await ada.post(`${ACTION_URL}?demo=1`, { place: 'hall/tavern', tableId: 'tavern-poker-1', action: 'sit' })).status, 403);
+  assert.equal((await ada.post(`${ACTION_URL}?demo=1`, { place: 'hall/tavern', tableId: 'tavern:poker-1', action: 'sit' })).status, 403);
   assert.equal(
     (await ada.request('POST', ACTION_URL, {
-      body: { place: 'hall/tavern', tableId: 'tavern-poker-1', action: 'sit' },
+      body: { place: 'hall/tavern', tableId: 'tavern:poker-1', action: 'sit' },
       headers: { Origin: 'https://evil.example' },
     })).status,
     403,
@@ -57,12 +57,12 @@ test('HTTP /play/api/tables enforces auth, player check, demo guard, origin chec
   assert.equal(badTable.data.ok, false);
   assert.equal(badTable.data.code, 'table_not_found');
 
-  // Valid hall returns all 4 default tables
+  // Valid hall returns all 4 game types from hallTables catalog
   const res = await ada.get(`${TABLES_URL}?place=hall/tavern`);
   assert.equal(res.status, 200);
   assert.equal(res.data.ok, true);
   assert.equal(res.data.place, 'hall/tavern');
-  assert.deepEqual(res.data.tables.map((x) => x.game).sort(), ['checkers', 'chess', 'liars-dice', 'poker']);
+  assert.deepEqual([...new Set(res.data.tables.map((x) => x.game))].sort(), ['checkers', 'chess', 'liars-dice', 'poker']);
 });
 
 test('multi-user HTTP privacy: Poker hole cards and Liar\'s Dice cups never leak to opponents or spectators', async (t) => {
@@ -74,8 +74,8 @@ test('multi-user HTTP privacy: Poker hole cards and Liar\'s Dice cups never leak
   const beforeVersion = await engine.game.version();
 
   // --- POKER PRIVACY ---
-  assert.equal((await alice.post(ACTION_URL, { place, tableId: 'tavern-poker-1', action: 'sit' })).status, 200);
-  const bobSit = await bob.post(ACTION_URL, { place, tableId: 'tavern-poker-1', action: 'sit' });
+  assert.equal((await alice.post(ACTION_URL, { place, tableId: 'tavern:poker-1', action: 'sit' })).status, 200);
+  const bobSit = await bob.post(ACTION_URL, { place, tableId: 'tavern:poker-1', action: 'sit' });
   assert.equal(bobSit.status, 200);
   assert.equal(bobSit.data.table.state.phase, 'preflop');
 
@@ -84,9 +84,9 @@ test('multi-user HTTP privacy: Poker hole cards and Liar\'s Dice cups never leak
     bob.get(`${TABLES_URL}?place=${place}`),
     spectator.get(`${TABLES_URL}?place=${place}`),
   ]);
-  const aPoker = aPoll.data.tables.find((x) => x.id === 'tavern-poker-1').state;
-  const bPoker = bPoll.data.tables.find((x) => x.id === 'tavern-poker-1').state;
-  const sPoker = sPoll.data.tables.find((x) => x.id === 'tavern-poker-1').state;
+  const aPoker = aPoll.data.tables.find((x) => x.id === 'tavern:poker-1').state;
+  const bPoker = bPoll.data.tables.find((x) => x.id === 'tavern:poker-1').state;
+  const sPoker = sPoll.data.tables.find((x) => x.id === 'tavern:poker-1').state;
 
   assert.equal(aPoker.seats[0].holeCards.length, 2);
   assert.equal(aPoker.seats[1].holeCards, null);
@@ -98,17 +98,17 @@ test('multi-user HTTP privacy: Poker hole cards and Liar\'s Dice cups never leak
 
   // --- LIAR'S DICE PRIVACY ---
   // Sitting at dice auto-stands players from poker cleanly!
-  await alice.post(ACTION_URL, { place, tableId: 'tavern-dice-1', action: 'sit' });
-  await bob.post(ACTION_URL, { place, tableId: 'tavern-dice-1', action: 'sit' });
+  await alice.post(ACTION_URL, { place, tableId: 'tavern:dice-1', action: 'sit' });
+  await bob.post(ACTION_URL, { place, tableId: 'tavern:dice-1', action: 'sit' });
 
   const [aPoll2, bPoll2, sPoll2] = await Promise.all([
     alice.get(`${TABLES_URL}?place=${place}`),
     bob.get(`${TABLES_URL}?place=${place}`),
     spectator.get(`${TABLES_URL}?place=${place}`),
   ]);
-  const aDice = aPoll2.data.tables.find((x) => x.id === 'tavern-dice-1').state;
-  const bDice = bPoll2.data.tables.find((x) => x.id === 'tavern-dice-1').state;
-  const sDice = sPoll2.data.tables.find((x) => x.id === 'tavern-dice-1').state;
+  const aDice = aPoll2.data.tables.find((x) => x.id === 'tavern:dice-1').state;
+  const bDice = bPoll2.data.tables.find((x) => x.id === 'tavern:dice-1').state;
+  const sDice = sPoll2.data.tables.find((x) => x.id === 'tavern:dice-1').state;
 
   assert.equal(aDice.phase, 'bidding');
   assert.equal(aDice.seats[0].dice.length, 5);
@@ -128,8 +128,8 @@ test('presence leave cleanup (onPlayerLeave) folds active poker hand & removes p
   const bob = await member('bob');
   const place = 'hall/tavern-1';
 
-  await alice.post(ACTION_URL, { place, tableId: 'tavern-poker-1', action: 'sit' });
-  const started = await bob.post(ACTION_URL, { place, tableId: 'tavern-poker-1', action: 'sit' });
+  await alice.post(ACTION_URL, { place, tableId: 'tavern-1:poker-1', action: 'sit' });
+  const started = await bob.post(ACTION_URL, { place, tableId: 'tavern-1:poker-1', action: 'sit' });
   assert.equal(started.data.table.state.phase, 'preflop');
 
   // Alice disconnects / leaves the hall -> immediately folds & frees seat!
@@ -137,7 +137,7 @@ test('presence leave cleanup (onPlayerLeave) folds active poker hand & removes p
   assert.equal(cleaned, true);
 
   const bobView = await bob.get(`${TABLES_URL}?place=${place}`);
-  const poker = bobView.data.tables.find((x) => x.id === 'tavern-poker-1');
+  const poker = bobView.data.tables.find((x) => x.id === 'tavern-1:poker-1');
   assert.equal(poker.state.phase, 'showdown');
   assert.equal(poker.state.seats[0], null);
   assert.equal(poker.state.seats[1].chips, 1010); // Bob won Alice's 10 SB!
@@ -152,10 +152,10 @@ test('House Bot works via HTTP for all 4 games and clears when last human leaves
 
   // Play all 4 games solo with add_bot + remove_bot
   for (const [tableId, playAction] of [
-    ['tavern-poker-1', { action: 'fold' }],
-    ['tavern-chess-1', { action: 'move', from: 'e2', to: 'e4' }],
-    ['tavern-checkers-1', { action: 'move', from: [5, 0], to: [4, 1] }],
-    ['tavern-dice-1', { action: 'bid', quantity: 1, face: 2 }],
+    ['tavern:poker-1', { action: 'fold' }],
+    ['tavern:chess-1', { action: 'move', from: 'e2', to: 'e4' }],
+    ['tavern:checkers-1', { action: 'move', from: [5, 0], to: [4, 1] }],
+    ['tavern:dice-1', { action: 'bid', quantity: 1, face: 2 }],
   ]) {
     const sit = await alice.post(ACTION_URL, { place, tableId, action: 'sit' });
     assert.equal(sit.status, 200);
@@ -199,15 +199,15 @@ test('joining a full table with a House Bot in waiting/finished evicts the bot f
   const library = await alice.get(`${TABLES_URL}?place=hall/library`);
   assert.equal(guild.status, 200);
   assert.equal(library.status, 200);
-  assert.equal(guild.data.tables.length, 4);
+  assert.equal(guild.data.tables.length, 5);
   assert.equal(library.data.tables.length, 4);
 
   // Alice sits at chess, adds bot, resigns (phase = finished), then Bob sits -> bot evicted cleanly & new match starts!
-  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild-chess-1', action: 'sit' });
-  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild-chess-1', action: 'add_bot' });
-  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild-chess-1', action: 'resign' });
+  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild:chess-1', action: 'sit' });
+  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild:chess-1', action: 'add_bot' });
+  await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild:chess-1', action: 'resign' });
 
-  const bobSit = await bob.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild-chess-1', action: 'sit' });
+  const bobSit = await bob.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild:chess-1', action: 'sit' });
   assert.equal(bobSit.status, 200);
   assert.equal(bobSit.data.table.hasBot, false);
   assert.equal(bobSit.data.table.state.phase, 'playing');
