@@ -21,6 +21,7 @@
 // avatar is what world.addCharacter returned. The walk and sit clips are played when the character has them (rig-ext) and
 // fall back to idle when it does not.
 import { findPath, nearestFree, spawnOf, moveDisc, PLAYER_RADIUS, levelY } from './grid.js';
+import { sampleClimbPath } from '../game/stairs.js';
 import { furnitureById } from '../game/furniture.js';
 import { VOXEL } from '../voxel/contract.js';
 
@@ -142,8 +143,10 @@ export function createController({ world, avatar, start, canSit = () => true, sh
   function settle(keepSeat) {
     if (exitDoor) return true; // Outside during travel; cancelExit checks the latest layout if we stay.
     if (tween?.kind === 'stairs') {
-      const end = tween.from.level === level ? tween.from : tween.to;
-      x = end.x; z = end.z + 1;
+      const landing = tween.from.level === level
+        ? (tween.landingFrom ?? { x: tween.from.x, z: tween.from.z + 1 })
+        : (tween.landingTo ?? { x: tween.to.x, z: tween.to.z + 1 });
+      x = landing.x; z = landing.z;
     }
     // A published edit can move the cushion between floors, or remove a floor entirely.
     const current = seat && world.seats.find(s => s.key === seat.key && s.approach);
@@ -199,32 +202,47 @@ export function createController({ world, avatar, start, canSit = () => true, sh
   const freeNear = (px, pz) => { const n = nearestFree(nav(), level, px, pz); return n ? [Math.floor(n.x), Math.floor(n.z)] : null; };
   const mark = (c) => world.setMarker({ x: c[0] + 0.5, y: height, z: c[1] + 0.5 });
 
-  // The south tile at either end is a clear landing. A click routes there first;
-  // E uses the same route from nearby. Hold the lower cutaway while on the steps.
+  // Each stair end exposes its rotated walkable landing and footprint box. A click
+  // routes to landingFrom first; E uses the same route from near the landing or stairs.
   function nearbyStair() {
     if (paused || exitDoor || stranded || seat || tween) return null;
-    return nav().stairs.find(({ from }) => from.level === level && Math.hypot(x - from.x, z - from.z) < 1.65) ?? null;
+    for (const s of nav().stairs) {
+      if (s.from.level !== level) continue;
+      const lf = s.landingFrom ?? { x: s.from.x, z: s.from.z + 1 };
+      if (Math.hypot(x - lf.x, z - lf.z) < 1.65) return s;
+      const b = s.boxFrom;
+      if (b) {
+        const qx = Math.max(b.x0, Math.min(x, b.x1));
+        const qz = Math.max(b.z0, Math.min(z, b.z1));
+        if (Math.hypot(x - qx, z - qz) < 1.1) return s;
+      }
+    }
+    return null;
   }
   function useStair(stair) {
     if (stair.from.level !== level) return;
     const { from, to } = stair;
-    if (!nav().canLand(to.level, to.x, to.z + 1)) return blocked('no-path');
+    const landingFrom = stair.landingFrom ?? { x: from.x, z: from.z + 1 };
+    const landingTo = stair.landingTo ?? { x: to.x, z: to.z + 1 };
+    if (!nav().canLand(to.level, landingTo.x, landingTo.z)) return blocked('no-path');
     held.clear(); cancel();
-    const cell = [Math.floor(from.x), Math.floor(from.z) + 1];
-    if (walkTo(cell, { kind: 'stairs', from, to })) mark(cell);
+    const cell = [Math.floor(landingFrom.x), Math.floor(landingFrom.z)];
+    if (walkTo(cell, { kind: 'stairs', flight: stair, from, to, landingFrom, landingTo })) mark(cell);
   }
   function climb(k) {
-    const { from, to } = tween, up = to.level > from.level;
-    // Approach the first tread, ascend the run, then step out of the hatch.
-    // Run the same motion backwards when descending.
-    const t = up ? k : 1 - k, lower = Math.min(from.level, to.level);
-    const rise = Math.max(0, Math.min(1, (t - 0.15) / 0.55));
-    const next = t < 0.7 ? lower : lower + 1;
+    const { from, to, flight } = tween, up = to.level > from.level;
+    // Follow the staircase's true 3D trajectory (straight, 270° spiral, L-shaped dogleg,
+    // grand winding curve, or ladder) forward when climbing and backwards when descending.
+    const t = up ? k : 1 - k;
+    const lower = Math.min(from.level, to.level);
+    const upper = Math.max(from.level, to.level);
+    const next = t < 0.7 ? lower : upper;
     if (level !== next) { level = next; world.setLevel(level); }
-    height = levelY(lower + rise);
-    x = from.x;
-    z = from.z + 1 - (t < 0.7 ? Math.min(0.5, t / 0.3) + 0.875 * rise : 1.375 * (1 - t) / 0.3);
-    yaw = up === (t < 0.7) ? Math.PI : 0;
+    const p = sampleClimbPath(flight, t);
+    x = p.x;
+    height = p.y;
+    z = p.z;
+    yaw = up ? p.yaw : wrap(p.yaw + Math.PI);
     apply();
     if (k >= 1) { tween = null; mode = 'idle'; playClip(avatar, 'idle'); }
   }

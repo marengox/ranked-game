@@ -98,12 +98,27 @@ export function createRooms({ THREE, skyMaterial = null }) {
     disposables.push(floor, floor.material);
     const stairs = [];
     for (const flight of flights) {
-      const { from } = flight;
+      const { from, to } = flight;
       if (from.space !== space.id) continue;
       const mesh = buildStair(THREE, flight);
       mesh.position.set(from.x - space.origin[0], 0, from.z - space.origin[1]);
+      mesh.rotation.y = (flight.rot ?? 0) * Math.PI / 2;
+      const artPath = mesh.userData?.path;
+      if (Array.isArray(artPath) && artPath.length >= 2) {
+        const isUp = to.level > from.level;
+        if (isUp || !flight.climbPath) flight.climbPath = artPath;
+        const paired = flights.find((f) =>
+          f.from.space === to.space && f.to.space === from.space &&
+          f.from.level === to.level && f.to.level === from.level &&
+          f.from.x === to.x && f.from.z === to.z,
+        );
+        if (paired && (isUp || !paired.climbPath)) paired.climbPath = artPath;
+      }
+      mesh.userData.stair = flight;
+      mesh.traverse((child) => {
+        child.userData.stair = flight;
+      });
       group.add(mesh); stairs.push(mesh);
-      disposables.push(mesh.geometry, mesh.material);
     }
     // base slab under the floor (the diorama's plinth)
     const lip = 0.18, base = flat(w + lip * 2, 0.55, d + lip * 2, space.kind === 'room' ? '#2b2433' : '#3a4a2c', w / 2, -FLOOR_H * VOXEL - 0.275, d / 2);

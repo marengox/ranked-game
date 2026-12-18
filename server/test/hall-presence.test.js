@@ -47,11 +47,14 @@ test('all shared hall layouts validate cleanly with valid stairs, tables, and re
     const flights = stairsOf(layout);
     if (meta.levels > 1) {
       assert.ok(flights.length >= 1, `${venueId} should have stairs`);
-      for (const { from, to } of flights) {
+      for (const flight of flights) {
+        const { from, to, landingFrom, landingTo } = flight;
         assert.equal(nav.spaceAt(from.level, Math.floor(from.x), Math.floor(from.z))?.id, from.space);
         assert.equal(nav.spaceAt(to.level, Math.floor(to.x), Math.floor(to.z))?.id, to.space);
-        assert.equal(nav.free(from.level, Math.floor(from.x), Math.floor(from.z) + 1), true, `${venueId} lower stair landing free`);
-        assert.equal(nav.free(to.level, Math.floor(to.x), Math.floor(to.z) + 1), true, `${venueId} upper stair landing free`);
+        assert.equal(nav.free(from.level, Math.floor(landingFrom.x), Math.floor(landingFrom.z)), true, `${venueId} lower stair landing free`);
+        assert.equal(nav.free(to.level, Math.floor(landingTo.x), Math.floor(landingTo.z)), true, `${venueId} upper stair landing free`);
+        assert.equal(nav.canLand(from.level, landingFrom.x, landingFrom.z), true, `${venueId} lower stair landing walkable`);
+        assert.equal(nav.canLand(to.level, landingTo.x, landingTo.z), true, `${venueId} upper stair landing walkable`);
       }
     }
 

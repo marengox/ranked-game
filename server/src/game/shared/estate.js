@@ -3,6 +3,7 @@
 import { ITEMS } from './catalog.js';
 import { furnitureById } from './furniture.js';
 import { trophyById } from './trophies.js';
+import { normalizeStair, cellsOfStair, landingCells } from './stairs.js';
 
 function room(id, name, level, origin, size, floor, walls, kind = 'room') {
   return { id, kind, name, level, origin, size, style: { floor, walls }, openings: [] };
@@ -107,17 +108,14 @@ export function estateStage(home) {
 const flights = [[0, 3, 2.5, 4.5], [3, 6, 7.5, 2.5], [6, 7, 3.5, 3.5]];
 export function stairsOf(home) {
   if (Array.isArray(home?.stairs) && home.stairs.length) {
-    return home.stairs.filter((s) => s?.from && s?.to).map(({ from, to }) => ({
-      from: { space: from.space, level: from.level, x: from.x, z: from.z },
-      to: { space: to.space, level: to.level, x: to.x, z: to.z },
-    }));
+    return home.stairs.filter((s) => s?.from && s?.to).map((s) => normalizeStair(s));
   }
   return stairPairs(home, estateStage(home));
 }
 
 function stairPairs(home, built) {
   const endpoint = (s, x, z) => ({ space: s.id, level: s.level, x, z });
-  return flights.filter(([, upper]) => upper <= built).map(([lower, upper, x, z]) => ({
+  return flights.filter(([, upper]) => upper <= built).map(([lower, upper, x, z]) => normalizeStair({
     from: endpoint(home.spaces[lower], x, z), to: endpoint(home.spaces[upper], x, z),
   }));
 }
@@ -195,15 +193,19 @@ export const mountOf = (obj) => (obj.kind === 'furniture' ? furnitureById(obj.re
 
 // All plans are trees of rectangular rooms. A clear path inside each room
 // between its exits suffices; crossing a door or flight is then guaranteed.
-// Stair treads are solid; the cell immediately south is the landing.
+// Stair footprints are solid; each flight end exposes its rotated walkable landing.
 export function passageError(home) {
   if (home.spaces.length < 2) return null;
   const flights = stairsOf(home);
   const built = estateStage(home);
   if (!built && !flights.length) return null;
-  const stairs = flights.flatMap(({ from, to }) => [from, to]);
+  const stairEnds = flights.flatMap((f) => [
+    { endpoint: f.from, landing: f.landingFrom, spec: f },
+    { endpoint: f.to, landing: f.landingTo, spec: f },
+  ]);
   for (const s of home.spaces) {
     const [w, d] = s.size;
+    const [ox, oz] = s.origin;
     const exits = new Map(), blocked = new Set();
     for (const op of s.openings ?? []) {
       for (let i = op.at; i < op.at + op.width; i++) {
@@ -211,10 +213,22 @@ export function passageError(home) {
         exits.set(cell, 'doorway');
       }
     }
-    for (const p of stairs) if (p.space === s.id) {
-      const cell = Math.floor(p.x) - s.origin[0] + (Math.floor(p.z) - s.origin[1]) * w;
-      blocked.add(cell);
-      exits.set(cell + w, 'stairs');
+    for (const { endpoint, landing, spec } of stairEnds) {
+      if (endpoint.space !== s.id) continue;
+      for (const [cx, cz] of cellsOfStair(endpoint, spec)) {
+        const lx = cx - ox, lz = cz - oz;
+        if (lx < 0 || lx >= w || lz < 0 || lz >= d) {
+          return { code: 'blocked_access', path: 'stairs', message: `Stairs in ${s.name} extend outside the room.` };
+        }
+        blocked.add(lx + lz * w);
+      }
+      for (const [cx, cz] of landingCells(landing)) {
+        const lx = cx - ox, lz = cz - oz;
+        if (lx < 0 || lx >= w || lz < 0 || lz >= d) {
+          return { code: 'blocked_access', path: 'stairs', message: `Stair landing in ${s.name} extends outside the room.` };
+        }
+        exits.set(lx + lz * w, 'stairs');
+      }
     }
     function collision(o, index, where) {
       const piece = furnitureById(o.ref)?.name ?? trophyById(o.ref)?.name ?? o.kind;

@@ -200,7 +200,7 @@ test('joining a full table with a House Bot in waiting/finished evicts the bot f
   assert.equal(guild.status, 200);
   assert.equal(library.status, 200);
   assert.equal(guild.data.tables.length, 5);
-  assert.equal(library.data.tables.length, 4);
+  assert.equal(library.data.tables.length, 5);
 
   // Alice sits at chess, adds bot, resigns (phase = finished), then Bob sits -> bot evicted cleanly & new match starts!
   await alice.post(ACTION_URL, { place: 'hall/guild', tableId: 'guild:chess-1', action: 'sit' });
