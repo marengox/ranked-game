@@ -12,14 +12,23 @@ test('working counters face an open landing; their walls, posts and fishing rack
     assert.equal(ids.size, d.venues.length);
     for (const id of ['guild', 'library', 'stable', 'market', 'forge', 'tavern', 'harbour']) assert.ok(ids.has(id), seed + ':' + id);
     if (d.villages.length > 1) assert.ok(d.venues.some(v => v.village === 1));
-    for (const { id, kind, x, y, z, center, front: f } of d.venues) {
+    for (const { id, kind, x, y, z, center, front: f, enterable, footprint } of d.venues) {
       assert.equal(d.height(x, z), y);
       assert.ok(d.clear(x, z), id);
       assert.notEqual(d.ground(x, z), 'water');
       if (kind === 'harbour') continue;
       const clear = (u, v) => d.clear(center.x + f.z * u + f.x * v, center.z - f.x * u + f.z * v);
-      assert.ok(!clear(0, -1) && !clear(-1.75, 1.6) && !clear(1.75, 1.6));
-      assert.ok(clear(0, 1.5) && clear(0, 2.5) && clear(1, 2), id);
+      if (enterable && footprint) {
+        const [w, depth] = footprint;
+        assert.ok(!clear(0, 0) && !clear(-(w / 2 - 1), -(depth / 2 - 1.5)), id);
+        assert.ok(clear(0, depth / 2 + 1.5), id);
+      } else if (kind === 'fair') {
+        assert.ok(!clear(0, 0) && !clear(-1.3, 1.3) && !clear(1.3, 1.3), id);
+        assert.ok(clear(0, 1.5) && clear(0, 2.5), id);
+      } else {
+        assert.ok(!clear(0, -1) && !clear(-1.75, 1.6) && !clear(1.75, 1.6));
+        assert.ok(clear(0, 1.5) && clear(0, 2.5) && clear(1, 2), id);
+      }
       for (const { center: home, gate } of d.homes) {
         assert.ok(Math.abs(home.x - center.x) >= 8 || Math.abs(home.z - center.z) >= 8);
         assert.ok(d.clear(gate.x, gate.z));

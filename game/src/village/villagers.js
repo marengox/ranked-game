@@ -12,6 +12,7 @@ const tile = n => Math.floor(n / 64);
 function neighbourhood(district) {
   const tiles = new Map();
   function add(venue) {
+    if (venue.kind === 'fair') return;
     const key = tile(venue.x) + ',' + tile(venue.z);
     if (!tiles.has(key)) tiles.set(key, []);
     tiles.get(key).push({ venue, target: {

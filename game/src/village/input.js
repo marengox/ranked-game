@@ -84,7 +84,7 @@ function doorway(district, ray, limit, canPickHome) {
   return nearest;
 }
 
-export function createVillageInput({ canvas, camera, district, spawn, fromHome, art, pickGround, onEnter, onExit, life, notify }) {
+export function createVillageInput({ canvas, camera, district, spawn, fromHome, art, pickGround, onEnter, onEnterHall, onExit, life, notify }) {
   const keys = canvas.ownerDocument.defaultView, held = new Set();
   const mobility = createMobility({ district, notify });
   const nav = outdoors(mobility), raycaster = new Raycaster(), forward = new Vector3();
@@ -156,13 +156,19 @@ export function createVillageInput({ canvas, camera, district, spawn, fromHome, 
     pending = home;
   }
 
+  function enterHall(venue) {
+    if (onEnterHall) onEnterHall(venue);
+    else life?.use(venue);
+  }
+
   function enter() {
     if (crossing || life?.busy) return;
     const target = nearby();
     if (!target) return;
     stop();
     if (mobility.dismount()) return;
-    if (target.door) approach(target);
+    if (target.door && !target.enterable) approach(target);
+    else if (target.enterable) enterHall(target);
     else life.use(target);
   }
 
@@ -186,7 +192,8 @@ export function createVillageInput({ canvas, camera, district, spawn, fromHome, 
   function interact(target) {
     if (!life.running && distance({ x, z }, target) <= target.radius) {
       stop();
-      life.use(target);
+      if (target.enterable) enterHall(target);
+      else life.use(target);
       return;
     }
     const to = target.landing ?? { x: target.x, z: target.z };
@@ -295,10 +302,11 @@ export function createVillageInput({ canvas, camera, district, spawn, fromHome, 
     if (!path.length && pending) {
       const target = pending;
       cancel();
-      if (target.door) {
+      if (target.door && !target.enterable) {
         if (nearbyHome() === target) cross(target, false);
       } else if (distance({ x, z }, target) <= target.radius && life.target(target.id) === target) {
-        life.use(target);
+        if (target.enterable) enterHall(target);
+        else life.use(target);
       } else notify?.('Move closer to interact.');
     }
     const pose = { x, z, yaw, mode: moved ? 'walk' : 'idle' };

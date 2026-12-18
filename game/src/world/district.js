@@ -48,7 +48,7 @@ export function createDistrict({ seed = 'ranked', addresses = [], surveySize = 0
   const ordered = [...addresses].sort((a, b) => a.slot - b.slot);
   const plan = planSettlements(land, Math.max(surveySize, (ordered.at(-1)?.slot ?? -1) + 1));
   const { villages, lots, roads, bridges, reserved } = plan;
-  const { venues, courtyard, grade: site } = surveyVenues(plan);
+  const { venues, flair = [], courtyard, grade: site } = surveyVenues(plan);
   const homes = [], occupied = new Set();
   const height = (x, z) => site(x, z).y;
   const ground = (x, z) => site(x, z).surface;
@@ -96,9 +96,45 @@ export function createDistrict({ seed = 'ranked', addresses = [], surveySize = 0
     });
   }
 
-  for (const { center, front, kind } of venues) {
+  for (const { center, front, kind, enterable, footprint } of venues) {
     if (kind === 'harbour') {
       objects.add(center, 3, (x, z) => hitsBox(x, z, -11.875, -11.125, 53.125, 53.875));
+      continue;
+    }
+    if (enterable && footprint) {
+      const [w, d] = footprint;
+      objects.add(center, Math.max(w, d) / 2 + 1, (x, z) => {
+        const dx = x - center.x, dz = z - center.z;
+        const u = dx * front.z - dz * front.x, v = dx * front.x + dz * front.z;
+        if (kind === 'tavern') {
+          // Leave the stone porch open to the recessed oak door (leafZ 1.75); block only the main hall, chimney and porch posts.
+          return hitsBox(u, v, -4.5, 4.5, -3.25, 2.15)
+            || hitsBox(u, v, 4.35, 5, -1.2, 0.45)
+            || hitsBox(Math.abs(u), v, 1.19, 1.56, 3.44, 3.81);
+        }
+        if (kind === 'guild') {
+          // Leave the pointed portal opening x in [-1.625, 1.625] clear up to the recessed doors (leafZ 3.4375).
+          return hitsBox(u, v, -5.94, 5.94, -4.875, 3.45)
+            || hitsBox(Math.abs(u), v, 1.625, 5.94, 3.45, 4.85);
+        }
+        if (kind === 'library') {
+          // Leave the Map Room portico open between its two columns (x +-1.75, z 3.375..3.875) to the recessed doors.
+          return hitsBox(u, v, -5, 5, -2.875, 2.5)
+            || hitsBox(Math.abs(u), v, 1.5, 2.0, 3.375, 3.875);
+        }
+        return hitsBox(u, v, -w / 2, w / 2, -d / 2, d / 2);
+      });
+      continue;
+    }
+    if (kind === 'fair') {
+      // 3x3 fair stall: counter + 4 corner posts, keeping customer strip z in [1.0, 1.5] clear.
+      objects.add(center, 2.5, (x, z) => {
+        const dx = x - center.x, dz = z - center.z;
+        const u = dx * front.z - dz * front.x, v = dx * front.x + dz * front.z;
+        return hitsBox(u, v, -0.875, 1.3125, -1.5, 1.0)
+          || hitsBox(Math.abs(u), v, 1.15, 1.5, 1.15, 1.5)
+          || hitsBox(Math.abs(u), v, 1.15, 1.5, -1.5, -1.15);
+      });
       continue;
     }
     objects.add(center, 3, (x, z) => {
@@ -106,6 +142,11 @@ export function createDistrict({ seed = 'ranked', addresses = [], surveySize = 0
       const u = dx * front.z - dz * front.x, v = dx * front.x + dz * front.z;
       return hitsBox(u, v, -2, 2, -2, 0) || hitsBox(Math.abs(u), v, 1.625, 2, 1.5, 1.875);
     });
+  }
+  for (const item of flair) {
+    if (item.radius > 0) {
+      objects.add(item, item.radius + PLAYER_RADIUS, (x, z) => hitsCircle(x - item.x, z - item.z, item.radius));
+    }
   }
 
   const trees = [];
@@ -135,7 +176,7 @@ export function createDistrict({ seed = 'ranked', addresses = [], surveySize = 0
     return Number.isFinite(x) && Number.isFinite(z) && objects.clear(x, z) && woods.clear(x, z);
   }
 
-  const district = { seed, spawn, fountain, villages, roads, bridges, homes, lots, syncHomes, venues, trees, woods, height, ground, site, clear };
+  const district = { seed, spawn, fountain, villages, roads, bridges, homes, lots, syncHomes, venues, flair, trees, woods, height, ground, site, clear };
   district.discoveries = discoverySites(district);
   for (const point of district.discoveries) {
     const radius = point.obstacle ?? 0.45;

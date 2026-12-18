@@ -20,7 +20,7 @@ export function createFieldbook({ district, me, store, notify = () => {} }) {
     ...villages.slice(1).map(({ x, z }, i) => ({
       id: 'square-' + (i + 1), name: 'Village ' + (i + 2), point: { x, z, yaw: Math.PI },
     })),
-    ...venues.map(({ id, x, z, front, name, village, kind }) => ({
+    ...venues.filter(v => v.kind !== 'fair').map(({ id, x, z, front, name, village, kind }) => ({
       id: 'place-' + id, kind, name: village ? name + ' · Village ' + (village + 1) : name,
       point: { x, z, yaw: Math.atan2(-front.x, -front.z) },
     })),

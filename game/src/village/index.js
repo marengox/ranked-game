@@ -15,8 +15,11 @@ import './journal.css';
 
 export function openVillage({
   container, district, me, game, players = [], reducedMotion = false, spawn, fromHome, sky,
-  store, plots, now, sunLongitude, onEnter, onExit, onMove = () => {}, pixelRatio,
+  store, plots, now, sunLongitude, onEnter, onEnterHall, onExit, onMove = () => {}, pixelRatio,
 }) {
+  const enterHall = onEnterHall ?? (venue => {
+    if (typeof location !== 'undefined') location.hash = '#hall/' + venue.id;
+  });
   // The board supplies names, the district supplies active Gates. Their
   // requests run in parallel, so either one can complete the directory.
   const names = new Map(players.map(p => [p.id, p.name]));
@@ -86,6 +89,7 @@ export function openVillage({
     actors = createVillageActors({ scene, camera, district, me, game, names, reducedMotion, createTravelVisual });
     life = createVillageLife({
       hud, view, district, me, names, store, plots, now, sunLongitude, reducedMotion,
+      onEnterHall: enterHall,
       ride() { if (input.ride()) hud.notify('On horseback · E to dismount'); },
       launchBoat(venue) { if (input.launchBoat(venue)) hud.notify('Under sail · E to swim'); },
       travelTo: point => input.travelTo(point),
@@ -95,7 +99,8 @@ export function openVillage({
       },
     });
     input = createVillageInput({
-      canvas, camera, district, spawn: start, fromHome, art: art.root, pickGround: view.pickGround, onEnter, onExit,
+      canvas, camera, district, spawn: start, fromHome, art: art.root, pickGround: view.pickGround,
+      onEnter, onEnterHall: enterHall, onExit,
       life, notify: hud.notify,
     });
     for (const button of root.querySelectorAll('[data-page]')) button.addEventListener('click', () => {
