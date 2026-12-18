@@ -173,10 +173,11 @@ test('an unattended counter cannot be activated remotely from an old conversatio
 test('every establishment has a named, distinct voxel host and a working handoff', t => {
   const district = createDistrict({ seed: 'demo' });
   const roles = ['guild', 'market', 'stable', 'forge', 'harbour', 'tavern', 'library'];
-  assert.deepEqual(new Set(district.venues.map(v => v.kind)), new Set(roles));
+  const staffed = district.venues.filter(v => v.kind !== 'fair');
+  assert.deepEqual(new Set(staffed.map(v => v.kind)), new Set(roles));
   const ui = conversation(t, district);
   const names = new Set(), heights = new Set(), openings = new Set();
-  for (const v of district.venues) {
+  for (const v of staffed) {
     const at = createRoutine(district, v);
     const working = Array.from({ length: 24 }, (_, i) => i * hour).find(ms => at(ms).phase === 'work');
     ui.update(working, v);

@@ -11,7 +11,7 @@ const booths = new Map([
 ]);
 
 export function createActivities({
-  root, scene, district, me, reducedMotion, now, notify, openPanel, openJournal, ride, launchBoat, record,
+  root, scene, district, me, reducedMotion, now, notify, openPanel, openJournal, ride, launchBoat, onEnterHall, record,
 }) {
   let session, disposed = false, peers = [];
   // Includes the attendant beside the counter; the tighter E / tap radius
@@ -45,6 +45,11 @@ export function createActivities({
 
   function use(venue, pose) {
     if (disposed || !venue || !near(venue, pose)) return false;
+    if (venue.enterable && onEnterHall) {
+      cancel();
+      onEnterHall(venue);
+      return true;
+    }
     const { kind } = venue, booth = booths.get(kind);
     if (!booth && kind !== 'guild' && kind !== 'stable') return false;
     if (session?.running && session.venue.id === venue.id) return true;

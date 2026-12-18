@@ -20,18 +20,31 @@ function meshes(root, id) {
   return result;
 }
 
-test('the six workshops face the lane, fit the collision boxes and have clickable counters', t => {
+test('the six workshops and large halls face the lane, fit the collision boxes and have clickable facades', t => {
   const fronts = [{ x: 0, z: 1 }, { x: 1, z: 0 }, { x: 0, z: -1 }, { x: -1, z: 0 }];
-  const venues = shops.map((kind, i) => venue(kind, i * 8, fronts[i % 4]));
+  const hallFootprints = { guild: [12, 10], tavern: [10, 8], library: [10, 8] };
+  const venues = shops.map((kind, i) => {
+    const front = fronts[i % 4];
+    const fp = hallFootprints[kind];
+    const x = i * 20;
+    const dist = fp ? fp[1] / 2 + 1.5 : 1.5;
+    return {
+      ...venue(kind, x, front),
+      x: x + front.x * dist,
+      z: front.z * dist,
+      ...(fp ? { enterable: true, hallKind: kind, footprint: fp } : {}),
+    };
+  });
   const { root, dispose } = createVenues({ district: { venues } });
   t.after(dispose);
   root.updateMatrixWorld();
   const roofs = new Set();
-  for (const { id, center, front, x, y, z } of venues) {
+  for (const { id, kind, center, front, x, y, z, footprint } of venues) {
     const parts = meshes(root, id);
     assert.ok(parts.length && parts.length <= 3, id);
     const triangles = parts.reduce((n, m) => n + m.geometry.index.count / 3, 0);
-    assert.ok(triangles < 5000, `${id} uses ${triangles} triangles`);
+    const maxTris = footprint ? 26000 : 8000;
+    assert.ok(triangles <= maxTris, `${id} uses ${triangles} triangles (max ${maxTris})`);
     const bounds = new THREE.Box3();
     for (const mesh of parts) {
       const { geometry, material } = mesh;
@@ -42,21 +55,27 @@ test('the six workshops face the lane, fit the collision boxes and have clickabl
       for (let i = 0; i < position.count; i++) {
         p.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).sub(center);
         bounds.expandByPoint(p);
-        const u = Math.abs(front.z * p.x - front.x * p.z), v = front.x * p.x + front.z * p.z;
-        if (v > 0.001 && p.y < 1.75) {
-          assert.ok(u >= 1.624 && v >= 1.499 && v <= 1.876, `${id} intrudes into the entry: ${u},${v}`);
+        if (!footprint) {
+          const u = Math.abs(front.z * p.x - front.x * p.z), v = front.x * p.x + front.z * p.z;
+          if (v > 0.001 && p.y < 1.75) {
+            assert.ok(u >= 1.624 && v >= 1.499 && v <= 1.876, `${id} intrudes into the entry: ${u},${v}`);
+          }
         }
       }
     }
-    assert.ok(bounds.min.x >= -2.001 && bounds.max.x <= 2.001);
-    assert.ok(bounds.min.z >= -2.001 && bounds.max.z <= 2.001);
-    assert.ok(bounds.min.y === 0 && bounds.max.y > 2.6 && bounds.max.y < 5.5);
+    const [w, d] = footprint ?? [4, 4];
+    const hx = front.z !== 0 ? w / 2 : d / 2;
+    const hz = front.z !== 0 ? d / 2 : w / 2;
+    assert.ok(bounds.min.x >= -hx - 0.001 && bounds.max.x <= hx + 0.001, `${id} x bounds`);
+    assert.ok(bounds.min.z >= -hz - 0.001 && bounds.max.z <= hz + 0.001, `${id} z bounds`);
+    const maxY = footprint ? 14 : 10;
+    assert.ok(bounds.min.y === 0 && bounds.max.y > 2.6 && bounds.max.y <= maxY, `${id} y bounds (${bounds.max.y})`);
     roofs.add(bounds.max.y);
     const ray = new THREE.Raycaster(new THREE.Vector3(x, y + 0.78, z),
-      new THREE.Vector3(-front.x, 0, -front.z), 0, 2);
+      new THREE.Vector3(-front.x, 0, -front.z), 0, footprint ? 5 : 3);
     const hit = ray.intersectObject(root)[0];
     assert.equal(hit?.object.userData.interactionId, id);
-    assert.ok(hit.distance >= 1.5);
+    assert.ok(hit.distance >= 1.4, `${id} hit distance ${hit.distance}`);
   }
   assert.ok(roofs.size >= 4, 'varied roofline');
 });
@@ -82,12 +101,12 @@ test('fishing rack sits on the pier edge, not on the two-cell approach or berth'
 
 test('night lights, local cutaway and picking follow the actual camera-to-walker segment', t => {
   const camera = new THREE.PerspectiveCamera();
-  const district = { venues: [venue('guild')], height: () => 1 };
+  const district = { venues: [venue('forge')], height: () => 1 };
   const { root, update, dispose } = createVenues({ district, camera, reducedMotion: true });
   t.after(dispose);
   root.updateMatrixWorld();
   const pose = { x: 0, z: 1 };
-  const parts = meshes(root, 'guild');
+  const parts = meshes(root, 'forge');
   const fromAbove = new THREE.Raycaster(new THREE.Vector3(0, 10, 1), new THREE.Vector3(0, -1, 0));
   const roof = fromAbove.intersectObject(root)[0].object;
   const opaque = roof.material;

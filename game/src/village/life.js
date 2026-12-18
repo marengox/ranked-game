@@ -10,7 +10,7 @@ const distance = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 export function createVillageLife({
   hud, view, district, me, names, store, plots, reducedMotion, now = Date.now, sunLongitude,
-  ride, launchBoat, travelTo, visitHome,
+  onEnterHall, ride, launchBoat, travelTo, visitHome,
 }) {
   const { scene, camera } = view;
   const { root, notify, openPanel } = hud;
@@ -18,7 +18,7 @@ export function createVillageLife({
   view.addScenery(venues.root);
   const journal = createJournal({ root, scene, district, me, names, openPanel, notify, travelTo, visitHome, store });
   const activities = createActivities({
-    root, scene, district, me, now, reducedMotion, notify, openPanel, ride, launchBoat,
+    root, scene, district, me, now, reducedMotion, notify, openPanel, ride, launchBoat, onEnterHall,
     openJournal: () => journal.open('journal'), record: journal.record,
   });
   let walker = district.spawn;
@@ -26,13 +26,14 @@ export function createVillageLife({
   const residents = createVillagers({ district, scene, reducedMotion, now, sunLongitude, openPanel, notify, visitVenue });
 
   // A large World has many villages but only a few nearby counters.
-  const counters = new Map(district.venues.map(v => [v.id, v]));
+  const interactiveVenues = district.venues.filter(v => v.kind !== 'fair');
+  const counters = new Map(interactiveVenues.map(v => [v.id, v]));
   let local = [], x = Infinity, z = Infinity;
   function nearby(pose) {
     if (Math.abs(pose.x - x) > 8 || Math.abs(pose.z - z) > 8) {
       x = pose.x;
       z = pose.z;
-      local = district.venues.filter(v => Math.abs(v.x - x) <= 12 && Math.abs(v.z - z) <= 12);
+      local = interactiveVenues.filter(v => Math.abs(v.x - x) <= 12 && Math.abs(v.z - z) <= 12);
     }
     const site = journal.nearby(pose);
     if (site) return site;

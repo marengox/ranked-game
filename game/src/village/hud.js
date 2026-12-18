@@ -2,6 +2,7 @@ import { uiIcon } from '../assets/icons/ui.js';
 
 function label(target, names, me) {
   if (target.hint && !target.landing) return target.hint;
+  if (target.enterable) return 'Enter ' + target.name;
   if (target.door) {
     const owner = target.id === me ? 'your' : (names.get(target.id) ?? target.id) + '’s';
     return 'Enter ' + owner + ' home';

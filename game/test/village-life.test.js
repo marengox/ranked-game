@@ -83,6 +83,7 @@ test('a keeper, a working counter and a landmark dispatch through the same picke
   update(district.spawn);
   assert.equal(life.roots.length, 3);
   assert.ok(life.roots.every(root => scene.children.includes(root)));
+  update(life.target('guild'));
   const person = life.target('villager-guild');
   assert.ok(person);
   update(person);
