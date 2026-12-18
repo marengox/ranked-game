@@ -7,6 +7,7 @@ import { brandingRoutes } from './branding.js';
 import { aiRoutes } from './ai.js';
 import { playRoutes } from './play.js';
 import { presenceRoutes } from './presence.js';
+import { tableRoutes } from './tables.js';
 import { plotRoutes } from './plots.js';
 import { journalRoutes } from './journal.js';
 import { connectorRoutes } from './connectors.js';
@@ -20,7 +21,7 @@ import { systemRoutes } from './system.js';
 import { logRoutes } from './logs.js';
 
 export const routeModules = [
-  setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, presenceRoutes,
+  setupRoutes, authRoutes, meRoutes, adminRoutes, brandingRoutes, aiRoutes, playRoutes, presenceRoutes, tableRoutes,
   plotRoutes, journalRoutes, contextRoutes, connectorRoutes,
   playerRoutes, seasonRoutes, ruleRoutes, eventRoutes, tokenRoutes, systemRoutes, logRoutes,
 ];
