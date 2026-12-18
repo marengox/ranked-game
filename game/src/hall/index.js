@@ -1,11 +1,12 @@
 // Shared village hall scene (#hall/<venueId>): reuses Home's world, controller, occupants & voxel
 // characters with no edit mode, authoritative multiplayer seating (up to 48 players), Guild Hall
-// live trophy/crest hydration, and interactive game table hooks.
+// live trophy/crest hydration, and live interactive tabletop games (Poker, Chess, Checkers, Liar's Dice).
 import * as THREE from 'three';
 import '../home/home.css';
 import '../home/hud.css';
 import '../hud/tools/buttons.css';
 import './hall.css';
+import './tables/tables.css';
 import { createWorld } from '../home/world.js';
 import { createController } from '../home/controller.js';
 import { createOccupants } from '../home/occupants.js';
@@ -17,16 +18,13 @@ import { trophyById } from '../game/trophies.js';
 import { uiIcon } from '../assets/icons/ui.js';
 import { esc } from '../hud/dom.js';
 import { hydrateGuildHall } from './guild-display.js';
+import { createTableClient, createTableOverlay, GAME_TITLES } from './tables/index.js';
 
-const GAME_NAMES = Object.freeze({
-  poker: 'Texas Hold\'em Poker',
-  chess: 'Chess',
-  checkers: 'Checkers',
-  'liars-dice': 'Liar\'s Dice',
-});
+const MOVE_KEYS = new Set(['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'e']);
 
 export function openHall({
-  container, venueId, me = null, game = null, data = null, reducedMotion = false, preview = false,
+  container, venueId, me = null, game = null, data = null, reducedMotion = false,
+  live = undefined, preview = false,
   onExit = () => {}, onDoor = onExit, onMove = () => {}, onOpenTable = null,
   peers = [], sharedSeats = false, sky,
 }) {
@@ -49,9 +47,10 @@ export function openHall({
   ]);
   const nameOf = (id) => playerNames.get(id) ?? id;
 
+  const isLiveTables = Boolean((live ?? sharedSeats) && !preview && me);
   let disposed = false, world = null, ctl = null, observer = null, toastTimer = 0;
   let currentPeers = Array.isArray(peers) ? peers.slice() : [];
-  let activeTable = null, watchMode = false, nearbyTable = null;
+  let nearbyTable = null;
   const offs = [];
 
   const root = document.createElement('div');
@@ -159,13 +158,7 @@ export function openHall({
     honorsPanel.querySelector('[data-close-honors]')?.addEventListener('click', () => { honorsPanel.hidden = true; });
   }
 
-  // ---- Interactive Table Card (hook for PR 4 tabletop UI) ----
-  const tableCard = document.createElement('section');
-  tableCard.className = 'box hl-table-card';
-  tableCard.hidden = true;
-  tableCard.setAttribute('aria-label', 'Game Table');
-  root.append(tableCard);
-
+  // ---- Live Tabletop Client & Interactive Overlay ----
   function seatedMapFor(table) {
     const bySeat = new Map();
     const mySeatKey = ctl?.state().seat?.key ?? null;
@@ -180,88 +173,72 @@ export function openHall({
     return bySeat;
   }
 
-  function sitAtTable(table) {
+  function sitIn3DChair(table, preferredSeatIndex = null) {
     if (!world || !ctl) return;
+    const mySeatKey = ctl.state().seat?.key ?? null;
+    if (mySeatKey && table.seatKeys.includes(mySeatKey)) return;
     const taken = seatedMapFor(table);
-    const openKey = table.seatKeys.find((k) => !taken.has(k));
-    if (!openKey) { toast('All seats at this table are taken.'); return; }
+    const preferredKey = Number.isInteger(preferredSeatIndex) ? table.seatKeys[preferredSeatIndex] : null;
+    const openKey = (preferredKey && !taken.has(preferredKey))
+      ? preferredKey
+      : table.seatKeys.find((k) => !taken.has(k));
+    if (!openKey) return;
     const seat = world.seats.find((s) => s.key === openKey && s.approach);
-    if (!seat) { toast('Walk to the same floor to sit at this table.'); return; }
-    if (ctl.state().level !== seat.level) { toast('Take the stairs to reach this table.'); return; }
+    if (!seat || ctl.state().level !== seat.level) return;
     const pt = world.project(seat.x, seat.y, seat.z);
     ctl.tap({ clientX: pt.x, clientY: pt.y });
-    toast(`Walking to ${table.label}…`);
   }
 
-  function renderTableCard() {
-    if (!activeTable) { tableCard.hidden = true; return; }
-    const table = activeTable;
-    const bySeat = seatedMapFor(table);
-    const mySeatIdx = table.seatKeys.findIndex((k) => bySeat.get(k)?.mine);
-    const seatedCount = bySeat.size;
-    const hasOpen = seatedCount < table.maxSeats;
-    const gameTitle = GAME_NAMES[table.game] ?? table.game;
+  function standFrom3DChair(table) {
+    if (!ctl) return;
+    const curSeat = ctl.state().seat;
+    if (!curSeat || !table.seatKeys.includes(curSeat.key)) return;
+    if (curSeat.approach) {
+      ctl.teleport(curSeat.approach[0] + 0.5, curSeat.approach[1] + 0.5);
+    } else {
+      ctl.resolveSeat(curSeat.key, false);
+    }
+  }
 
-    const seatsHtml = table.seats.map((s) => {
-      const occ = bySeat.get(s.seatKey);
-      const cls = occ ? (occ.mine ? 'hl-seat mine' : 'hl-seat taken') : 'hl-seat';
-      return `<div class="${cls}"><span class="hl-seat-idx">Seat ${s.seatIndex + 1}</span><span>${esc(occ ? (occ.mine ? `${occ.name} (You)` : occ.name) : 'Open')}</span></div>`;
-    }).join('');
+  const tableClient = createTableClient({
+    place: `hall/${venueId}`,
+    live: isLiveTables,
+    preview,
+    me,
+  });
 
-    tableCard.innerHTML = `
-      <div class="hl-table-head">
-        <div>
-          <div class="hl-table-game">${esc(gameTitle)}</div>
-          <h3>${esc(table.label)}</h3>
-        </div>
-        <button type="button" class="hl-close" data-close-table aria-label="Close">&times;</button>
-      </div>
-      <div class="hl-seats">${seatsHtml}</div>
-      <div class="hl-table-actions">
-        ${mySeatIdx >= 0
-          ? '<button type="button" class="hl-btn" data-stand>Stand Up</button>'
-          : `<button type="button" class="hl-btn primary" data-sit ${hasOpen ? '' : 'disabled'}>Sit &amp; Play</button>`}
-        <button type="button" class="hl-btn" data-watch>${watchMode ? 'Watching' : 'Watch'}</button>
-      </div>
-      <p class="hl-table-note">${watchMode
-        ? `Spectating ${table.label} (${seatedCount}/${table.maxSeats} seated).`
-        : `${seatedCount} of ${table.maxSeats} seats occupied${preview ? ' (preview mode)' : ''}.`}</p>
-    `;
-    tableCard.hidden = false;
+  const tableOverlay = createTableOverlay({
+    root,
+    client: tableClient,
+    hallTables: tables,
+    me,
+    getSeated3D: seatedMapFor,
+    onSit3D: sitIn3DChair,
+    onStand3D: standFrom3DChair,
+    onOpenChange: (tid) => {
+      if (tid) setTag(null);
+    },
+    toast,
+  });
 
-    tableCard.querySelector('[data-close-table]')?.addEventListener('click', closeTable);
-    tableCard.querySelector('[data-sit]')?.addEventListener('click', () => {
-      watchMode = false;
-      sitAtTable(table);
-      onOpenTable?.({ table, venueId, mode: 'play', seated: [...bySeat.entries()] });
-    });
-    tableCard.querySelector('[data-watch]')?.addEventListener('click', () => {
-      watchMode = true;
-      renderTableCard();
-      onOpenTable?.({ table, venueId, mode: 'watch', seated: [...bySeat.entries()] });
-    });
-    tableCard.querySelector('[data-stand]')?.addEventListener('click', () => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-      closeTable();
-    });
+  function liveOccupiedCount(table) {
+    const srv = tableClient.getTable(table.tableId);
+    if (srv) return srv.occupiedSeats;
+    return seatedMapFor(table).size;
   }
 
   function openTable(tableOrId, { watch = false } = {}) {
     const table = typeof tableOrId === 'string' ? tableById.get(tableOrId) : tableOrId;
     if (!table) return;
-    activeTable = table;
-    watchMode = watch;
     setTag(null);
+    tableOverlay.open(table.tableId);
     const bySeat = seatedMapFor(table);
     const mySeatIndex = table.seatKeys.findIndex((k) => bySeat.get(k)?.mine);
     onOpenTable?.({ table, venueId, mode: watch ? 'watch' : 'play', mySeatIndex, seated: [...bySeat.entries()] });
-    renderTableCard();
   }
 
   function closeTable() {
-    activeTable = null;
-    watchMode = false;
-    tableCard.hidden = true;
+    tableOverlay.close();
   }
 
   hudEl.querySelector('[data-back]')?.addEventListener('click', () => onDoor());
@@ -271,6 +248,7 @@ export function openHall({
   const handle = {
     world: null,
     tables,
+    tableClient,
     honors,
     dispose,
     ready: null,
@@ -328,8 +306,8 @@ export function openHall({
       if (stair) return { title: stairLabel(stair), sub: 'Click to climb or press E nearby', x, y };
       if (obj?.data?.tableId) {
         const t = tableByUid.get(obj.uid);
-        const count = t ? seatedMapFor(t).size : 0;
-        return { title: t?.label ?? def?.name ?? 'Game Table', sub: `${GAME_NAMES[t?.game] ?? ''} · ${count}/${t?.maxSeats ?? 2} seated · Click or E`, x, y };
+        const count = t ? liveOccupiedCount(t) : 0;
+        return { title: t?.label ?? def?.name ?? 'Game Table', sub: `${GAME_TITLES[t?.game] ?? ''} · ${count}/${t?.maxSeats ?? 2} seated · Click or E`, x, y };
       }
       if (obj?.data?.playerName) {
         return { title: `#${obj.data.position} ${obj.data.playerName}`, sub: `${obj.data.rankName} · ${obj.data.rating} LP`, x, y };
@@ -355,12 +333,43 @@ export function openHall({
       cast.setPeers(currentPeers, true, decision?.accepted ? decision : ctl?.state().seat);
       if (decision) ctl?.resolveSeat(decision.key, decision.accepted);
       updateOccupancy();
-      if (activeTable) renderTableCard();
+      if (tableOverlay.isOpen()) tableOverlay.refreshView();
     };
     handle.setPeers(currentPeers, true);
     offs.push(world.onFrame(cast.update));
 
     if (mine) {
+      // Register overlay keyboard interceptor BEFORE createController so Escape closes the
+      // tabletop overlay cleanly without standing the 3D avatar up, and WASD doesn't walk away
+      // while playing at a table.
+      const onKeyDown = (e) => {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const k = e.key.toLowerCase();
+        if (tableOverlay.isOpen()) {
+          if (k === 'escape') {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            closeTable();
+            return;
+          }
+          if (!e.target?.closest?.('input, textarea, select, [contenteditable="true"]') && MOVE_KEYS.has(k)) {
+            e.stopImmediatePropagation();
+          }
+          return;
+        }
+        if (e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+        if (k === 'e' && !e.repeat && !ctl?.nearbyStair) {
+          const tbl = ctl ? findNearbyTable(ctl.state()) : null;
+          if (tbl) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            openTable(tbl);
+          }
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      offs.push(() => window.removeEventListener('keydown', onKeyDown, true));
+
       ctl = createController({
         world, avatar: mine, start: spawn, reducedMotion, canSit: cast.canSit, sharedSeats,
         onUse: ({ obj }) => {
@@ -378,6 +387,7 @@ export function openHall({
       });
 
       offs.push(world.onTap((e) => {
+        if (tableOverlay.isOpen()) return;
         const hit = world.pick(e.clientX, e.clientY);
         const tbl = hit?.object ? tableByUid.get(hit.object) : null;
         if (tbl) { openTable(tbl); return; }
@@ -392,6 +402,7 @@ export function openHall({
 
       let hoverAt = 0;
       const onPointerMove = (e) => {
+        if (tableOverlay.isOpen()) return;
         const now = performance.now();
         if (e.buttons || now - hoverAt < 60) return;
         hoverAt = now;
@@ -420,22 +431,6 @@ export function openHall({
         canvas.removeEventListener('pointerleave', onPointerLeave);
       });
 
-      const onKeyDown = (e) => {
-        if (e.metaKey || e.ctrlKey || e.altKey) return;
-        if (e.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
-        const k = e.key.toLowerCase();
-        if (k === 'escape' && activeTable) { closeTable(); return; }
-        if (k === 'e' && !e.repeat && !ctl.nearbyStair) {
-          const tbl = findNearbyTable(ctl.state());
-          if (tbl) {
-            e.preventDefault();
-            openTable(tbl);
-          }
-        }
-      };
-      window.addEventListener('keydown', onKeyDown);
-      offs.push(() => window.removeEventListener('keydown', onKeyDown));
-
       let lastSeatKey = null;
       offs.push(world.onFrame((dt) => {
         ctl.update(dt);
@@ -452,8 +447,10 @@ export function openHall({
         } else {
           stairEl.hidden = true;
           nearbyTable = findNearbyTable(state);
-          if (nearbyTable && !activeTable) {
-            tablePromptEl.textContent = `${nearbyTable.label} · Press E to Play / Watch`;
+          const hasReturnPill = Boolean(!tableOverlay.isOpen() && tableClient.mySeatedTable());
+          if (nearbyTable && !tableOverlay.isOpen() && !hasReturnPill) {
+            const occ = liveOccupiedCount(nearbyTable);
+            tablePromptEl.textContent = `${nearbyTable.label} (${occ}/${nearbyTable.maxSeats}) · Press E to Play / Watch`;
             tablePromptEl.hidden = false;
           } else {
             tablePromptEl.hidden = true;
@@ -462,8 +459,34 @@ export function openHall({
 
         const seatKey = seat?.key ?? null;
         if (seatKey !== lastSeatKey) {
+          const prevInfo = lastSeatKey ? tableBySeatKey.get(lastSeatKey) : null;
+          const nextInfo = seatKey ? tableBySeatKey.get(seatKey) : null;
           lastSeatKey = seatKey;
-          if (activeTable) renderTableCard();
+
+          // Sitting down in a 3D table chair automatically joins the table and opens the overlay
+          if (nextInfo) {
+            const { table: tbl, seatIndex } = nextInfo;
+            const srv = tableClient.getTable(tbl.tableId);
+            if (isLiveTables && !srv?.seated) {
+              tableClient.sit(tbl.tableId, seatIndex).catch((err) => {
+                // If specific seat was taken by a bot/player, retry any open seat
+                if (err?.code === 'seat_taken') {
+                  tableClient.sit(tbl.tableId).catch((e2) => toast(e2?.message || 'Seat unavailable'));
+                } else {
+                  toast(err?.message || 'Unable to sit at table');
+                }
+              });
+            }
+            if (!tableOverlay.isOpen()) openTable(tbl);
+            else tableOverlay.refreshView();
+          } else if (prevInfo && !nextInfo) {
+            // Physically standing up & walking away from a 3D table chair leaves that server table
+            const srv = tableClient.getTable(prevInfo.table.tableId);
+            if (isLiveTables && srv?.seated) {
+              tableClient.stand(prevInfo.table.tableId).catch(() => {});
+            }
+            if (tableOverlay.isOpen()) tableOverlay.refreshView();
+          }
         }
 
         world.setFollow({
@@ -490,6 +513,8 @@ export function openHall({
     observer?.disconnect();
     for (const off of offs) try { off(); } catch {}
     offs.length = 0;
+    tableOverlay.dispose();
+    tableClient.dispose();
     ctl?.dispose();
     world?.dispose();
     root.remove();

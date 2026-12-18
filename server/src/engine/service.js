@@ -15,6 +15,7 @@ import { readSettings } from '../core/settings.js';
 import { judgeContext } from '../context/index.js';
 import { createGame, createDemoGame, launchWeekFrom, PgGameStore } from '../game/index.js';
 import { createPresence } from '../game/presence.js';
+import { hallTables } from '../game/shared/halls.js';
 import { createTableManager } from '../game/tables/index.js';
 import { demoBoard } from '../demo/demo.js';
 import { createJob, scheduleJob } from '../jobs/scheduler.js';
@@ -31,11 +32,20 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const boardSnapshot = createBoardSnapshot(store, { now, configVersion: () => configVersion });
   store.boardSnapshot = boardSnapshot; // shared Store supplied to connector feeds
   const gameDb = new PgGameStore(store);
+  const tables = createTableManager({ now });
+  tables.setCatalog((place) => {
+    if (typeof place !== 'string' || !place.startsWith('hall/')) return null;
+    const list = hallTables(place.slice('hall/'.length));
+    return list.length ? list.map((t) => ({
+      id: t.tableId, game: t.game, label: t.label, maxSeats: t.maxSeats,
+      meta: { space: t.space, level: t.level, seatKeys: t.seatKeys },
+    })) : null;
+  });
   const presence = createPresence({
     now, readHome: (owner) => gameDb.home(owner),
     isPlayer: async (id) => (await db.query('SELECT 1 FROM players WHERE active AND id = $1', [id])).rows.length > 0,
+    onLeave: (playerId, place) => tables.onPlayerLeave(playerId, place),
   });
-  const tables = createTableManager({ now });
   const game = createGame({
     db: gameDb, board: async () => (await boardSnapshot()).board, now, log,
     launchWeek: () => launchWeek ?? launchWeekFrom(''), onHomeChanged: presence.homeChanged,
