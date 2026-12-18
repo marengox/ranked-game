@@ -51,6 +51,16 @@ export const FURNITURE = Object.freeze([
   f('fireplace', 'Fireplace', 'features', 'floor', [2, 1], { light: true, againstWall: true }),
   f('training-dummy', 'Training dummy', 'features', 'floor', [1, 1]),
   f('guestbook-lectern', 'Guestbook', 'features', 'floor', [1, 1], { special: 'guestbook' }),
+  // hall-only props & tabletop games (excluded from private player Homes)
+  f('poker-table', 'Poker table', 'tables', 'floor', [2, 2], { hallOnly: true, game: 'poker' }),
+  f('chess-table', 'Chess table', 'tables', 'floor', [1, 1], { hallOnly: true, game: 'chess' }),
+  f('checkers-table', 'Checkers table', 'tables', 'floor', [1, 1], { hallOnly: true, game: 'checkers' }),
+  f('dice-table', 'Liar\'s Dice table', 'tables', 'floor', [2, 2], { hallOnly: true, game: 'liars-dice' }),
+  f('bar-counter', 'Bar counter', 'features', 'floor', [3, 1], { hallOnly: true }),
+  f('bar-back', 'Bar back', 'features', 'floor', [3, 1], { hallOnly: true, againstWall: true }),
+  f('grand-hearth', 'Grand hearth', 'features', 'floor', [3, 1], { hallOnly: true, light: true, againstWall: true }),
+  f('map-table', 'Map table', 'tables', 'floor', [2, 2], { hallOnly: true }),
+  f('guild-crest-banner', 'Guild crest banner', 'decor', 'wall', [1, 2], { hallOnly: true }),
 ]);
 export const furnitureById = (id) => FURNITURE.find((x) => x.id === id) ?? null;
 

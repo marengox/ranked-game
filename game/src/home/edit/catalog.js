@@ -19,7 +19,7 @@ export function catalogTabs(home, { earned = [], room = home.spaces[0] } = {}) {
   const placedRef = (kind, ref) => home.objects.filter((o) => o.kind === kind && o.ref === ref).length;
   const furniture = CATEGORIES.map(([id, name]) => ({
     id, name,
-    items: FURNITURE.filter((f) => f.category === id && fitsRoom(room, f)).map((f) => {
+    items: FURNITURE.filter((f) => !f.hallOnly && f.category === id && fitsRoom(room, f)).map((f) => {
       const placed = placedRef('furniture', f.id), one = f.special === 'guestbook' && placed >= 1;
       return { kind: 'furniture', ref: f.id, name: f.name, footprint: f.footprint, mount: f.mount, placed, disabled: one ? 'Only one guestbook; move the one you have' : full };
     }),

@@ -128,7 +128,9 @@ export function createNavigation({ players, leaveStage, returnToStage, load, onE
               else go(Math.max(0, baseStep - 1), '');
             },
             door() {
-              if (scene === next && route.kind === 'home' && !tools && !pending && !traveling) location.hash = '#village/' + route.id;
+              if (scene !== next || tools || pending || traveling) return;
+              if (route.kind === 'home') location.hash = '#village/' + route.id;
+              else if (route.kind === 'hall') location.hash = '#village';
             },
           });
         } catch (error) {

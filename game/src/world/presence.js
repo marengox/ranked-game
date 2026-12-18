@@ -180,14 +180,14 @@ export function createPresence({
         confirming = true;
         trip.finish('online');
       } else {
-        trip.finish(data?.code === 'home_full' ? 'home_full' : 'unavailable');
+        trip.finish(data?.code === 'home_full' || data?.code === 'hall_full' ? data.code : 'unavailable');
       }
       return poll();
     }
 
     if (!response || response.status >= 500 || response.status === 429) return retry();
     if (!response.ok) {
-      if (data?.code === 'home_full') return stop('home_full');
+      if (data?.code === 'home_full' || data?.code === 'hall_full') return stop(data.code);
       if (data?.code === 'stale_move') return retry();
       return stop('unavailable');
     }

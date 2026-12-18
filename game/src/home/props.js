@@ -17,6 +17,7 @@ import { VOXEL } from '../voxel/contract.js';
 import { furnitureById } from '../game/furniture.js';
 import { footprintOf, STAND } from '../game/home.js';
 import { furnitureArt } from './art/furniture/index.js';
+import { hallArt } from '../hall/art/index.js';
 import { trophyArt } from './art/trophies/index.js';
 
 // Multi-seat art also exposes .seat for old single-seat previews.
@@ -65,8 +66,12 @@ export function createProps({ THREE, reducedMotion = false, makeFigure = null, s
   const warned = new Set();
   const warn = (key, e) => { if (!warned.has(key)) { warned.add(key); console.warn(`home: art for "${key}" failed, showing a block:`, e); } };
 
-  const artOf = (obj) => (obj.kind === 'furniture' ? furnitureArt(obj.ref) : obj.kind === 'trophy' ? trophyArt(obj.ref) : standArt);
-  const keyOf = (obj) => `${obj.kind}:${obj.ref}`;
+  const artOf = (obj) => (obj.kind === 'furniture' ? (furnitureArt(obj.ref) ?? hallArt(obj.ref)) : obj.kind === 'trophy' ? trophyArt(obj.ref) : standArt);
+  const keyOf = (obj) => {
+    const d = obj.data;
+    const variant = d && (d.tint || d.trim || d.emblem) ? `:${d.tint ?? ''}|${d.trim ?? ''}|${d.emblem ?? ''}` : '';
+    return `${obj.kind}:${obj.ref}${variant}`;
+  };
 
   function placeholderModel(obj) {
     if (obj.kind === 'trophy') return trophyFallback();
@@ -81,7 +86,10 @@ export function createProps({ THREE, reducedMotion = false, makeFigure = null, s
   function modelFor(obj) {
     const art = artOf(obj);
     if (art?.build) {
-      try { return { model: art.build({ THREE }), scale: art.voxel ?? VOXEL, art, placeholder: false }; } catch (e) { warn(keyOf(obj), e); }
+      try {
+        const opts = obj.data ? { THREE, ...obj.data } : { THREE };
+        return { model: art.build(opts), scale: art.voxel ?? VOXEL, art, placeholder: false };
+      } catch (e) { warn(keyOf(obj), e); }
     }
     return { model: placeholderModel(obj), scale: VOXEL, art: null, placeholder: true };
   }
@@ -120,7 +128,7 @@ export function createProps({ THREE, reducedMotion = false, makeFigure = null, s
     if (!entry) {
       const m = modelFor(obj);
       if (hasMotion(m)) entry = { ...m, animated: true };
-      else { const b = buildModel(THREE, m.model, { scale: m.scale }); entry = { ...m, animated: false, proto: b.root, dispose: () => b.dispose() }; }
+      else { const b = buildModel(THREE, m.model, { scale: m.scale, ramps: m.model.ramps }); entry = { ...m, animated: false, proto: b.root, dispose: () => b.dispose() }; }
       cache.set(key, entry);
     }
     let shown;
@@ -172,8 +180,8 @@ export function createProps({ THREE, reducedMotion = false, makeFigure = null, s
 
   return {
     build,
-    seatSpecs: (ref) => cushions(furnitureArt(ref)),
-    voxelOf: (ref) => furnitureArt(ref)?.voxel ?? VOXEL,
+    seatSpecs: (ref) => cushions(furnitureArt(ref) ?? hallArt(ref)),
+    voxelOf: (ref) => (furnitureArt(ref) ?? hallArt(ref))?.voxel ?? VOXEL,
     footprint: (obj) => footprintOf(obj),
     isStand: (obj) => obj.kind === 'stand' && obj.ref === STAND,
     dispose() { for (const e of cache.values()) e.dispose?.(); cache.clear(); for (const g of skyGeos.values()) g.dispose(); skyGeos.clear(); },
