@@ -15,6 +15,7 @@ import { readSettings } from '../core/settings.js';
 import { judgeContext } from '../context/index.js';
 import { createGame, createDemoGame, launchWeekFrom, PgGameStore } from '../game/index.js';
 import { createPresence } from '../game/presence.js';
+import { createTableManager } from '../game/tables/index.js';
 import { demoBoard } from '../demo/demo.js';
 import { createJob, scheduleJob } from '../jobs/scheduler.js';
 import { createConnectorHost } from '../connectors/host.js';
@@ -34,6 +35,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     now, readHome: (owner) => gameDb.home(owner),
     isPlayer: async (id) => (await db.query('SELECT 1 FROM players WHERE active AND id = $1', [id])).rows.length > 0,
   });
+  const tables = createTableManager({ now });
   const game = createGame({
     db: gameDb, board: async () => (await boardSnapshot()).board, now, log,
     launchWeek: () => launchWeek ?? launchWeekFrom(''), onHomeChanged: presence.homeChanged,
@@ -86,7 +88,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
   const activity = () => readActivity(store, { now, game });
 
   return {
-    store, game, presence, sky, refresh, boardSnapshot, versions, activity, now, connectors: host, reloadConnectors, request,
+    store, game, presence, tables, sky, refresh, boardSnapshot, versions, activity, now, connectors: host, reloadConnectors, request,
     get handlers() { return handlers; },
     // Uses this judge from now on (tests use a fake runner; null goes back to unjudged events).
     useJudge(next) { judge = next; if (current) rebuildHandlers(); },
@@ -111,6 +113,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
       stops = [];
       host.close();
       presence.close();
+      tables.close();
       live?.close();
       processing?.close();
     },
