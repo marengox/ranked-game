@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Orb warm: dependency install and build warmup cached in the published generation/snapshot.
+set -euo pipefail
+
+export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
+
+lock_hash() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum package-lock.json | awk '{print $1}'
+  else
+    shasum -a 256 package-lock.json | awk '{print $1}'
+  fi
+}
+
+npm ci
+lock_hash > node_modules/.tuna-lock-sha
+npm run build
+
+test -s web/dist/index.html
+test -s game/dist/index.html

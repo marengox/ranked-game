@@ -1,11 +1,30 @@
 #!/usr/bin/env bash
 # Orb setup: private checkout work. Run without arguments from the repository root.
-# Installs dependencies and builds the web dashboard and game (web/dist, game/dist). Exits nonzero on failure.
+# Reuses warmed node_modules when package-lock.json is unchanged and verifies build artifacts.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
 
-npm ci
+lock_hash() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum package-lock.json | awk '{print $1}'
+  else
+    shasum -a 256 package-lock.json | awk '{print $1}'
+  fi
+}
+
+want="$(lock_hash)"
+have=""
+if [ -r node_modules/.tuna-lock-sha ]; then
+  have="$(cat node_modules/.tuna-lock-sha)"
+fi
+if [ ! -d node_modules ] || [ "$have" != "$want" ]; then
+  npm ci
+  printf '%s
+' "$want" > node_modules/.tuna-lock-sha
+fi
+
 npm run build
 
 test -s web/dist/index.html
