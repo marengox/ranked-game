@@ -31,7 +31,7 @@ const linkedin = (ref, player, profile, at) => ({
 // Only the player's opening message: an outreach without a reply.
 const opened = (ref, player, party, at) => conversation(ref, player, [{ from: `${player}@northwind.example`, to: [party], at }]);
 
-test('outreach, reply and meeting count once per party: more threads add nothing, three people at a company count three times', async (t) => {
+test('outreach and reply count once per party, follow-up meetings each count, and three people at a company count three times', async (t) => {
   const { store, clock } = await fresh(t);
   const receipt = await pipelineFor(store, clock).offer([
     outbound('t1', 'ada', 'pat@acme.example', '2026-11-18T09:00:00Z'),
@@ -43,11 +43,12 @@ test('outreach, reply and meeting count once per party: more threads add nothing
     // The same person on LinkedIn is a separate party: the channels are never linked.
     linkedin('li1', 'ada', 'pat-profile', '2026-11-18T10:00:00Z'),
   ]);
-  assert.deepEqual(receipt, { counted: 8, rejected: 3, waiting: 0 });
+  assert.deepEqual(receipt, { counted: 9, rejected: 2, waiting: 0 });
   assert.deepEqual(await rows(store), [
     ['ada', 'kim@acme.example:outreach'], ['ada', 'kim@acme.example:reply'], ['ada', 'lee@acme.example:reply'],
     ['ada', 'pat-profile:outreach'], ['ada', 'pat-profile:reply'],
-    ['ada', 'pat@acme.example:meeting'], ['ada', 'pat@acme.example:outreach'], ['ada', 'pat@acme.example:reply'],
+    ['ada', 'pat@acme.example#m1:meeting'], ['ada', 'pat@acme.example#m2:meeting'],
+    ['ada', 'pat@acme.example:outreach'], ['ada', 'pat@acme.example:reply'],
   ]);
   // The earliest thread holds each stage, and the company is still the prospect it is grouped and excluded under.
   const pat = (await store.query("SELECT ref, prospect FROM outreach WHERE entry_key = 'pat@acme.example' AND stage = 'outreach'")).rows[0];
@@ -206,8 +207,32 @@ test('parties scored under the old per-thread keys are not scored again; ambiguo
     opened('n3', 'ada', 'sam@globex.example', '2026-11-18T10:00:00Z'),
     meeting('m2', 'ada', 'kim@initech.example', '2026-11-18T10:00:00Z'),
   ]);
-  assert.deepEqual(receipt, { counted: 1, rejected: 4, waiting: 0 });
-  assert.deepEqual(await rows(store), [['ada', 'sam@globex.example:outreach']]);
+  assert.deepEqual(receipt, { counted: 2, rejected: 3, waiting: 0 });
+  assert.deepEqual(await rows(store), [['ada', 'kim@initech.example#m2:meeting'], ['ada', 'sam@globex.example:outreach']]);
+});
+
+test('stagesOf credits a teammate replying to an inbound contact-form thread opened by an internal alias', async () => {
+  const { stagesOf } = await import('../../src/engine/outreach-pipeline.js');
+  const thread = {
+    channel: 'email', ref: 'web-lead-1', title: 'Site for Marengo', player: 'emil', owner: 'emil@northwind.example',
+    participants: [
+      { role: 'player', identity: 'contact@northwind.example', name: 'Northwind' },
+      { role: 'player', identity: 'emil@northwind.example', name: 'Emil' },
+      { role: 'party', identity: 'alex@agentwebstudy.com', name: 'Alex' },
+    ],
+    messages: [
+      { sender: 'contact@northwind.example', to: ['contact@northwind.example'], at: '2026-12-17T17:33:50Z', text: 'New site lead from alex@agentwebstudy.com' },
+      { sender: 'emil@northwind.example', to: ['alex@agentwebstudy.com'], at: '2026-12-17T19:00:55Z', text: 'Hi Alex, happy to look at the site.' },
+    ],
+  };
+  const stages = stagesOf(thread, { since: '2026-12-05T00:00:00Z' });
+  assert.deepEqual(stages.map((s) => [s.stage, s.party, s.prospect]), [['outreach', 'alex@agentwebstudy.com', 'agentwebstudy.com']]);
+  // When Alex answers, reply counts too.
+  const withAnswer = { ...thread, messages: [...thread.messages, { sender: 'alex@agentwebstudy.com', to: ['emil@northwind.example'], at: '2026-12-17T20:00:00Z', text: 'Great, here is the KMZ.' }] };
+  assert.deepEqual(stagesOf(withAnswer, { since: '2026-12-05T00:00:00Z' }).map((s) => [s.stage, s.party]), [
+    ['outreach', 'alex@agentwebstudy.com'],
+    ['reply', 'alex@agentwebstudy.com'],
+  ]);
 });
 
 // A follow-up on a conversation older than the history: the first message from the history start on is that party's

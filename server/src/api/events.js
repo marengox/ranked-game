@@ -21,7 +21,7 @@ async function evaluatorFor(ctx) {
   const store = new Store(ctx.db);
   const evaluator = createEvaluator({
     runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5,
-    history: (q) => store.prospectHistory(q), log: ctx.log,
+    history: (q) => store.prospectHistory(q), conversations: (q) => store.priorConversations(q), log: ctx.log,
     // The same judge context and memory tools as the engine's judge (engine/service.js).
     ...(({ context, contextText, tools }) => ({ context, contextText, tools }))(judgeContext({ db: ctx.db, keys: ctx.keys, fetch: ctx.fetch, log: ctx.log })),
   });

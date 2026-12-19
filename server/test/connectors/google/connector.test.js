@@ -74,7 +74,7 @@ test('a connected player\'s customer thread and an attended meeting become score
   assert.deepEqual(await sources.gmail({ player: 'ada' }), {});
   assert.deepEqual(await sources.calendar({ player: 'ada' }), {});
   const rows = (await store.ledgerRows()).filter((r) => r.kind === 'outreach').map((r) => [r.player, r.ref, Number(r.points)]).sort();
-  assert.deepEqual(rows, [['ada', 'jo@contoso.example:meeting', 5], ['ada', 'jo@contoso.example:outreach', 1], ['ada', 'jo@contoso.example:reply', 1]],
+  assert.deepEqual(rows, [['ada', 'jo@contoso.example#meet-contoso:meeting', 5], ['ada', 'jo@contoso.example:outreach', 1], ['ada', 'jo@contoso.example:reply', 1]],
     'her outbound mail, the outside reply and the meeting each score once');
   assert.ok(g.calls.every((c) => c.endsWith('Bearer tok-ada')), 'every Google call uses Ada\'s own token');
   const [conn] = await ctx.connections();
@@ -88,7 +88,7 @@ test('a first read of Gmail and of the calendar counts what it finds on the days
   await sources.calendar({ player: 'ada' });
   const ada = (await readBoard(store, new Date(AT))).players.find((p) => p.id === 'ada');
   assert.deepEqual(ada.events.map((e) => [e.ref, e.at]).sort(), [
-    ['jo@contoso.example:meeting', '2026-11-17T16:00:00.000Z'],
+    ['jo@contoso.example#meet-contoso:meeting', '2026-11-17T16:00:00.000Z'],
     ['jo@contoso.example:outreach', '2026-11-16T09:00:00.000Z'],
     ['jo@contoso.example:reply', '2026-11-17T10:00:00.000Z'],
   ]);

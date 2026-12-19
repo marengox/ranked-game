@@ -264,6 +264,7 @@ export class Store {
   // What the funnel already counted for these prospect keys before a moment, leaving out one thread (`ref`: "<source>:<thread id>").
   // The gate and the scorer read it as each outside party's history (relevance.js).
   prospectHistory(options) { return events.prospectHistory(this, options); }
+  priorConversations(options) { return events.priorConversations(this, options); }
   async excludedProspects() { return new Set((await this.query('SELECT prospect FROM excluded_prospects')).rows.map((r) => r.prospect)); }
   async listExcluded() { return (await this.query('SELECT prospect, reason, added_by, added_at FROM excluded_prospects ORDER BY prospect')).rows; }
   async addExcluded(prospect, reason, by) {

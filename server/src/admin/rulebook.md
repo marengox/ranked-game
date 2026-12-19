@@ -65,7 +65,7 @@ The judge only decides whether a conversation counts and which stage it reached.
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.
 
-**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach, reply and meeting each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. Someone's email address and their LinkedIn profile are two parties.
+**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
 
 **Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message to that person since then (a follow-up) is their outreach, and their first answer after it is the reply. Still once per party, and each on its own day.
 

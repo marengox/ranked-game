@@ -33,6 +33,100 @@ function samePersonName(a, b) {
 // came before it elsewhere. Rows are keyed per party, so the event's own rows are found by source and ref.
 // names: optional { [party]: string[] } for cross-channel person matching (e.g. a Calendar booking with a personal
 // email matching an earlier counted LinkedIn outreach/reply labelled with that person's full name).
+const clipText = (text, max) => {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
+};
+const isBookingTitle = (title) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(title ?? '').trim());
+const emailDomain = (addr) => { const s = String(addr ?? '').toLowerCase(); return s.includes('@') ? s.split('@')[1] : s; };
+
+function summarizeConversation(conv, channel) {
+  const msgs = (conv?.messages ?? []).filter((m) => !m.automated && String(m.text ?? '').trim());
+  if (!msgs.length) return null;
+  const people = new Map((conv.participants ?? []).map((p) => [String(p.identity ?? '').toLowerCase(), p.name || p.identity]));
+  const recent = msgs.slice(-3).map((m) => ({
+    from: clipText(people.get(String(m.sender ?? '').toLowerCase()) || m.sender || '', 50),
+    text: clipText(m.text, 140),
+  }));
+  const latestAt = msgs.at(-1)?.at ?? conv.at ?? null;
+  return {
+    channel,
+    ...(latestAt ? { on: new Date(latestAt).toISOString().slice(0, 10) } : {}),
+    ...(conv.title ? { title: clipText(conv.title, 80) } : {}),
+    messages: recent,
+  };
+}
+
+// Fast local pre-meeting / pre-event conversation lookup from cached Gmail threads (gmail_evidence) and LinkedIn DMs
+// (sync_state unipile_chats:*). Runs in Postgres with zero wait for meeting transcripts, giving the gate immediate
+// context on who a @gmail.com or first-time guest is from prior emails or LinkedIn exchanges.
+export async function priorConversations(db, { parties = [], names = {}, before = null, ref = '' }) {
+  if (!parties.length) return {};
+  const at = String(ref).indexOf(':');
+  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), String(ref).slice(at + 1).replace(/:outreach$/, '')];
+  const beforeMs = before ? Date.parse(before) : NaN;
+  const named = new Map(Object.entries(names ?? {}).map(([party, list]) => [party, (list ?? []).filter((n) => fullNameTokens(n))]).filter(([, list]) => list.length));
+  const out = {};
+  const seen = new Map();
+  const push = (party, id, item) => {
+    if (!item) return;
+    const bag = seen.get(party) ?? seen.set(party, new Set()).get(party);
+    if (bag.has(id) || bag.size >= 2) return;
+    bag.add(id);
+    (out[party] ??= []).push(item);
+  };
+  const matchesParty = (party, participant) => {
+    const id = String(participant?.identity ?? '').toLowerCase();
+    const pLower = String(party ?? '').toLowerCase();
+    if (id && (id === pLower || (!pLower.includes('@') && emailDomain(id) === pLower))) return true;
+    const candidateNames = named.get(party);
+    return Boolean(candidateNames?.length && participant?.name && candidateNames.some((n) => samePersonName(n, participant.name)));
+  };
+
+  // 1. Cached Gmail conversations
+  const { rows: mailRows } = await db.query(
+    `SELECT ref, occurred_at, payload FROM gmail_evidence
+     WHERE kind = 'conversations' AND ($1::timestamptz IS NULL OR occurred_at <= $1)
+     ORDER BY occurred_at DESC LIMIT 250`,
+    [before],
+  ).catch(() => ({ rows: [] }));
+  for (const row of mailRows) {
+    if (source === 'email' && own && row.ref === own) continue;
+    const conv = row.payload;
+    if (!conv || isBookingTitle(conv.title)) continue;
+    const outsiders = (conv.participants ?? []).filter((p) => p.role === 'party' && !p.automated);
+    if (!outsiders.length) continue;
+    for (const party of parties) {
+      if (outsiders.some((p) => matchesParty(party, p))) {
+        push(party, `email:${row.ref}`, summarizeConversation(conv, 'email'));
+      }
+    }
+  }
+
+  // 2. Cached LinkedIn conversations (Unipile)
+  const { rows: chatRows } = await db.query(
+    `SELECT value FROM sync_state WHERE key LIKE 'unipile_chats:%'`,
+  ).catch(() => ({ rows: [] }));
+  for (const row of chatRows) {
+    let parsed;
+    try { parsed = JSON.parse(row.value); } catch { continue; }
+    const convs = Object.values(parsed?.conversations ?? {});
+    for (const conv of convs) {
+      if (source === 'linkedin' && own && conv?.ref === own) continue;
+      const outsiders = (conv?.participants ?? []).filter((p) => p.role === 'party' && !p.automated);
+      if (!outsiders.length) continue;
+      const msgs = (conv.messages ?? []).filter((m) => !Number.isFinite(beforeMs) || Date.parse(m.at ?? '') <= beforeMs);
+      if (!msgs.length) continue;
+      for (const party of parties) {
+        if (outsiders.some((p) => matchesParty(party, p))) {
+          push(party, `linkedin:${conv.ref}`, summarizeConversation({ ...conv, messages: msgs }, 'linkedin'));
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export async function prospectHistory(db, { parties = [], names = {}, before = null, ref = '' }) {
   if (!parties.length) return {};
   const at = String(ref).indexOf(':');

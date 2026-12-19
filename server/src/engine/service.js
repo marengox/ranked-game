@@ -90,7 +90,7 @@ export function createEngine({ db, keys = null, log = () => {}, fetch = globalTh
     if (!judges) return null;
     const settings = await readSettings(db);
     const ai = await judges.runner.settings?.().catch(() => null);
-    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, enrich: host.enrich, history: (q) => store.prospectHistory(q), log, ...judgeContextFields({ db, keys, fetch, log }) });
+    const evaluator = createEvaluator({ runner: judges.runner, prompts: judges.prompts, company: settings['company.name'] || 'the company', threshold: ai?.gate?.threshold ?? 0.5, enrich: host.enrich, history: (q) => store.prospectHistory(q), conversations: (q) => store.priorConversations(q), log, ...judgeContextFields({ db, keys, fetch, log }) });
     return createJudge({ runner: judges.runner, prompts: judges.prompts, evaluator });
   }
 

@@ -78,7 +78,7 @@ test('a first read of Gmail and of the calendar counts mail and meetings on thei
     outbound('thread-2', 'ada', 'lee@fabrikam.example', '2026-11-16T18:00:00Z'),
   ]);
   assert.equal(await countedAt(store, clock.at, 'jo@contoso.example:reply'), '2026-11-16T18:00:00.000Z');
-  assert.equal(await countedAt(store, clock.at, 'jo@contoso.example:meeting'), '2026-11-17T17:00:00.000Z');
+  assert.equal(await countedAt(store, clock.at, 'jo@contoso.example#meet-1:meeting'), '2026-11-17T17:00:00.000Z');
   assert.equal(await countedAt(store, clock.at, 'lee@fabrikam.example:reply'), iso(NOW));
 });
 

@@ -231,7 +231,7 @@ test('calendar handler awards only attended Meet calls and non-Meet meetings, re
   const handlers = createGoogleHandlers({ store, createSource: () => new OutreachSource({ google, players }), now: () => now });
 
   assert.deepEqual(await handlers.calendar({ player: 'ada' }), {});
-  assert.deepEqual((await store.ledgerRows()).map((r) => r.ref).sort(), ['coffee@gamma.com:meeting', 'ok@acme.com:meeting']);
+  assert.deepEqual((await store.ledgerRows()).map((r) => r.ref).sort(), ['coffee@gamma.com#m-coffee:meeting', 'ok@acme.com#m-ok:meeting']);
   assert.deepEqual(scopesFor({ calendar: true }), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE]);
   assert.deepEqual(scopesFor({ calendar: false }), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE]);
 });

@@ -2,7 +2,7 @@
 // A thread becomes a conversation (engine/conversation.js) for the engine and the models, which never see Gmail's shape.
 import { isOwnAddress } from '../../engine/counterparty-intake.js';
 
-export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b/i;
+export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b|note-?taker\b/i;
 
 // E-signature services and signing platforms. Only their "it's signed" notices count, never
 // requests, reminders, "viewed" notices or marketing.
@@ -48,8 +48,8 @@ const header = (message, name) => message.payload?.headers?.find((h) => h.name.t
 
 // Mailing lists, bulk mail, auto-replies and Google Calendar appointment-scheduling notices (which Google sends From
 // the calendar owner's own address without Auto-Submitted/Precedence headers).
-const isCalendarBookingNotice = (subject, text) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(subject ?? '').trim())
-  && /Powered by Google Calendar appointment scheduling/i.test(text);
+export const isCalendarBookingNotice = (subject, text) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(subject ?? '').trim())
+  && /(Powered by Google Calendar appointment scheduling|Join with Google Meet|meet\.google\.com\/|Test your setup any time before your appointment|Booked by\b)/i.test(String(text ?? ''));
 const isAutomatedMail = (message, subject, text) => /^auto-/i.test(header(message, 'Auto-Submitted'))
   || /^(bulk|auto_reply|list)$/i.test(header(message, 'Precedence'))
   || Boolean(header(message, 'List-Id'))

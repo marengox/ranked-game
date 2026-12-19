@@ -65,7 +65,7 @@ test('a LinkedIn party is shown by name; email and calendar rows keep their doma
   const byRef = Object.fromEntries(recent.map((e) => [e.ref, e.title]));
   assert.equal(byRef[`${PROFILE}:outreach`], 'Keaton Smith');
   assert.equal(byRef['pat@acme.example:reply'], 'acme.example');
-  assert.equal(byRef['kim@initech.example:meeting'], 'initech.example');
+  assert.equal(byRef['kim@initech.example#m1:meeting'], 'initech.example');
 
   // The admin Events page.
   const page = await listEvents(store, { player: 'ada', kind: 'outreach' });

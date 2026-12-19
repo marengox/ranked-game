@@ -112,7 +112,7 @@ test('Gmail 429 does not prevent real Calendar meeting ingestion; failed model d
   const handlers=handlersFor(store,google);
   assert.ok((await handlers.gmail({player:'ada'})).retryAt, 'the unread mailbox is retried');
   assert.deepEqual(await handlers.calendar({player:'ada'}), {});
-  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),['pat@acme.com:meeting']);
+  assert.deepEqual((await store.ledgerRows()).map((r)=>r.ref),['pat@acme.com#meeting:meeting']);
 });
 
 test('failed thread fetch retains consumed cursor and durable staged evidence, then resumes without refetch', async () => {
@@ -221,5 +221,5 @@ test('a stage never earns more than its own value: a reply thread about a signed
     meeting('m1','ada','jo@angel.example','2026-11-17T12:00:00Z'),
   ]);
   const rows=(await store.query("SELECT ref, points::float8 AS points FROM ledger WHERE kind='outreach' ORDER BY ref")).rows;
-  assert.deepEqual(rows,[{ref:'jo@angel.example:meeting',points:5},{ref:'jo@angel.example:outreach',points:1},{ref:'jo@angel.example:reply',points:1}]);
+  assert.deepEqual(rows,[{ref:'jo@angel.example#m1:meeting',points:5},{ref:'jo@angel.example:outreach',points:1},{ref:'jo@angel.example:reply',points:1}]);
 });

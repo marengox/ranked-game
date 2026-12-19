@@ -14,9 +14,10 @@
 //   { channel: 'email', ref, player, stage: 'deal', document: signed-document id, at, sender, subject, snippet, body }
 //   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
 //
-// Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach, reply and
-// meeting once per party (one email address or one LinkedIn profile, never linked across channels); qualified once
-// per counterparty across folders and notices; deal once per signed document with a counterparty.
+// Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach and reply once
+// per party (one email address or one LinkedIn profile, never linked across channels); meeting once per calendar event
+// (so follow-up meetings with the same person count); qualified once per counterparty across folders and notices; deal
+// once per signed document with a counterparty.
 //
 // offer(items) -> { counted, rejected, waiting }: each candidate is classified by the judge, then settled with its
 // ledger award in one transaction. An item is idempotent per (channel, ref): a pending candidate is replaced, a settled
@@ -41,6 +42,7 @@ const core = ({ channel, ref, participants = [], messages = [] }) => ({ channel,
 function keyOf(event) {
   if (event.stage === 'qualified') return qualificationKey(event.prospect);
   if (event.stage === 'deal') return `${event.prospect}#${event.document ?? event.ref}`;
+  if (event.stage === 'meeting') return `${event.party}#${event.ref}`;
   return event.party;
 }
 const keyed = (event) => ({ ...event, key: keyOf(event) });
@@ -72,13 +74,24 @@ export function stagesOf(item, { since = historyStart() } = {}) {
   const found = [];
   const [first] = messages;
   if (!first || !owner) return found;
+  const everyone = participants.map((p) => p.identity);
   if (fromOwner(first)) {
-    const recipients = (first.to ?? participants.map((p) => p.identity)).filter(outside);
+    const recipients = (first.to ?? everyone).filter(outside);
     if (recipients.length) {
       found.push({ prospect: prospectKeyOf(channel, recipients[0]), party: recipients[0], ...base, at: first.at, ref: `${ref}:outreach`, conversation: opening(conversation, 3), stage: 'outreach' });
     }
+  } else if (!fromParty(first)) {
+    // Thread opened by an internal alias (e.g. contact@ website form), another teammate, or an automated notice:
+    // if the mailbox owner writes to an outside person before any outside message, that is their outreach.
+    const start = messages.findIndex((m) => fromOwner(m) && (m.to ?? everyone).some(outside));
+    if (start >= 0 && !messages.slice(0, start).some(fromParty)) {
+      const opener = messages[start], party = (opener.to ?? everyone).find(outside);
+      found.push({ prospect: prospectKeyOf(channel, party), party, ...base, at: opener.at, ref: `${ref}:outreach`, conversation: opening(conversation, start + 3), stage: 'outreach' });
+      const answer = messages.slice(start + 1).find(fromParty);
+      if (answer) found.push({ prospect: prospectKeyOf(channel, answer.sender), party: answer.sender, ...base, at: answer.at, ref, conversation, stage: 'reply' });
+    }
   }
-  if (messages.length >= 2) {
+  if (messages.length >= 2 && !found.some((e) => e.stage === 'reply')) {
     let reply = null;
     if (first.sender === owner) {
       const answer = messages.slice(1).find(fromParty);
