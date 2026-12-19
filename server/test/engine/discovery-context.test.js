@@ -115,8 +115,9 @@ test('priorConversations finds pre-meeting Gmail and LinkedIn DM context by emai
   assert.match(seenPrompt, /booked a slot on your calendar/);
 });
 
-test('relevance gate instructions default booked 1-on-1 calls to relevant and include subcontractors/vendors as partners', () => {
+test('relevance gate defaults unknown booked 1-on-1 calls to relevant, keeps engineering delivery partners, and excludes operational SaaS/API vendors and peer founders', () => {
   const meetReq = buildGateRequest({ kind: 'outreach', stage: 'meeting', title: '25 mins with Emil (Alex)' }, { company: 'Marengo' });
   assert.match(meetReq.questions[1].instructions, /relevant by default/i);
-  assert.match(meetReq.questions[0].choices.find((c) => c.value === 'partner').description, /subcontractor|consultant|vendor/i);
+  assert.match(meetReq.questions[0].choices.find((c) => c.value === 'partner').description, /specialist engineer|PE firm|delivery partner/i);
+  assert.match(meetReq.questions[0].choices.find((c) => c.value === 'not_relevant').description, /SaaS.*vendor|peer founder|onboarding/i);
 });
