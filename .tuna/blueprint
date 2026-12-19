@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Orb blueprint: reusable tools only (Node.js 24 + npm). Standalone: no checkout, secrets or identity.
+# Runs with -e in a clean environment, an empty working directory and a temporary HOME.
+set -euo pipefail
+
+NODE_MAJOR=24
+MIN_MAJOR=20
+MIN_MINOR=19
+
+node_ok() {
+  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || return 1
+  local v major minor
+  v="$(node -p 'process.versions.node')" || return 1
+  major="${v%%.*}"
+  minor="${v#*.}"; minor="${minor%%.*}"
+  [ "$major" -gt "$MIN_MAJOR" ] || { [ "$major" -eq "$MIN_MAJOR" ] && [ "$minor" -ge "$MIN_MINOR" ]; }
+}
+
+if node_ok; then
+  echo "blueprint: node $(node -v) and npm $(npm -v) already present"
+  exit 0
+fi
+
+case "$(uname -s)" in
+  Linux) os=linux ;;
+  Darwin) os=darwin ;;
+  *) echo "blueprint: unsupported OS $(uname -s)" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64 | amd64) arch=x64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) echo "blueprint: unsupported CPU $(uname -m)" >&2; exit 1 ;;
+esac
+
+for tool in curl tar; do
+  command -v "$tool" >/dev/null 2>&1 || { echo "blueprint: $tool is required" >&2; exit 1; }
+done
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256() { sha256sum "$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+else
+  echo "blueprint: sha256sum or shasum is required" >&2; exit 1
+fi
+
+# Install to a shared prefix (not the temporary HOME or working directory).
+sudo=""
+prefix=/usr/local
+if [ ! -w "$prefix" ] || [ ! -w "$prefix/bin" ]; then
+  if [ "$(id -u)" -ne 0 ]; then
+    if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+      sudo="sudo -n"
+    else
+      echo "blueprint: $prefix is not writable and passwordless sudo is unavailable" >&2
+      exit 1
+    fi
+  fi
+fi
+
+base="https://nodejs.org/dist/latest-v${NODE_MAJOR}.x"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+curl -fsSL --retry 3 -o "$work/SHASUMS256.txt" "$base/SHASUMS256.txt"
+name="$(awk -v suffix="-${os}-${arch}.tar.gz" 'index($2, suffix) && $2 ~ /^node-v/ { print $2; exit }' "$work/SHASUMS256.txt")"
+[ -n "$name" ] || { echo "blueprint: no Node ${NODE_MAJOR} build for $os-$arch" >&2; exit 1; }
+expected="$(awk -v n="$name" '$2 == n { print $1 }' "$work/SHASUMS256.txt")"
+
+curl -fsSL --retry 3 -o "$work/$name" "$base/$name"
+[ "$(sha256 "$work/$name")" = "$expected" ] || { echo "blueprint: checksum mismatch for $name" >&2; exit 1; }
+
+tar -xzf "$work/$name" -C "$work"
+dir="$work/${name%.tar.gz}"
+$sudo mkdir -p "$prefix/lib/nodejs" "$prefix/bin"
+$sudo rm -rf "$prefix/lib/nodejs/${name%.tar.gz}"
+$sudo cp -R "$dir" "$prefix/lib/nodejs/"
+for bin in node npm npx corepack; do
+  $sudo ln -sf "$prefix/lib/nodejs/${name%.tar.gz}/bin/$bin" "$prefix/bin/$bin"
+done
+
+export PATH="$prefix/bin:$PATH"
+node_ok || { echo "blueprint: node install did not produce a usable node/npm" >&2; exit 1; }
+echo "blueprint: installed node $(node -v) and npm $(npm -v)"

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Orb setup: private checkout work. Run without arguments from the repository root.
+# Installs dependencies and builds the web dashboard and game (web/dist, game/dist). Exits nonzero on failure.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+npm ci
+npm run build
+
+test -s web/dist/index.html
+test -s game/dist/index.html
+echo "setup: build artifacts ready (web/dist, game/dist)"
