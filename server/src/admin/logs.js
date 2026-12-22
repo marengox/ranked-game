@@ -7,6 +7,7 @@
 //   read       r  a stored conversation (LinkedIn chat, Gmail thread) active in the window that gave no stage, and why
 //   pr         p  a merged PR (prs) with its verdict and award
 //   verdict    v  any other judged event (social posts, direct commits) with its award
+//   held       h  an outreach or reply held back at an upgrade (engine/outreach-pipeline.js conversationStages): never judged
 //   signal     s  a signed-document notice or customer folder (signals) and how it was classified
 //   ledger     l  a ledger row nothing above explains: attendance, overrides, reverts, raids
 //   teammates  t  a teammates' progress line (computed by the scorer, engine/scoring.js)
@@ -20,7 +21,8 @@ import { readSettings } from '../core/settings.js';
 import { Store } from '../engine/store.js';
 import { readCareer } from '../engine/view.js';
 import { historyStart, closeInstant } from '../engine/weeks.js';
-import { stagesOf } from '../engine/outreach-pipeline.js';
+import { conversationStages, stagesOf } from '../engine/outreach-pipeline.js';
+import { conversationRefSql } from '../engine/conversation.js';
 import { CORRECTION_KINDS, eventKey } from './events.js';
 
 const DAY_MS = 86_400_000;
@@ -37,7 +39,7 @@ export const logId = (...parts) => Buffer.from(JSON.stringify(parts)).toString('
 function parseLogId(id) {
   try {
     const parts = JSON.parse(Buffer.from(String(id), 'base64url').toString('utf8'));
-    if (Array.isArray(parts) && 'cprpvslo'.includes(parts[0]) && parts.slice(1).every((p) => typeof p === 'string' || typeof p === 'number')) return parts;
+    if (Array.isArray(parts) && 'crpvslho'.includes(parts[0]) && parts.slice(1).every((p) => typeof p === 'string' || typeof p === 'number')) return parts;
   } catch { /* fall through */ }
   throw new HttpError(404, 'not_found', 'No such log entry');
 }
@@ -100,9 +102,27 @@ const lpOf = (lines, rows) => {
 
 const outcomeLabel = {
   scored: 'Scored', rejected: 'Rejected by the judge', duplicate: 'Already counted', excluded: 'Excluded prospect', waiting: 'Waiting',
-  retrying: 'Retrying', ignored: 'No stage', lp: 'LP line', correction: 'Correction', none: 'Scored 0',
+  retrying: 'Retrying', held: 'Held back', ignored: 'No stage', lp: 'LP line', correction: 'Correction', none: 'Scored 0',
 };
 const entry = (e) => ({ ...e, outcomeLabel: outcomeLabel[e.outcome] ?? e.outcome });
+
+// Outreach and replies held back at an upgrade, oldest first: [{ event, channel, store, conversation, ... }]. event is what
+// Store.recordAutomatic takes, should an admin award it; it is then no longer held. alreadyCounted: the player's team has
+// that stage with that person from elsewhere, so awarding it would add nothing.
+async function heldStages(store, conversations) {
+  const from = new Map(conversations.map((s) => [{ ...s.conversation, channel: s.channel, owner: s.conversation?.owner ?? s.store, player: s.player }, s]));
+  const { held } = await conversationStages(store, [...from.keys()], { excluded: await store.excludedProspects() });
+  if (!held.length) return [];
+  const counted = new Set((await store.query('SELECT DISTINCT COALESCE(dedup_key, entry_key) AS key, stage FROM outreach WHERE dedup_key = ANY($1) OR entry_key = ANY($1)', [held.map((h) => h.event.party)])).rows
+    .map((r) => `${r.key}:${r.stage}`));
+  return held.map(({ item, event: { conversation, ...event } }) => ({ ...from.get(item), event: { ...event, key: event.party, alreadyCounted: counted.has(`${event.party}:${event.stage}`) } }))
+    .sort((a, b) => a.event.at.localeCompare(b.event.at));
+}
+const HELD = 'Reached before the last upgrade, and never offered for scoring by the version that read it. Held back until an admin decides.';
+// Every held stage, whatever its date (cli.js held-outreach).
+export async function heldOutreach(db) {
+  return (await heldStages(new Store(db), await storedConversations(db))).map(({ event }) => event);
+}
 
 // Why a stored conversation gave no stage on or after the history start (stagesOf, as offer() reads it).
 function noStageReason(conversation, player, since) {
@@ -122,9 +142,14 @@ function noStageReason(conversation, player, since) {
 async function storedConversations(db) {
   const out = [];
   const unipile = (await db.query(`SELECT p.id AS player, c.external_id FROM connections c JOIN players p ON p.user_id = c.user_id WHERE c.connector = 'unipile'`)).rows;
+  // Players' LinkedIn ids (connectors/unipile/messages.js teamOf): a chat stored before a teammate was known has them as a party.
+  const team = new Set((await db.query(`SELECT lower(t.value) AS id FROM sync_state s CROSS JOIN LATERAL jsonb_each_text(s.value::jsonb) AS t WHERE s.key = 'unipile_team'
+    UNION SELECT lower(value) FROM sync_state WHERE key LIKE 'unipile\\_member:%'`)).rows.map((r) => r.id));
+  const asTeam = (c) => (c?.participants?.some((p) => p.role === 'party' && team.has(p.identity))
+    ? { ...c, participants: c.participants.map((p) => (p.role === 'party' && team.has(p.identity) ? { ...p, role: 'player' } : p)) } : c);
   for (const u of unipile) {
     const state = json((await db.query('SELECT value FROM sync_state WHERE key = $1', [`unipile_chats:${u.external_id}`])).rows[0]?.value ?? '{}') ?? {};
-    for (const c of Object.values(state.conversations ?? {})) out.push({ channel: 'linkedin', player: u.player, store: u.external_id, conversation: c });
+    for (const c of Object.values(state.conversations ?? {})) out.push({ channel: 'linkedin', player: u.player, store: u.external_id, conversation: asTeam(c) });
   }
   const owners = new Map((await db.query('SELECT p.id, lower(u.email) AS email FROM players p JOIN users u ON u.id = p.user_id')).rows.map((r) => [r.email, r.id]));
   const gmail = await db.query("SELECT owner, ref, payload FROM gmail_evidence WHERE kind = 'conversations'").catch(() => ({ rows: [] }));
@@ -153,7 +178,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
       LEFT JOIN outreach o ON o.source = c.source AND o.ref = c.ref AND o.stage = c.stage
       LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = c.source || ':' || c.ref
       WHERE c.occurred_at >= $1 AND c.occurred_at < $2`, [from, to]),
-    db.query("SELECT DISTINCT source, regexp_replace(ref, ':outreach$', '') AS base_ref FROM outreach_candidates"),
+    db.query(`SELECT DISTINCT source, ${conversationRefSql('ref')} AS base_ref FROM outreach_candidates`),
     db.query(`SELECT p.repo, p.number, p.player, p.title, p.url, p.merged_at, p.size, p.judge_size, p.reason, p.summary, p.judge_error, p.reverted_at, p.override_by,
         v.kind AS v_kind, v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM prs p LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE v.ref = p.repo || '#' || p.number AND v.kind IN ('pr', 'direct') ORDER BY v.decided_at DESC LIMIT 1) v ON true
@@ -209,10 +234,21 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   }
 
   const candidateRefs = new Set(allCandidateRefs.rows.map((c) => `${c.source}\u0001${c.base_ref}`));
-  for (const s of await storedConversations(db)) {
+  const conversations = await storedConversations(db);
+  const heldIn = new Set();
+  for (const { event: e, channel, store: account, conversation: c } of await heldStages(store, conversations)) {
+    heldIn.add(c);
+    if (e.at < iso(from) || e.at >= iso(to)) continue;
+    out.push(entry({
+      id: logId('h', channel, account, String(c.ref), e.ref), type: 'held', player: e.player, at: e.at, source: channel, sourceLabel: sourceLabel(channel),
+      what: STAGE_LABEL[e.stage], stage: e.stage, title: c.title || e.label || e.party, party: e.label ?? e.party, outcome: e.alreadyCounted ? 'duplicate' : 'held', points: 0, lp: null,
+      why: e.alreadyCounted ? `Held back at the last upgrade, and ${STAGE_LABEL[e.stage].toLowerCase()} with them already counted from another conversation.` : HELD,
+    }));
+  }
+  for (const s of conversations) {
     const c = s.conversation;
     const at = c?.at ?? c?.messages?.at(-1)?.at;
-    if (!at || at < iso(from) || at >= iso(to) || candidateRefs.has(`${s.channel}\u0001${String(c.ref)}`)) continue;
+    if (!at || at < iso(from) || at >= iso(to) || candidateRefs.has(`${s.channel}\u0001${String(c.ref)}`) || heldIn.has(c)) continue;
     const others = (c.participants ?? []).filter((p) => p.role === 'party').map((p) => p.name ?? p.identity);
     out.push(entry({
       id: logId('r', s.channel, s.store, String(c.ref)), type: 'read', player: s.player, at, source: s.channel, sourceLabel: sourceLabel(s.channel),
@@ -332,6 +368,13 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
     const since = historyStart();
     return { type: 'read', channel, player: conv.player, historyStart: since, reason: noStageReason(conv.conversation, conv.player, since),
       stages: stagesOf({ ...conv.conversation, player: conv.player }, { since }).map(({ conversation, ...s }) => s), conversation: conv.conversation };
+  }
+  if (type === 'h') {
+    const [channel, account, ref, stageRef] = key;
+    const found = (await heldStages(store, (await storedConversations(db)).filter((s) => s.channel === channel && String(s.store) === account && String(s.conversation?.ref) === ref)))
+      .find((h) => h.event.ref === stageRef);
+    if (!found) throw new HttpError(404, 'not_found', 'This stage is no longer held');
+    return { type: 'held', reason: HELD, event: found.event, conversation: found.conversation };
   }
   if (type === 'p') {
     const [ref] = key;

@@ -1,6 +1,7 @@
 import './helpers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { fromPGlite } from '../../src/core/db.js';
 import { migrate } from '../../src/core/migrate.js';
@@ -115,9 +116,9 @@ test('priorConversations finds pre-meeting Gmail and LinkedIn DM context by emai
   assert.match(seenPrompt, /booked a slot on your calendar/);
 });
 
-test('relevance gate defaults unknown booked 1-on-1 calls to relevant, keeps engineering delivery partners, and excludes operational SaaS/API vendors and peer founders', () => {
-  const meetReq = buildGateRequest({ kind: 'outreach', stage: 'meeting', title: '25 mins with Emil (Alex)' }, { company: 'Marengo' });
-  assert.match(meetReq.questions[1].instructions, /relevant by default/i);
-  assert.match(meetReq.questions[0].choices.find((c) => c.value === 'partner').description, /specialist engineer|PE firm|delivery partner/i);
-  assert.match(meetReq.questions[0].choices.find((c) => c.value === 'not_relevant').description, /SaaS.*vendor|peer founder|onboarding/i);
+test('a meeting is judged by the outreach rule, and a booked one-to-one call is relevant by default', () => {
+  const [, real] = buildGateRequest({ kind: 'outreach', stage: 'meeting', title: '25 mins with Emil (Alex)' }, { company: 'Marengo' }).questions;
+  assert.match(real.instructions, /the outreach rule above/);
+  assert.match(real.instructions, /default for booked one-to-one calls above applies/);
+  assert.match(readFileSync(new URL('../../prompts/relevance-gate.md', import.meta.url), 'utf8'), /Booked one-to-one calls: .* relevant by default/);
 });

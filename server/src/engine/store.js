@@ -411,6 +411,17 @@ export class Store {
     }
     await flush();
   }
+  // Which of these (source, ref) already have a candidate, or an award an admin made without one, and who it is about:
+  // [{ source, ref, party, prospect, awarded }]. awarded: there is an award and no candidate.
+  async candidateParties(refs) {
+    return (await this.query(`WITH asked AS (SELECT DISTINCT source, ref FROM jsonb_to_recordset($1::jsonb) AS e(source text, ref text)),
+      stored AS (SELECT c.source, c.ref, c.prospect, lower(c.payload->>'party') AS party, false AS awarded FROM outreach_candidates c JOIN asked USING (source, ref))
+      SELECT * FROM stored UNION ALL
+      SELECT o.source, o.ref, o.prospect, lower(o.entry_key), true FROM outreach o JOIN asked USING (source, ref)
+        WHERE NOT EXISTS (SELECT 1 FROM stored s WHERE s.source = o.source AND s.ref = o.ref)`, [JSON.stringify(refs)])).rows;
+  }
+  // The accounts whose older stages are held back: [{ channel, owner, before, released }] (migration 109).
+  async outreachHolds() { return (await this.query('SELECT channel, owner, before, released FROM outreach_holds')).rows; }
   // Latency: the first sighting of each (source, ref); later offers keep it.
   async seen(events, at = this.now()) {
     await this.query(`INSERT INTO outreach_timings (source,ref,occurred_at,seen_at)

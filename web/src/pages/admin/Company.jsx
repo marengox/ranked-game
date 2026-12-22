@@ -3,7 +3,7 @@ import { api } from '../../api.js';
 import { Button, Card, ErrorNote, Field, Loading, TIMEZONES, useResource, useToast } from '../../ui.jsx';
 import Regions from './Regions.jsx';
 
-const FIELDS = ['name', 'description', 'timezone', 'weekClose', 'office', 'regions'];
+const FIELDS = ['name', 'description', 'otherDomains', 'timezone', 'weekClose', 'office', 'regions'];
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 export default function Company() {
@@ -24,9 +24,10 @@ export default function Company() {
     try {
       // A weather-only edit must not overwrite a newer company calendar (or vice versa).
       const values = {};
+      const edited = { ...form, otherDomains: [...new Set(form.otherDomains.map((d) => d.trim().toLowerCase()).filter(Boolean))] };
       for (const field of FIELDS) {
         const key = `company.${field}`;
-        if (JSON.stringify(form[field]) !== JSON.stringify(data.values[key])) values[key] = form[field];
+        if (JSON.stringify(edited[field]) !== JSON.stringify(data.values[key])) values[key] = edited[field];
       }
       const r = await api('/api/admin/settings', { method: 'PATCH', body: { values } });
       set({ ...data, values: r.values });
@@ -48,6 +49,9 @@ export default function Company() {
           </Field>
           <Field label="What the company does" hint="Given to the AI judges as context: what you sell, to whom, and what counts as real impact." error={f['company.description']}>
             <textarea rows={6} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          </Field>
+          <Field label="Other email domains that are yours" hint="One per line: old domains, notetakers. People there count as team, so nobody is credited for writing to them. This does not let them sign in." error={f['company.otherDomains']}>
+            <textarea rows={2} value={form.otherDomains.join('\n')} onChange={(e) => setForm({ ...form, otherDomains: e.target.value.split('\n') })} />
           </Field>
         </div>
       </Card>

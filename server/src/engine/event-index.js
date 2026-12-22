@@ -1,3 +1,5 @@
+import { conversationRef, conversationRefSql } from './conversation.js';
+
 // The indexed identities shared by engine projections and the admin event feed.
 export const prRef = "(p.repo || '#' || p.number::text)";
 export const outreachRef = "(o.entry_key || ':' || o.stage)";
@@ -29,7 +31,7 @@ function samePersonName(a, b) {
   return ta.every((t) => sb.has(t)) || tb.every((t) => sa.has(t));
 }
 
-// ref: the event's own '<source>:<ref>', whose rows (its reply and its ':outreach') are left out: the history is what
+// ref: the event's own '<source>:<ref>', whose rows (every person's outreach and reply on it) are left out: the history is what
 // came before it elsewhere. Rows are keyed per party, so the event's own rows are found by source and ref.
 // names: optional { [party]: string[] } for cross-channel person matching (e.g. a Calendar booking with a personal
 // email matching an earlier counted LinkedIn outreach/reply labelled with that person's full name).
@@ -63,7 +65,7 @@ function summarizeConversation(conv, channel) {
 export async function priorConversations(db, { parties = [], names = {}, before = null, ref = '' }) {
   if (!parties.length) return {};
   const at = String(ref).indexOf(':');
-  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), String(ref).slice(at + 1).replace(/:outreach$/, '')];
+  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), conversationRef(String(ref).slice(at + 1))];
   const beforeMs = before ? Date.parse(before) : NaN;
   const named = new Map(Object.entries(names ?? {}).map(([party, list]) => [party, (list ?? []).filter((n) => fullNameTokens(n))]).filter(([, list]) => list.length));
   const out = {};
@@ -130,14 +132,14 @@ export async function priorConversations(db, { parties = [], names = {}, before 
 export async function prospectHistory(db, { parties = [], names = {}, before = null, ref = '' }) {
   if (!parties.length) return {};
   const at = String(ref).indexOf(':');
-  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), String(ref).slice(at + 1).replace(/:outreach$/, '')];
+  const [source, own] = at < 0 ? ['', ''] : [String(ref).slice(0, at), conversationRef(String(ref).slice(at + 1))];
   const { rows } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title, o.source, o.ref, o.label,
       l.player, v.category, v.rationale
     FROM outreach o
     JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
     LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
     WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
-      AND ($3 = '' OR o.source IS DISTINCT FROM $4 OR regexp_replace(COALESCE(o.ref, ''), ':outreach$', '') <> $3)
+      AND ($3 = '' OR o.source IS DISTINCT FROM $4 OR ${conversationRefSql("COALESCE(o.ref, '')")} <> $3)
     ORDER BY o.occurred_at DESC LIMIT 300`, [parties, before, own, source]);
   const found = {};
   const seen = new Map();
@@ -164,7 +166,7 @@ export async function prospectHistory(db, { parties = [], names = {}, before = n
       JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
       LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
       WHERE o.status = 'counted' AND o.label IS NOT NULL AND ($1::timestamptz IS NULL OR o.occurred_at < $1)
-        AND ($2 = '' OR o.source IS DISTINCT FROM $3 OR regexp_replace(COALESCE(o.ref, ''), ':outreach$', '') <> $2)
+        AND ($2 = '' OR o.source IS DISTINCT FROM $3 OR ${conversationRefSql("COALESCE(o.ref, '')")} <> $2)
       ORDER BY o.occurred_at DESC LIMIT 1000`, [before, own, source]);
     for (const [party, candidateNames] of named) {
       for (const row of labelled) {
