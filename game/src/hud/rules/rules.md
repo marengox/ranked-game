@@ -58,7 +58,7 @@ Outreach comes from the email, calendar and LinkedIn messages of whoever does it
 
 It counts when you're doing real work for the company with someone outside it. What matters is what the exchange is for, not what kind of message it is. The same test applies to email, LinkedIn messages and meetings.
 
-- **Always counts:** customers and prospects, investors, candidates, and anyone helping us deliver projects: contract engineers, specialist firms, and suppliers of data, equipment or tools we use on projects. With them, quotes, pricing, trials and contracts all count.
+- **Always counts:** customers and prospects, investors, candidates, and anyone helping us deliver projects: contractors, specialist firms, and suppliers of data, equipment or tools we use on projects. With them, quotes, pricing, trials and contracts all count.
 - **Suppliers that help run the company** (banking, payroll, legal, visas, general software) count when you're getting something done with them: agreeing a contract, opening an account, or preparing or checking a filing. Sales pitches, shopping for quotes, general questions, invoices, refunds, credits and support with them don't count.
 - **Never counts:** introductions you make between two other people, a pitch for another company, helping another founder with their product, accelerator admin and office hours, personal mail, social events and automated mail.
 - **Team is not outreach:** someone with an account at our own domain is team, so work with them doesn't count here.
