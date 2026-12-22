@@ -258,6 +258,14 @@ test('the outreach rule is stated once: the gate prompt has it, and the question
   }
 });
 
+test('the outreach question does not ask who started the conversation: the pipeline has settled that', () => {
+  const { instructions } = buildGateRequest({ kind: 'outreach', source: 'email', stage: 'outreach' }, { company: 'Northwind Labs' }).questions[1];
+  assert.match(instructions, /Did a teammate write to a real outside person/);
+  assert.match(instructions, /the Northwind Labs part/);
+  assert.match(instructions, /Who wrote first is already settled and is not a reason to answer no/);
+  assert.doesNotMatch(instructions, /\bstart(ed)?\b|\bopen(ed)?\b/i);
+});
+
 test('work with a supplier can be outreach, never a milestone: the category is not offered for a signed document, folder or claim', async () => {
   const offered = (event) => buildGateRequest({ kind: 'outreach', ...event }).questions[0].choices.map((c) => c.value);
   for (const stage of ['outreach', 'reply', 'meeting']) assert.ok(offered({ source: 'email', stage }).includes('supplier'), stage);
