@@ -56,16 +56,21 @@ The app picks up every pull request merged in the company's GitHub organisation 
 
 Outreach comes from the email, calendar and LinkedIn messages of whoever does it. Link LinkedIn from your dashboard to have your direct messages count; the dashboard also shows if it needs reconnecting. Email and LinkedIn go through the same stages, points and rules.
 
-It has to be with a real prospect or customer, an investor, a partner or a candidate, and about the company's business: vendor billing or support, personal mail, events, automated notifications and introductions you make between two other people do not count. With an investor only an impactful conversation counts (a call arranged or followed up, a SAFE, terms or a commitment), not an introduction they never answered.
+It counts when you're doing real work for the company with someone outside it. What matters is what the exchange is for, not what kind of message it is. The same test applies to email, LinkedIn messages and meetings.
+
+- **Always counts:** customers and prospects, investors, candidates, and anyone helping us deliver projects: contract engineers, specialist firms, and suppliers of data, equipment or tools we use on projects. With them, quotes, pricing, trials and contracts all count.
+- **Suppliers that help run the company** (banking, payroll, legal, visas, general software) count when you're getting something done with them: agreeing a contract, opening an account, or preparing or checking a filing. Sales pitches, shopping for quotes, general questions, invoices, refunds, credits and support with them don't count.
+- **Never counts:** introductions you make between two other people, a pitch for another company, helping another founder with their product, accelerator admin and office hours, personal mail, social events and automated mail.
+- **Team is not outreach:** someone with an account at our own domain is team, so work with them doesn't count here.
 
 The judge only decides whether a conversation counts and which stage it reached. The points are fixed:
 
 | Stage | Points | What it is |
 | --- | --- | --- |
-| Outreach | 1 | A conversation you start with a customer, prospect, partner or candidate, by email or LinkedIn message, or one that gets an investor to a call |
-| Reply | 4 | A real two-way exchange with them, inbound or outbound: booking a call counts, and so does delivery mail with a customer |
+| Outreach | 1 | A conversation you start with someone outside, by email or LinkedIn message, about work that counts |
+| Reply | 4 | A real two-way exchange with them, whoever wrote first: booking a call counts, and so does delivery mail with a customer |
 | Meeting | 8 | A real outside meeting took place |
-| Qualified | 10 | An NDA is signed, or a new customer folder appears on Google Drive |
+| Qualified | 10 | A customer, investor or partner signs an NDA, or a new customer folder appears on Google Drive |
 | Deal | 50 | A signed investment, contract, order form or LOI |
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.

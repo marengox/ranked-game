@@ -11,11 +11,11 @@ import { DEFAULT_IMPACT_TIERS } from '../engine/rules.js';
 const DIR = new URL('../../prompts/', import.meta.url);
 
 export const PROMPTS = {
-  'relevance-gate': 'Gate for email, meetings, signed documents and deals: is this a real relationship with a customer, investor, partner or candidate? The only call for a pipeline stage: valid ones score the points table. Includes company-context.',
+  'relevance-gate': 'Gate for email, meetings, signed documents and deals: is this real work for the company with someone outside it? States the outreach rule. The only call for a pipeline stage: valid ones score the points table. Includes company-context.',
   'relevance-gate-work': 'Gate for pull requests and commits: is this real work?',
   'relevance-gate-social': 'Gate for personal LinkedIn and X posts: is this about the company or its field?',
   'impact-scorer': 'Scorer: picks one impact tier for a pull request, commit or social post that passed the gate.',
-  'company-context': 'Who the company is and who counts as a counterparty. Included by relevance-gate.',
+  'company-context': 'Who the company is, and how to read who an event is with. Included by relevance-gate, which says what counts.',
   'pr-judge': 'Sizes a merged pull request (none, S, M, L).',
   'direct-judge': 'Groups and sizes one day of direct commits to the main branch. Appended to pr-judge.',
   'outreach-judge': 'Checks a player\'s claim that a prospect reached the qualified or deal stage.',
