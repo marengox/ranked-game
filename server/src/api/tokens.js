@@ -6,6 +6,7 @@
 //   GET /api/v1/prs?pr=|search=|player=&week=|post=   scope prs   pull requests with the judge's ruling
 //   GET /api/v1/board              scope board      the whole board, as the game reads it
 //   GET /api/v1/events?player=&kind=&week=&offset=    scope events  scored events with their tier and reason
+//   POST /api/v1/meeting-context   scope meeting-context   private one-to-one message excerpts
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
@@ -14,12 +15,14 @@ import { engineFor } from '../engine/service.js';
 import { PLAYERS } from '../engine/rules.js';
 import { readAgentPrs, readAgentSummary, prRef } from '../engine/view.js';
 import { listEvents } from '../admin/events.js';
+import { meetingContext } from './meeting-context.js';
 
 export const SCOPES = Object.freeze({
   standings: 'Weekly standings, highlights and the raid (GET /api/v1/standings)',
   prs: 'Pull requests with the judge\'s ruling and reason (GET /api/v1/prs)',
   board: 'The whole board as the game reads it (GET /api/v1/board)',
   events: 'Scored events with their tier and reason (GET /api/v1/events)',
+  'meeting-context': 'Private Gmail and LinkedIn message excerpts for any active player (POST /api/v1/meeting-context)',
 });
 const PREFIX = 'rk_';
 const TOKEN = /^rk_[A-Za-z0-9_-]{43}$/;
@@ -109,6 +112,13 @@ export const tokenRoutes = [
     async handler(ctx) {
       await revokeToken(ctx.db, ctx.params.id, ctx.user);
       return listTokens(ctx.db);
+    },
+  },
+  {
+    method: 'POST', path: '/api/v1/meeting-context', auth: 'none',
+    async handler(ctx) {
+      await authenticateToken(ctx.db, ctx.req, 'meeting-context');
+      return meetingContext(ctx.db, await ctx.body());
     },
   },
   v1('/api/v1/standings', 'standings', ({ store, now, config }) => readAgentSummary(store, now, { url: new URL('/play/', config.appUrl).href })),

@@ -148,8 +148,13 @@ A failed lookup never blocks judging.
 
 ## Privacy
 
-- Ranked stores, per thread, the headers and the player's own new text of each message (quoted history removed) as
-  evidence for the judge; meeting titles, descriptions and attendees; signed-notice subjects and bodies.
+- Ranked caches both sides of email exchanges for the judge, stripping quoted history where identified. It also stores
+  meeting titles, descriptions and attendees, and signed-notice subjects and bodies.
+- An admin can grant a trusted integration [meeting context](../api.md#post-apiv1meeting-context) access to excerpts
+  of mail with a single visible external guest. Tell players first. Ranked uses From, To and Cc and now flags threads
+  with a Bcc header to exclude them, without storing the Bcc addresses. Older caches have no flag and incoming mail
+  usually hides blind copies. This also applies to delegated mailboxes, where disconnecting personal OAuth does not
+  turn off domain-wide delegation.
 - Tokens are encrypted with `APP_SECRET`; disconnecting deletes them. Revoke access at
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 - Error messages never include Google's free-form text (it may quote mail): only the status, endpoint and reason.
