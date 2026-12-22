@@ -70,9 +70,11 @@ The judge only decides whether a conversation counts and which stage it reached.
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.
 
-**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
+**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. There is no limit per company, suppliers included. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
 
-**Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message to that person since then (a follow-up) is their outreach, and their first answer after it is the reply. Still once per party, and each on its own day.
+**Everyone on a thread.** One thread can credit several people. Your opening message is an outreach with each outside person it is addressed to. A reply counts with each outside person who writes in the thread and has a real exchange with you: they answer you, or you answer them. Someone who is only copied in and never writes is not a reply.
+
+**Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message in it since then (a follow-up) is the outreach with everyone it is addressed to, and each person's first answer after it is their reply. Still once per party, and each on its own day.
 
 **First to reach it.** Each stage with a party goes to whoever reached it first, by the time of the earliest message, and never moves. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
 

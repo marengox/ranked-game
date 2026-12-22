@@ -18,6 +18,14 @@
 // Offered to the outreach pipeline (engine/outreach-pipeline.js), a conversation also says whose it is: player (the
 // player id) and owner (that player's own identity on the channel).
 
+// A conversation can credit several people for one stage. The first of them is filed under the conversation's own refs,
+// '<ref>:outreach' and '<ref>' for the reply; everyone else under '<ref>:<stage>:<party>'. conversationRef gives back
+// the conversation's ref from any of them, and conversationRefSql(column) is the same in SQL.
+export const stageRef = (ref, stage) => (stage === 'reply' ? ref : `${ref}:${stage}`);
+export const personRef = (ref, stage, party) => `${ref}:${stage}:${party}`;
+export const conversationRef = (ref) => String(ref ?? '').replace(/:(outreach|reply)(:.*)?$/s, '');
+export const conversationRefSql = (column) => `regexp_replace(${column}, ':(outreach|reply)(:.*)?$', '')`;
+
 const clip = (text, max) => { const s = String(text ?? ''); return s.length <= max ? s : `${s.slice(0, max)} [${s.length - max} more characters not shown]`; };
 const MAX_PARTICIPANTS = 30;
 

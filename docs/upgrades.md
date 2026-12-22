@@ -43,6 +43,40 @@ docker compose exec -T db psql -U ranked -d ranked -c 'SELECT version FROM schem
 Use your published port for the health check; wait for `{"ok":true}`. Check the expected migrations, sign in,
 and verify your season and connector status. Keep the pre-upgrade backup until you have confirmed recovery.
 
+## Upgrading to per-person outreach (migration 109)
+
+From migration 109 on, one email thread or LinkedIn chat credits every outside person on it, not one person per stage.
+Settled outreach stays as it is, and the upgrade moves no past points: an outreach or reply that an account's last
+completed pass had already read, with no result stored for it, is **held back**. It is neither judged nor scored, however
+often its thread is read again. Anything later counts as usual, also with the same person on the same thread, and so do
+accounts first connected after the upgrade. Meetings, qualified and deals are never held. The migration keeps each
+account's last pass in `outreach_holds`.
+
+If your company has used other email domains, list them first, so that nobody is credited for a teammate's old address.
+Set them in **Admin → Company**, or before the first start:
+
+```sql
+INSERT INTO settings (key, value) VALUES ('company.otherDomains', '["old-name.example"]');
+```
+
+**Admin → Logs** shows what is held. To list all of it, one JSON object per line and without message text:
+
+```sh
+docker compose exec -T app node server/src/cli.js held-outreach
+```
+
+To release everything held, take a backup, then run the statements below. The next passes read every stored
+conversation since the history start again and judge what was held. What counts is awarded on the day it happened, which
+changes past days, and there is no undo. Add `WHERE channel = 'email' AND owner = 'ada@example.com'` to the first statement
+to release one account.
+
+```sql
+BEGIN;
+UPDATE outreach_holds SET released = true;
+DELETE FROM sync_state WHERE key = 'outreach_synced_at' OR key LIKE 'outreach_synced_at:%' OR key LIKE 'unipile_offered_at:%';
+COMMIT;
+```
+
 ## Roll back
 
 Stop the new app first (`docker compose stop app`). If the database remains compatible and no migration changed

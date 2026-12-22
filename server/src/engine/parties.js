@@ -61,7 +61,7 @@ export function partiesOf(event) {
   if (conversation) {
     const byIdentity = new Map();
     for (const p of conversation.participants ?? []) {
-      if (p.role === 'party' && !p.automated && p.identity) byIdentity.set(p.identity, add(partyKey(conversation.channel, p.identity), p.identity, p.name));
+      if (p.role === 'party' && !p.automated && p.identity && !isOwnAddress(p.identity)) byIdentity.set(p.identity, add(partyKey(conversation.channel, p.identity), p.identity, p.name));
     }
     (conversation.messages ?? []).forEach((message, index) => {
       const party = byIdentity.get(message.sender);

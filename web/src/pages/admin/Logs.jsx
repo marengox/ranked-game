@@ -4,11 +4,11 @@ import { Badge, Button, ErrorNote, Loading, useResource } from '../../ui.jsx';
 // Admin > Logs: every event that came into the server for each player, what became of it and why (server/src/admin/logs.js).
 const RANGES = [[1, 'Last 24 hours'], [3, 'Last 3 days'], [7, 'Last 7 days'], [14, 'Last 14 days'], [31, 'Last 31 days']];
 const FILTERS = [
-  ['all', 'All'], ['scored', 'Scored'], ['rejected', 'Rejected'], ['duplicate', 'Already counted'], ['waiting', 'Waiting'],
+  ['all', 'All'], ['scored', 'Scored'], ['rejected', 'Rejected'], ['duplicate', 'Already counted'], ['waiting', 'Waiting'], ['held', 'Held back'],
   ['ignored', 'No stage'], ['lp', 'LP lines'], ['other', 'Other'],
 ];
-const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', excluded: 'neutral', ignored: 'neutral', lp: 'neutral', correction: 'warn', none: 'neutral' };
-const filterOf = (e) => (['scored', 'rejected', 'duplicate', 'ignored', 'lp'].includes(e.outcome) ? e.outcome : ['waiting', 'retrying'].includes(e.outcome) ? 'waiting' : 'other');
+const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', excluded: 'neutral', held: 'warn', ignored: 'neutral', lp: 'neutral', correction: 'warn', none: 'neutral' };
+const filterOf = (e) => (['scored', 'rejected', 'duplicate', 'held', 'ignored', 'lp'].includes(e.outcome) ? e.outcome : ['waiting', 'retrying'].includes(e.outcome) ? 'waiting' : 'other');
 
 const dt = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–');
 const hm = (d) => new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });

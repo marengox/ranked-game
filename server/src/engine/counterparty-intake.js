@@ -2,7 +2,8 @@
 // which players' mailboxes saw a counterparty. Channel wire formats are read by their adapters, never here.
 import { PLAYERS } from './rules.js';
 
-// The company's own email domains (set by loadEngine from access.allowedDomains and the players' sign-in addresses):
+// The company's own email domains (set by loadEngine from access.allowedDomains, company.otherDomains
+// and the players' sign-in addresses):
 // a teammate writing from one is one of us, never the counterparty of a thread or a meeting.
 export let OWN_DOMAINS = [];
 export function setOwnDomains(list) { OWN_DOMAINS = [...new Set(list.map((d) => String(d).trim().toLowerCase()).filter(Boolean))]; }

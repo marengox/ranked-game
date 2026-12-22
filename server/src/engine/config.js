@@ -112,7 +112,7 @@ export async function loadEngine(db, { today = null, now = new Date() } = {}) {
   const players = allPlayers.filter((p) => p.active);
   setRules(settings['rules.scoring'], settings['rules.tiers']);
   setPlayers(players);
-  setOwnDomains([...settings['access.allowedDomains'], ...players.map((p) => p.email?.split('@')[1]).filter(Boolean)]);
+  setOwnDomains([...settings['access.allowedDomains'], ...settings['company.otherDomains'], ...players.map((p) => p.email?.split('@')[1]).filter(Boolean)]);
   useCalendar({
     timezone: settings['company.timezone'], weekClose: settings['company.weekClose'], seasons,
     backfillUntil: settings['engine.backfillUntil'] || null, today: origin,

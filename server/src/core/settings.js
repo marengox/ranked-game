@@ -53,6 +53,7 @@ export const SETTINGS = {
   'auth.google.clientId': { default: '', validate: text(300), label: 'Google OAuth client ID' },
   'auth.github.clientId': { default: '', validate: text(300), label: 'GitHub OAuth client ID' },
   'access.allowedDomains': { default: [], validate: listOf((d) => typeof d === 'string' && DOMAIN.test(d), 50), label: 'Domains anyone can sign in from' },
+  'company.otherDomains': { default: [], validate: listOf((d) => typeof d === 'string' && DOMAIN.test(d), 50), label: 'Other email domains that are ours (old domains, notetakers): team, never credited, no sign-in' },
   'access.defaultRole': { default: 'member', validate: oneOf(['member', 'admin']), label: 'Role for people who join by domain' },
 };
 

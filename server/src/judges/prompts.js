@@ -26,7 +26,7 @@ export const PROMPTS = {
 export const VARIABLES = {
   'company.name': 'Company name (Admin > Company)',
   'company.description': 'What the company does (Admin > Company)',
-  'company.domains': 'The company\'s own email domains (Admin > Sign-in & access, allowed domains)',
+  'company.domains': 'The company\'s own email domains (Admin > Sign-in & access, allowed domains, and Admin > Company, other domains)',
   players: 'The players\' names',
   tiers: 'The impact scale: tier ids, labels, points and descriptions (Rules)',
   context: 'Judge context: company brief, documents, URLs (may be empty)',
@@ -87,7 +87,7 @@ async function companyVars(q) {
     company: {
       name: s['company.name'] || 'the company',
       description: s['company.description'] || '',
-      domains: s['access.allowedDomains'].length ? s['access.allowedDomains'].join(', ') : 'its own email domains',
+      domains: [...new Set([...s['access.allowedDomains'], ...s['company.otherDomains']])].join(', ') || 'its own email domains',
     },
     currency: 'US dollars',
   };
