@@ -251,6 +251,9 @@ test('the outreach rule is stated once: the gate prompt has it, and the question
   for (const idea of [/what the exchange is for/, /never wait for, guess at or require a later result/, /quotes, pricing, trials and contracts all count/, /agreeing a contract .*opening an account, or preparing or checking a filing/,
     /shopping for quotes/, /an invoice or payment/, /An introduction we make between two other people/, /relevant by default/]) assert.match(rule, idea);
   assert.doesNotMatch(context, /not_relevant|vendor|subcontractor|Relevant:/i, 'the context says who is there, never what counts');
+  // Advising us does not make a customer internal, and an account at our own domain still makes anyone team.
+  assert.match(rule, /- Internal work: .*our own team and advisors.*\. A customer, investor or partner who also advises us is still a customer, investor or partner\.\n/);
+  assert.match(context, /Anyone with an account at one of those domains is team, whoever employs them and whatever address they write from/);
   for (const stage of ['outreach', 'reply', 'meeting']) {
     const [category, real] = buildGateRequest({ kind: 'outreach', source: 'email', stage }, { company: 'Northwind Labs' }).questions;
     assert.match(real.instructions, /the outreach rule above/);

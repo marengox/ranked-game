@@ -21,7 +21,7 @@ Never counts (not_relevant), whoever is on it:
 - Helping another founder with their product, hackathon builders, and founders with no business with us (including swapping investor introductions).
 - An accelerator's own programme: admin, advice from its staff, office hours (even about our fundraise), perks, group sessions.
 - Personal matters and social occasions: a gym, a personal purchase, drinks, a restaurant booking, a casual lunch with no business in it; meetups, founder dinners, networking evenings, event and venue logistics.
-- Internal work: anything among our own team and advisors, onboarding someone who has already joined, and {{company.name}}'s own corporate paperwork with them (option grants, advisor agreements, board consents).
+- Internal work: anything among our own team and advisors, onboarding someone who has already joined, and {{company.name}}'s own corporate paperwork with them (option grants, advisor agreements, board consents). A customer, investor or partner who also advises us is still a customer, investor or partner.
 - Mail with no person behind it: receipts, newsletters, booking notices, auto-replies, spam.
 - An unrelated company with the same name.
 
