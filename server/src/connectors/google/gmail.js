@@ -138,7 +138,9 @@ export function exchangeOf(thread, owner) {
   const wrote = conversation.messages.some((m) => m.sender === owner && !m.automated);
   const outside = conversation.participants.some((p) => p.role === 'party' && !p.automated);
   if (!wrote || !outside) return null;
-  return { ...conversation, owner, at: conversation.messages.at(-1)?.at ?? null };
+  // Meeting context excludes the whole thread. Never retain Bcc addresses or count them as participants.
+  const hasBcc = thread.messages.some((m) => m.payload?.headers?.some((h) => /^(?:resent-)?bcc$/i.test(h.name)));
+  return { ...conversation, owner, at: conversation.messages.at(-1)?.at ?? null, ...(hasBcc ? { hasBcc } : {}) };
 }
 
 // The signed document a notice is about, so that copies of one notice in several mailboxes, and later notices about

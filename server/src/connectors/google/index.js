@@ -36,6 +36,8 @@ export const publicUrl = (appUrl) => {
   try { const u = new URL(appUrl); return u.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname); } catch { return false; }
 };
 
+export const delegatedMailbox = (player) => lower(player.identities?.google || player.email);
+
 // The mailboxes this pass reads, [{ id, email, userId, googleId }]:
 // - OAuth: every active player with a Google connection (the connection's email, its OpenID subject);
 // - service account: every active player with an email (identities.google overrides it; identities.googleUserId is
@@ -43,7 +45,7 @@ export const publicUrl = (appUrl) => {
 export async function mailboxesOf(ctx) {
   const players = ctx.players();
   if (ctx.settings.auth === 'serviceAccount') {
-    return players.map((p) => ({ id: p.id, email: lower(p.identities?.google || p.email), userId: p.userId ?? null, googleId: p.identities?.googleUserId ?? null }))
+    return players.map((p) => ({ id: p.id, email: delegatedMailbox(p), userId: p.userId ?? null, googleId: p.identities?.googleUserId ?? null }))
       .filter((m) => EMAIL.test(m.email));
   }
   const byId = new Map(players.map((p) => [p.id, p]));
@@ -238,6 +240,7 @@ export default {
   user: {
     kind: 'oauth',
     provider: 'Google',
+    privacy: 'An admin can grant a meeting integration access to excerpts of email with one visible outside guest. Blind copies may not be visible.',
     authorizeUrl: AUTHORIZE_URL,
     tokenUrl: TOKEN_URL,
     scopes: (ctx) => (ctx.settings.auth === 'serviceAccount' ? ['openid', 'email', 'profile'] : scopesFor(ctx.settings)),
