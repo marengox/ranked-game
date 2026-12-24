@@ -1,10 +1,11 @@
 import '../../engine/helpers.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { conversationOf, extractThreadEvidence } from '../../../src/connectors/google/gmail.js';
+import { conversationOf, extractThreadEvidence, isAutomatedAddress, isMachineAddress } from '../../../src/connectors/google/gmail.js';
 import { readAttributionMailboxes } from '../../../src/connectors/google/mailbox.js';
 import { OutreachSource, meetingsFromEvents } from '../../../src/connectors/google/outreach.js';
 import { partiesOf } from '../../../src/engine/parties.js';
+import { conversationView } from '../../../src/engine/conversation.js';
 import { createJudge } from '../../../src/engine/judge.js';
 
 // Gmail wire format: threads.get?format=full, bodies base64url-encoded inside MIME parts.
@@ -74,6 +75,65 @@ test('automated senders are marked: by address, by mailing-list and bulk headers
   const { participants, messages } = conversationOf(thread, owner);
   assert.deepEqual(participants.filter((p) => p.automated).map((p) => p.identity), ['calendar-notification@google.com', 'dse@docusign.net']);
   assert.deepEqual(messages.map((m) => Boolean(m.automated)), [true, true, true, true]);
+});
+
+test('drafts are nobody\'s words: not in the messages, the participants or the signed notices', () => {
+  const draft = (message) => ({ ...message, labelIds: ['DRAFT'] });
+  const thread = { id: 't4', messages: [
+    gmail('a', '2026-11-01T09:00:00Z', { From: 'pat@acme.com', To: owner, Subject: 'Hello' }, 'Hi'),
+    draft(gmail('b', '2026-11-01T10:00:00Z', { From: owner, To: 'pat@acme.com, kim@globex.example' }, 'Not yet')),
+    draft(gmail('c', '2026-11-01T11:00:00Z', { From: 'dse@docusign.net', To: owner, Subject: 'Completed: Order form' }, 'Signed')),
+  ] };
+  const conversation = conversationOf(thread, owner);
+  assert.deepEqual([conversation.participants.map((p) => p.identity), conversation.messages.map((m) => m.text)], [['pat@acme.com', owner], ['Hi']]);
+  assert.deepEqual(extractThreadEvidence(thread, owner), { conversations: [], signed: [] });
+});
+
+test('a person at a shared desk or on a list is a person; no-reply addresses, auto-replies and newsletters are not', () => {
+  for (const address of ['support@acme.com', 'billing@acme.com', 'invoices@acme.com', 'receipts@acme.com', 'alerts@acme.com']) {
+    assert.deepEqual([isMachineAddress(address), isAutomatedAddress(address)], [false, true], `${address}: only a calendar invite takes it for a machine`);
+  }
+  for (const address of ['no-reply@acme.com', 'noreply+x1@acme.com', 'hello+noreply@acme.com', 'orders-noreply@acme.com', 'do_not_reply@acme.com', 'mailer-daemon@acme.com', 'notifications@acme.com', 'dse@docusign.net', 'alerts@mercury.com']) {
+    assert.equal(isMachineAddress(address), true, address);
+  }
+  const from = (address, headers = {}) => {
+    const thread = { id: 't5', messages: [gmail('a', '2026-11-01T09:00:00Z', { From: address, To: owner, ...headers }, 'Hi'), gmail('b', '2026-11-01T10:00:00Z', { From: owner, To: address }, 'Hello')] };
+    const [conversation] = extractThreadEvidence(thread, owner).conversations;
+    return conversation ? Boolean(conversation.messages[0].automated) : null;
+  };
+  const list = { 'List-Id': '<founders.group.example>', Precedence: 'list' };
+  assert.equal(from('support@acme.com'), false);
+  assert.equal(from('no-reply@acme.com'), null, 'nobody is there');
+  assert.equal(from('support@acme.com', { 'Auto-Submitted': 'auto-replied' }), true);
+  assert.equal(from('pat@acme.com', list), false);
+  assert.equal(from('news@acme.com', { ...list, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }), true);
+});
+
+test('a group that writes From its own address still shows who wrote', () => {
+  const thread = { id: 't6', messages: [gmail('a', '2026-11-01T09:00:00Z', { From: "'Pat Roe' via Hello <hello@northwind.example>", 'X-Original-From': 'Pat Roe <pat@acme.com>', 'List-Id': '<hello.northwind.example>', To: 'hello@northwind.example' }, 'Hi')] };
+  const { participants, messages } = conversationOf(thread, owner);
+  assert.deepEqual([messages[0].sender, participants[0]], ['pat@acme.com', { role: 'party', identity: 'pat@acme.com', name: 'Pat Roe' }]);
+});
+
+test('what the player sends from an alias is theirs; what a teammate sends stays the teammate\'s', () => {
+  const sent = (message) => ({ ...message, labelIds: ['SENT'] });
+  const thread = { id: 't7', messages: [
+    sent(gmail('a', '2026-11-01T09:00:00Z', { From: 'Ada <hello@northwind.example>', To: 'pat@acme.com', Cc: 'ben@northwind.example' }, 'From our shared address')),
+    gmail('b', '2026-11-01T10:00:00Z', { From: 'pat@acme.com', To: 'hello@northwind.example, ada@home.example' }, 'Hi'),
+    sent(gmail('c', '2026-11-01T11:00:00Z', { From: 'Ada <ada@home.example>', To: 'pat@acme.com' }, 'From my own address')),
+    gmail('d', '2026-11-01T12:00:00Z', { From: 'ben@northwind.example', To: 'pat@acme.com' }, 'Ben here'),
+  ] };
+  const { participants, messages } = extractThreadEvidence(thread, owner).conversations[0];
+  assert.deepEqual(messages.map((m) => m.sender), [owner, 'pat@acme.com', owner, 'ben@northwind.example']);
+  assert.deepEqual(participants.filter((p) => p.role === 'party').map((p) => p.identity), ['pat@acme.com']);
+  assert.deepEqual(messages[1].to, ['hello@northwind.example', owner]);
+});
+
+test('the models see who each message was addressed to, up to ten people', () => {
+  const many = Array.from({ length: 12 }, (_, i) => `p${i}@acme.com`);
+  const view = conversationView({ channel: 'email', participants: [{ role: 'party', identity: 'pat@acme.com', name: 'Pat' }], messages: [
+    { sender: owner, to: ['pat@acme.com'], text: 'Fwd' }, { sender: owner, to: many, text: 'All' }, { sender: owner, text: 'Chat' }] });
+  assert.deepEqual(view.messages.map((m) => m.to), [['Pat <pat@acme.com>'], many.slice(0, 10), undefined]);
 });
 
 test('the mailbox keeps a thread as a conversation only when the owner wrote in it to a real outside person', () => {
