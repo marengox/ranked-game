@@ -29,6 +29,8 @@ Turn it on in **Admin > Connectors > Google**.
   `server/src/connectors/google/relays.js`; Bookface is the only one so far. When a Google Group puts its own address in
   From, the original sender is used.
 - **From any of the player's addresses.** What leaves a player's mailbox is theirs, also from an alias or a shared address.
+  The exception is mail one of your addresses sends only to itself, as a website form does: it is the enquiry, and the
+  player's answer to it is their outreach.
 
 ## Choose how Ranked reads Google
 

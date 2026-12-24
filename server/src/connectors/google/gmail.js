@@ -125,9 +125,12 @@ function buildConversation(ref, mails, owner) {
   const messages = [];
   for (const mail of mails) {
     const [from] = mailboxesOf(mail.from);
-    // What left from this mailbox is the owner's, also under another of our addresses.
-    const sender = from ? meet(mail.sent ? owner : from.address, from.name) : null;
-    const to = [...new Set([...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)].map(({ name, address }) => meet(address, name)))];
+    const recipients = [...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)];
+    // What left from this mailbox is the owner's, also under another of our addresses. Except what one of those sends only
+    // to itself: that is a website form handing in an enquiry (contact@ to contact@), not the owner writing to anyone.
+    const form = from && isOwnAddress(from.address) && recipients.length > 0 && recipients.every(({ address }) => address === from.address);
+    const sender = from ? meet(mail.sent && !form ? owner : from.address, from.name) : null;
+    const to = [...new Set(recipients.map(({ name, address }) => meet(address, name)))];
     if (!sender) continue;
     // List mail in the owner's name that they didn't send themselves is a newsletter.
     const automated = mail.automated || isMachineAddress(sender) || (mail.list && !mail.sent && sender === owner);
