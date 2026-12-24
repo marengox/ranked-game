@@ -26,7 +26,7 @@ test('80 changed threads checkpoint in batches independent of 15,000 cached thre
   const { db } = await testStore(t);
   await db.query('INSERT INTO gmail_mailboxes VALUES ($1,$2)', [owner, '{"v":2,"consumed":"10"}']);
   await db.query(`INSERT INTO gmail_evidence SELECT $1,'conversations','old-' || n,'2026-01-01',
-    jsonb_build_object('title', repeat('z',200)) FROM generate_series(1,15000) n`, [owner]);
+    jsonb_build_object('title', repeat('z',200), 'reader', 2) FROM generate_series(1,15000) n`, [owner]);
   const { store, calls } = meter(db);
   const ids = Array.from({length:80}, (_, i) => 't' + i);
   const cache = new MailboxCache({ store, owner, since: at, extract: ({id}) => ({ conversations: [{ref:id, at}] }),

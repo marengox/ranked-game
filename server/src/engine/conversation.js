@@ -7,12 +7,13 @@
 //     ref            the channel's own reference for it (a Gmail thread id, a LinkedIn chat id)
 //     title?         what it is about, when the channel says (an email subject)
 //     participants   [{ role: 'player' | 'party', identity, name?, automated? }]
-//                      identity   one email address or one LinkedIn profile
+//                      identity   one email address or one LinkedIn profile; for someone writing through a relay, an
+//                                 address of their own there (connectors/google/relays.js)
 //                      automated  a machine, not a person (a booking tool, a no-reply address): never a party
 //     messages       [{ sender: a participant's identity, to?, at: ISO time, text: the sender's own words, automated? }]
 //                      to         the identities it was addressed to, on a channel that says so (email: To and Cc);
 //                                 without it, a message is to everyone on the conversation
-//                      automated  the channel marks this message as machine-sent (an auto-reply, a mailing list)
+//                      automated  the channel marks this message as machine-sent (an auto-reply, a newsletter)
 //   }
 //
 // Offered to the outreach pipeline (engine/outreach-pipeline.js), a conversation also says whose it is: player (the
@@ -27,14 +28,14 @@ export const conversationRef = (ref) => String(ref ?? '').replace(/:(outreach|re
 export const conversationRefSql = (column) => `regexp_replace(${column}, ':(outreach|reply)(:.*)?$', '')`;
 
 const clip = (text, max) => { const s = String(text ?? ''); return s.length <= max ? s : `${s.slice(0, max)} [${s.length - max} more characters not shown]`; };
-const MAX_PARTICIPANTS = 30;
+const MAX_PARTICIPANTS = 30, MAX_RECIPIENTS = 10;
 
 // A long conversation keeps its start (who opened it, about what) and its end (where it stands).
 export function conversationView(conversation, { head = 3, tail = 12, perMessage = 3_000 } = {}) {
   const participants = conversation.participants ?? [];
   const names = new Map(participants.map((p) => [p.identity, p.name ? `${p.name} <${p.identity}>` : p.identity]));
   const who = (identity) => clip(names.get(identity) ?? identity, 200);
-  const numbered = (conversation.messages ?? []).map((m, index) => ({ n: index + 1, from: who(m.sender), ...(m.at ? { at: m.at } : {}), text: clip(m.text, perMessage), ...(m.automated ? { automated: true } : {}) }));
+  const numbered = (conversation.messages ?? []).map((m, index) => ({ n: index + 1, from: who(m.sender), ...(m.to?.length ? { to: m.to.slice(0, MAX_RECIPIENTS).map(who) } : {}), ...(m.at ? { at: m.at } : {}), text: clip(m.text, perMessage), ...(m.automated ? { automated: true } : {}) }));
   const omitted = Math.max(0, numbered.length - head - tail);
   return {
     channel: conversation.channel,
