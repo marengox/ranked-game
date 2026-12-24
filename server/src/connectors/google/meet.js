@@ -166,8 +166,9 @@ function eventBounds(event) {
 }
 
 // Verify Google Meet attendance for a batch of candidate Calendar events on one player's calendar.
-// Returns { kept, retry }: kept is the subset of events that passed verification (including non-Meet
-// events and events beyond Meet's 28-day retention window); retry is true if any Meet call failed
+// Returns { kept, verified, retry }: kept is the subset of events that passed verification (including non-Meet
+// events and events beyond Meet's 28-day retention window); verified the ids of those where Meet saw this very player
+// with someone outside (kept can mean only that Meet could not be asked, or that the player's Google id is unknown); retry is true if any Meet call failed
 // transiently so the caller can retry the calendar pass.
 export async function filterAttendedMeetings({ google, events, owner, ownerGoogleId = null, players = [], store = null, now = new Date(), log = () => {} }) {
   const nowMs = +new Date(now);
@@ -178,7 +179,7 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
   const cache = await readCache(store, cacheKey, nowMs);
   let cacheDirty = false;
   let retry = false;
-  const kept = [];
+  const kept = [], verified = [];
 
   for (const event of events) {
     const code = meetingCode(event);
@@ -189,7 +190,11 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
     const winEnd = end + WINDOW_BUFFER_MS;
     const entryKey = `${event.id}:${Number.isFinite(start) ? start : ''}:${end}:${code}`;
     const cached = cache[entryKey];
-    if (cached?.attended === true) { kept.push(event); continue; }
+    if (cached?.attended === true) {
+      kept.push(event);
+      if (cached.verified) verified.push(event.id);
+      continue;
+    }
     if (cached?.attended === false && nowMs - end > FINALIZE_GRACE_MS) continue;
 
     const organizer = email(event.organizer?.email);
@@ -237,9 +242,11 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
     }
 
     if (attended) {
-      cache[entryKey] = { attended: true, at: nowMs };
+      const known = Boolean(googleUserId(ownerGoogleId));
+      cache[entryKey] = { attended: true, ...(known ? { verified: true } : {}), at: nowMs };
       cacheDirty = true;
       kept.push(event);
+      if (known) verified.push(event.id);
     } else if (sawSuccess) {
       if (nowMs - end > FINALIZE_GRACE_MS) {
         cache[entryKey] = { attended: false, at: nowMs };
@@ -256,5 +263,5 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
   }
 
   if (cacheDirty) await writeCache(store, cacheKey, cache);
-  return { kept, retry };
+  return { kept, verified, retry };
 }

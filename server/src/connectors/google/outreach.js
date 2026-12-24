@@ -5,14 +5,15 @@ import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
 import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
 import { isAutomatedAddress, conversationOf, extractThreadEvidence } from './gmail.js';
-import { filterAttendedMeetings } from './meet.js';
+import { filterAttendedMeetings, meetingCode } from './meet.js';
 
 export { GMAIL_SCOPE };
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users';
 
 // A meeting counts once it has ended, was not cancelled, and the calendar owner and an outside person both attended or
 // at least didn't decline. It is offered as a calendar item with the stage the channel states: the outside attendees
-// are its parties, and the pipeline decides which organisation it goes to.
+// are its parties, and the pipeline decides which organisation it goes to. attendance: 'accepted' when there is no Google
+// Meet link and the owner accepted; with a link, only Meet can tell (MailboxPass.meetings).
 export function meetingsFromEvents(events, owner, now) {
   const found = [];
   for (const event of events) {
@@ -34,6 +35,7 @@ export function meetingsFromEvents(events, owner, now) {
       channel: 'calendar', ref: event.id, stage: 'meeting', at: new Date(end).toISOString(),
       participants: [{ role: 'player', identity: owner }, ...parties],
       title: event.summary ?? '', description: event.description ?? '', organizer: event.organizer ?? null, attendees: marked,
+      ...(!meetingCode(event) && me.responseStatus === 'accepted' ? { attendance: 'accepted' } : {}),
     });
   }
   return found;
@@ -97,12 +99,12 @@ export class MailboxPass {
     if (!verifyMeet || !items.length) return items;
     const byId = new Map(events.map((e) => [e.id, e]));
     const candidates = items.map((item) => byId.get(item.ref)).filter(Boolean);
-    const { kept, retry } = await filterAttendedMeetings({
+    const { kept, verified, retry } = await filterAttendedMeetings({
       google: this.google, events: candidates, owner: this.owner, ownerGoogleId, players, store: this.store, now, log: this.log,
     });
     if (retry) onRetry?.();
-    const allowed = new Set(kept.map((e) => e.id));
-    return items.filter((item) => allowed.has(item.ref));
+    const allowed = new Set(kept.map((e) => e.id)), seen = new Set(verified);
+    return items.filter((item) => allowed.has(item.ref)).map((item) => (seen.has(item.ref) ? { ...item, attendance: 'verified' } : item));
   }
   // A claim's evidence: the conversations with the prospect in the last 120 days, and the meetings with them.
   async evidence(prospect, now) {
