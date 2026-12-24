@@ -409,6 +409,25 @@ test('events: list and filter, override a tier (audited, through the ledger), re
   assert.deepEqual([r.data.event.points, r.data.event.tier, r.data.ledger.map((l) => l.points)], [2, 'small', [2]]);
 });
 
+test('a meeting: an admin adds a teammate who was there, once', async (t) => {
+  const { app, admin, join } = await setup(t);
+  const ben = await join('ben@northwind.example', 'Ben');
+  await admin.post('/api/admin/seasons', { name: 'Season 1', start: isoDay(NOW - 30 * DAY), end: isoDay(NOW + 60 * DAY) });
+  for (const [name, email] of [['Ada', 'ada@northwind.example'], ['Ben', 'ben@northwind.example']]) await admin.post('/api/admin/players', { name, userId: await userId(app, email) });
+  await loadEngine(app.db);
+  await new Store(app.db).recordAutomatic({ prospect: 'acme.example', stage: 'meeting', at: new Date(NOW - 3_600_000).toISOString(), source: 'calendar', ref: 'call', key: 'pat@acme.example#call', party: 'pat@acme.example', player: 'ada', title: 'Call' });
+  const [event] = (await admin.get('/api/admin/events')).data.events;
+  const path = `/api/admin/events/${event.id}/attendees`;
+  assert.equal((await ben.post(path, { player: 'ben', reason: 'I was there' })).status, 403);
+  assert.ok((await admin.post(path, { player: 'ben' })).data.error.fields.reason);
+  const r = await admin.post(path, { player: 'ben', reason: 'One computer' });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.deepEqual([r.data.points, r.data.meeting.attendees.map((a) => a.playerName), r.data.meeting.teammates], [event.points, ['Ada', 'Ben'], []]);
+  assert.equal((await admin.post(path, { player: 'ben', reason: 'One computer' })).status, 409);
+  assert.equal((await audits(app, 'event.attendee')).length, 1);
+  assert.deepEqual((await ben.get('/api/me/events')).data.events.map((e) => [e.stage, e.points]), [['meeting', event.points]]);
+});
+
 test('API tokens: create with scopes, read /api/v1, scope checks, revoke; never shown again', async (t) => {
   const { app, admin, join } = await setup(t);
   const ben = await join('ben@northwind.example', 'Ben');

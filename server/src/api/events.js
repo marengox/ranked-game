@@ -8,7 +8,7 @@ import { Store } from '../engine/store.js';
 import { createEvaluator } from '../engine/relevance.js';
 import { loadJudges } from '../engine/judge-runner.js';
 import { judgeContext } from '../context/index.js';
-import { listEvents, eventDetail, applyTier, rescoreEvent, openDispute, listDisputes, resolveDispute } from '../admin/events.js';
+import { listEvents, eventDetail, addAttendee, applyTier, rescoreEvent, openDispute, listDisputes, resolveDispute } from '../admin/events.js';
 
 const param = (ctx, name) => ctx.url.searchParams.get(name) || null;
 
@@ -52,6 +52,15 @@ export const eventRoutes = [
       await loadEngine(ctx.db);
       const { tier, reason } = await ctx.body();
       const result = await applyTier(ctx.db, ctx.params.id, { tier, reason, source: 'override', actor: ctx.user });
+      return { ...result, ...(await eventDetail(ctx.db, ctx.params.id)) };
+    },
+  },
+  {
+    method: 'POST', path: '/api/admin/events/:id/attendees', auth: 'admin',
+    async handler(ctx) {
+      await loadEngine(ctx.db);
+      const { player, reason } = await ctx.body();
+      const result = await addAttendee(ctx.db, ctx.params.id, { player, reason, actor: ctx.user });
       return { ...result, ...(await eventDetail(ctx.db, ctx.params.id)) };
     },
   },

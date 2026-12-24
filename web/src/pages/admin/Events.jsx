@@ -5,6 +5,57 @@ import { Badge, Button, Card, ErrorNote, Field, Loading, useResource, useToast }
 const when = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-');
 const pts = (n) => (n > 0 ? `+${n}` : String(n));
 
+const BASIS = { verified: 'seen by Google Meet', accepted: 'accepted the invitation' };
+
+// Everyone paid for a meeting, and adding a teammate Google Meet could not see.
+function Attendees({ id, title, meeting, onAdded }) {
+  const toast = useToast();
+  const [player, setPlayer] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const add = async (ev) => {
+    ev.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      const r = await api(`/api/admin/events/${id}/attendees`, { method: 'POST', body: { player, reason } });
+      setPlayer(''); setReason(''); onAdded(r);
+      toast(`${title} — ${meeting.teammates.find((p) => p.id === player)?.name ?? player} added: ${pts(r.points)} points`);
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  const f = error?.fields ?? {};
+  return (
+    <div className="stack">
+      <div>
+        <div className="field-label">Who was in the meeting</div>
+        <ul className="list">
+          {meeting.attendees.map((a) => (
+            <li key={a.id} className="list-row">
+              <div><strong>{a.playerName}</strong> {pts(a.points)} points
+                {a.addedBy ? <div className="muted small">added by {a.addedBy} · {a.reason}</div> : BASIS[a.basis] && <div className="muted small">{BASIS[a.basis]}</div>}</div>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {meeting.teammates.length > 0 && (
+        <form className="stack" onSubmit={add}>
+          <div className="grid-2">
+            <Field label="Add a teammate who was there" hint="They get the same points. For someone Google Meet could not see, such as two people on one computer." error={f.player}>
+              <select required value={player} onChange={(ev) => setPlayer(ev.target.value)}>
+                <option value="" disabled>Pick a teammate</option>
+                {meeting.teammates.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Why" hint="Recorded in the audit log with your name" error={f.reason}><input required value={reason} onChange={(ev) => setReason(ev.target.value)} /></Field>
+          </div>
+          {error && !Object.keys(f).length && <ErrorNote error={error} />}
+          <div className="row-end"><Button busy={busy}>Add teammate</Button></div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function Detail({ id, tiers, onChanged, onClose }) {
   const { data, error, loading, set, reload } = useResource(`/api/admin/events/${id}`);
   const toast = useToast();
@@ -46,6 +97,7 @@ function Detail({ id, tiers, onChanged, onClose }) {
           <p>{e.rationale ?? <span className="muted">No reasoning recorded.</span>}</p>
           {e.summary && <p className="muted small">{e.summary}</p>}
         </div>
+        {data.meeting && <Attendees id={id} title={e.title} meeting={data.meeting} onAdded={(r) => { set(r); onChanged(); }} />}
         {v && (
           <details>
             <summary className="small">Verdict: {v.relevant ? 'relevant' : 'not relevant'}{v.category ? ` (${v.category})` : ''} · gate {v.gateModel} · scorer {v.scoreModel ?? '-'} · {when(v.decidedAt)}</summary>
@@ -55,6 +107,14 @@ function Detail({ id, tiers, onChanged, onClose }) {
               <div className="field-label">Evidence the judge read</div>
               <pre className="code-block prompt-text">{JSON.stringify(v.evidence, null, 2)}</pre>
             </div>
+          </details>
+        )}
+        {data.earlierVerdicts.length > 0 && (
+          <details>
+            <summary className="small">Judged before, on what had been written by then ({data.earlierVerdicts.length})</summary>
+            <ul className="list">
+              {data.earlierVerdicts.map((o, i) => <li key={i} className="list-row"><div>{o.relevant ? 'relevant' : 'not relevant'}: {o.rationale}<div className="muted small">gate {o.gateModel} · {when(o.decidedAt)}</div></div></li>)}
+            </ul>
           </details>
         )}
         <div>
