@@ -10,18 +10,21 @@
 // The pipeline works out outreach and reply from the messages, for each person on them. An adapter states a stage only
 // when the channel itself says so, and then the item carries what the channel gave as evidence:
 //
-//   { channel: 'calendar', ref, player, stage: 'meeting', at: when it ended, participants, title, attendees, ... }
+//   { channel: 'calendar', ref, player, stage: 'meeting', at: when it ended, participants, title, attendees, ...,
+//     attendance?: 'verified' (Google Meet saw this player in it) | 'accepted' (no Meet link, and they accepted) }
 //   { channel: 'email', ref, player, stage: 'deal', document: signed-document id, at, sender, subject, snippet, body }
 //   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
 //
 // Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach and reply once
 // per party (one email address or one LinkedIn profile, never linked across channels); meeting once per calendar event
-// (so follow-up meetings with the same person count); qualified once per counterparty across folders and notices; deal
+// (so follow-up meetings with the same person count), and every other teammate whose attendance the channel states gets
+// its full points too (Store.creditAttendees); qualified once per counterparty across folders and notices; deal
 // once per signed document with a counterparty.
 //
 // offer(items) -> { counted, rejected, waiting }: each candidate is classified by the judge, then settled with its
 // ledger award in one transaction. An item is idempotent per (channel, ref): a pending candidate is replaced, a settled
-// one is left as it is. offer([]) retries whatever is still waiting. The pipeline knows nothing about LP: the ledger is
+// one is left as it is, except that an outreach or reply the judge turned down is judged again, once, when someone writes
+// in the conversation (conversationStages). offer([]) retries whatever is still waiting. The pipeline knows nothing about LP: the ledger is
 // the seam, and wake() hints that new awards landed.
 import { PLAYERS, outreachOwner } from './rules.js';
 import { asJudge } from './judge.js';
@@ -30,6 +33,7 @@ import { conversationRef, personRef, stageRef } from './conversation.js';
 import { isOwnAddress, prospectOf, resolveCounterparty, findMatchingEmailPlayers, qualificationKey, qualificationResolver } from './counterparty-intake.js';
 import { historyStart } from './weeks.js';
 import { partyLabel } from './parties.js';
+import { sharedAddressOf } from '../connectors/google/relays.js';
 
 const iso = (at) => new Date(at).toISOString();
 const earliest = (a, b) => new Date(a.at) - new Date(b.at);
@@ -47,6 +51,12 @@ function keyOf(event) {
   return event.party;
 }
 const keyed = (event) => ({ ...event, key: keyOf(event) });
+// When a person last wrote in a conversation, whoever it was: machines, auto-replies and bulk mail are nobody.
+function lastWritten({ participants = [], messages = [] }) {
+  const machines = new Set(participants.filter((p) => p.automated).map((p) => p.identity));
+  const times = messages.filter((m) => m.at && !m.automated && !machines.has(m.sender)).map((m) => Date.parse(m.at));
+  return times.length ? iso(Math.max(...times)) : null;
+}
 
 // The first messages of a conversation, with only the people on them. A message without a recipient list (a LinkedIn
 // chat message) is addressed to everyone in the conversation.
@@ -141,6 +151,10 @@ export function stagesOf(item, { since = historyStart() } = {}) {
 // conversation still counts: the player's next message is their outreach, and their next answer the reply, as when a
 // conversation from before the history carries on (stagesOf). When an account's hold is released, its held stages are
 // offered and count on their own day.
+//
+// Judged again: a stage the judge turned down is offered once more, marked again, when a person has written in the
+// conversation since (whose message it was does not matter). It then carries the whole conversation and counts from that
+// message. A yes, an admin's decision and a held stage stay as they are (Store.reopenCandidate).
 export async function conversationStages(store, items, { since = historyStart(), excluded = new Set(), now = new Date() } = {}) {
   const counts = (event) => event.at >= since && !excluded.has(event.prospect);
   const read = items.flatMap((item) => stagesOf(item, { since }).filter(counts).map((event) => {
@@ -157,16 +171,25 @@ export async function conversationStages(store, items, { since = historyStart(),
   for (const { item, event, shared, own } of read) {
     const holder = stored.get(id(event.source, shared));
     // A candidate stored before parties were (099) only has its prospect.
-    const holds = holder && (holder.party ? holder.party === event.party : event.ref === shared && holder.prospect === event.prospect);
+    // Before people behind a relay were told apart, whoever wrote first was filed under the address they share.
+    const holds = holder && (holder.party ? holder.party === event.party || (event.ref === shared && holder.party === sharedAddressOf(event.party))
+      : event.ref === shared && holder.prospect === event.prospect);
     const known = holds ? holder : stored.get(id(event.source, own));
     if (known?.awarded) continue; // An admin awarded it without a candidate: nothing is left to offer.
     const ref = holds ? shared : known || holder ? own : event.ref;
+    const readThrough = lastWritten(item);
+    const again = known && readThrough && known.player === event.player && (known.reopened || (known.again_after && Date.parse(readThrough) > +new Date(known.again_after)));
+    if (again) {
+      const { continued, fullReadAt, ...stage } = event;
+      events.push({ ...stage, ref, at: readThrough, conversation: core(item), readThrough, ...(known.reopened ? {} : { again: true }) });
+      continue;
+    }
     const hold = known ? null : holdOf.get(id(item.channel, String(item.owner).toLowerCase()));
     const before = hold ? +new Date(hold.before) : -Infinity;
-    if (Date.parse(event.at) >= before) { events.push({ ...event, ref }); continue; }
-    if (hold.released) { events.push({ ...event, ref, fullReadAt: event.fullReadAt ?? iso(now) }); continue; }
-    const again = stagesOf(item, { since: iso(before) }).find((e) => e.stage === event.stage && e.party === event.party && Date.parse(e.at) >= before);
-    if (again) { const { continued, ...fresh } = again; events.push({ ...fresh, ref }); } else held.push({ event: { ...event, ref }, item });
+    if (Date.parse(event.at) >= before) { events.push({ ...event, ref, readThrough }); continue; }
+    if (hold.released) { events.push({ ...event, ref, readThrough, fullReadAt: event.fullReadAt ?? iso(now) }); continue; }
+    const next = stagesOf(item, { since: iso(before) }).find((e) => e.stage === event.stage && e.party === event.party && Date.parse(e.at) >= before);
+    if (next) { const { continued, ...fresh } = next; events.push({ ...fresh, ref, readThrough }); } else held.push({ event: { ...event, ref }, item });
   }
   return { events, held };
 }
@@ -182,7 +205,7 @@ function meetingOf(item) {
   }
   const [prospect, identities] = [...people].sort((a, b) => b[1].length - a[1].length)[0] ?? [];
   if (!prospect || !item.at) return null;
-  const { channel, participants, stage, player, owner, ...evidence } = item;
+  const { channel, participants, stage, player, owner, attendance, ...evidence } = item;
   return { prospect, party: [...identities].sort()[0], ...evidence, at: iso(item.at), player, stage, source: sourceOf(item) };
 }
 
@@ -290,9 +313,9 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
       const { counted, settled } = await store.finalizeCandidates(event.key ?? event.prospect, event.stage);
       tally.counted += counted; tally.rejected += settled - counted;
     };
-    await parallel(work, async (event) => {
+    await parallel(work, async ({ readThrough, ...event }) => {
       try {
-        await store.readyCandidate(event, await evaluate(event));
+        await store.readyCandidate(event, await evaluate(event), readThrough);
       } catch (error) {
         await store.delayCandidate(event);
         if (error.transient) tally.reason = error.message;
@@ -314,16 +337,22 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const since = historyStart();
     const counts = (event) => event.at >= since && !excluded.has(event.prospect);
     const { events: people } = await conversationStages(store, reached.filter((item) => !item.stage), { since, excluded, now: new Date(at) });
-    const events = [...reached.filter((item) => item.stage === 'meeting').map(meetingOf).filter(Boolean).filter(counts), ...people]
+    const meetings = reached.filter((item) => item.stage === 'meeting').map((item) => ({ item, event: meetingOf(item) })).filter(({ event }) => event && counts(event));
+    // Judged again first: reopening keeps the earlier verdict, and leaves the candidate pending for settle().
+    for (const { again, ...event } of people.filter((e) => e.again)) await store.reopenCandidate(keyed(event));
+    const events = [...meetings.map(({ event }) => event), ...people.filter((e) => !e.again)]
       // A stage of a conversation older than the history (stagesOf continued) counts on its own day, as history does.
       .map(({ continued, ...event }) => (continued && !event.fullReadAt ? { ...event, fullReadAt: iso(at) } : event))
       .sort(earliest);
     // Latency: seen when offered, not when settle() gets to it after the signals are classified.
     if (events.length) await store.seen(events, new Date(at));
+    await store.addAttendees(meetings.filter(({ item }) => item.attendance).map(({ item, event }) => ({ ref: event.ref, player: event.player, basis: item.attendance, ...(item.fullReadAt ? { fullReadAt: item.fullReadAt } : {}) })));
     const signals = reached.filter((item) => item.stage && item.stage !== 'meeting');
     const tally = { counted: 0, rejected: 0, reason: null };
     const { candidates, placeholders } = signals.length || !items.length ? await intakeSignals(signals, tally) : { candidates: [], placeholders: [] };
     await settle([...events, ...candidates.filter((c) => !excluded.has(c.prospect))].sort(earliest), placeholders, tally);
+    // Everyone else who was in a meeting, once it counts: a teammate can be confirmed before or after that.
+    tally.counted += await store.creditAttendees();
     const waiting = await store.outreachWaiting({ signals: Boolean(judge) });
     if (tally.counted) wake();
     return { counted: tally.counted, rejected: tally.rejected, waiting, ...(waiting && tally.reason ? { reason: tally.reason } : {}) };

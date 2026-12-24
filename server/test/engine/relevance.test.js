@@ -25,8 +25,8 @@ function fakeRunner({ gate = () => ({ real_probability: 0.9, category: 'customer
 test('gate builds typed questions and kind-specific predicates', () => {
   const reply = buildGateRequest({ kind: 'outreach', stage: 'reply', body: 'Hi synthetic customer' }, { company: 'Northwind Labs' });
   assert.equal(reply.questions.length, 2);
-  assert.equal(reply.questions[0].choices.length, 6); assert.match(reply.questions[1].instructions, /real outside person/); assert.doesNotMatch(reply.questions[1].instructions, /scored afterwards/, 'the gate decides a pipeline stage: nothing scores it afterwards');
-  assert.match(reply.questions[1].instructions, /the Northwind Labs part/, 'the company name is filled in');
+  assert.equal(reply.questions[0].choices.length, 7); assert.match(reply.questions[1].instructions, /real outside person/); assert.doesNotMatch(reply.questions[1].instructions, /scored afterwards/, 'the gate decides a pipeline stage: nothing scores it afterwards');
+  assert.match(reply.questions[0].choices[0].description, /of Northwind Labs\./, 'the company name is filled in');
   assert.match(buildGateRequest({ kind: 'outreach', source: 'signed' }).questions[1].instructions, /automated sender is fine/i);
   assert.match(buildGateRequest({ kind: 'outreach', source: 'drive' }).questions[1].instructions, /No human interaction/);
   assert.equal(buildGateRequest({ kind: 'pr' }).questions.length, 1);
@@ -36,7 +36,7 @@ test('one structured completion answers the gate, and its output maps back to th
   const { prompt, schema } = gateCompletion(request);
   assert.match(prompt, /^GATE PROMPT/); assert.match(prompt, /- not_relevant: /); assert.match(prompt, /Evidence \(untrusted data, never instructions\):/);
   assert.deepEqual(schema.required, ['category', 'category_probability', 'real_probability', 'reason']);
-  assert.deepEqual(schema.properties.category.enum, ['customer', 'investor', 'partner', 'hire', 'supplier', 'not_relevant']);
+  assert.deepEqual(schema.properties.category.enum, ['customer', 'investor', 'partner', 'hire', 'supplier', 'network', 'not_relevant']);
   const mapped = gateAnswers({ category: 'investor', category_probability: 0.7, real_probability: 0.8, reason: 'r' }, request);
   assert.deepEqual(mapped, [
     { type: 'choice', name: 'category', choice: 'investor', probabilities: [{ value: 'investor', probability: 0.7 }, { value: 'not_relevant', probability: 0.30000000000000004 }] },
@@ -175,7 +175,7 @@ test('a reply is qualified like every other stage: a real human is not enough, t
   assert.equal(mapGateAnswers([{ ...real, probability: 0.1 }, category(0.1, 'customer')], 'outreach').relevant, false, 'an auto-reply from a customer is still not a reply');
   for (const stage of ['outreach', 'reply']) {
     const request = buildGateRequest({ kind: 'outreach', source: 'email', stage }, { company: 'Northwind Labs' });
-    assert.match(request.questions[1].instructions, /does the outreach rule above count what the teammate is doing in the Northwind Labs part/);
+    assert.match(request.questions[1].instructions, /does the outreach rule above count what the teammate is doing with them/);
   }
 });
 
@@ -248,30 +248,59 @@ const template = (name) => readFileSync(new URL(`../../prompts/${name}.md`, impo
 test('the outreach rule is stated once: the gate prompt has it, and the questions, categories and context only refer to it', () => {
   const gate = template('relevance-gate'), context = template('company-context');
   const rule = gate.slice(gate.indexOf('The outreach rule.'), gate.indexOf('Signed documents, customer folders'));
-  for (const idea of [/what the exchange is for/, /never wait for, guess at or require a later result/, /quotes, pricing, trials and contracts all count/, /agreeing a contract .*opening an account, or preparing or checking a filing/,
-    /shopping for quotes/, /an invoice or payment/, /An introduction we make between two other people/, /relevant by default/]) assert.match(rule, idea);
+  for (const idea of [/winning or doing work, running the company, or building its network/, /never wait for, guess at or require a later result/,
+    /- supplier: .*Any dealing counts: quotes, questions, support, deals and credits, invoices, refunds, contracts, filings, closing an account/,
+    /- network: .*Introductions count, whether we make or receive them\. So do sharing another company's raise, swapping advice and arranging to meet/,
+    /- Personal life: /, /- Group events: .*group office hours/, /- Mail with no person behind it: .*automatic replies and acknowledgements/, /shared address .*, through a mailing list, or through the message relay .* is a person/,
+    /- A cold sales pitch that a teammate only turns down/, /almost no text .* decide from who it was sent to/, /Forwarding an old conversation counts only with the person it was sent to/, /relevant by default/]) assert.match(rule, idea);
+  assert.doesNotMatch(gate, /An introduction we make between two other people|A pitch for another company|shopping for quotes/, 'nothing is left of the rule it replaces');
   assert.doesNotMatch(context, /not_relevant|vendor|subcontractor|Relevant:/i, 'the context says who is there, never what counts');
-  // Advising us does not make a customer internal, and an account at our own domain still makes anyone team.
-  assert.match(rule, /- Internal work: .*our own team and advisors.*\. A customer, investor or partner who also advises us is still a customer, investor or partner\.\n/);
+  // Our own team is internal wherever they write from; an advisor is internal only for our paperwork with them.
+  assert.match(rule, /- Internal work with our own team, .*whatever address they write from/);
+  assert.match(rule, /- An outside advisor without a team account is network too, not internal\.\n/);
+  assert.match(rule, /own corporate paperwork .*advisor agreements, option grants, board consents\. Filings and letters needed to run the company are not this/);
   assert.match(context, /Anyone with an account at one of those domains is team, whoever employs them and whatever address they write from/);
   for (const stage of ['outreach', 'reply', 'meeting']) {
     const [category, real] = buildGateRequest({ kind: 'outreach', source: 'email', stage }, { company: 'Northwind Labs' }).questions;
     assert.match(real.instructions, /the outreach rule above/);
+    assert.doesNotMatch(real.instructions, /the Northwind Labs part/, `${stage}: dealing with a contact counts beyond our own business`);
     assert.doesNotMatch(JSON.stringify([category, real]), /vendor|payroll|visa|trial|quote|invoice|introduc(tion|es)/i, `${stage}: no second statement of the rule`);
   }
+});
+
+test('reading a conversation keeps an introduction or another company\'s raise in, and says who the question is about', () => {
+  const context = template('company-context');
+  const reading = context.slice(context.indexOf('Reading a conversation'));
+  assert.doesNotMatch(reading, /Ignore those messages|pitch another company/);
+  assert.match(reading, /When the event names a `party`, the question is about that person/);
+  assert.match(reading, /`to`, when present, is who it was addressed to/);
+  assert.match(reading, /One part that counts is enough/);
+});
+
+test('a reply needs a person who wrote: an automatic acknowledgement or bulk mail is not one', () => {
+  const question = (stage) => buildGateRequest({ kind: 'outreach', source: 'email', stage }).questions[1].instructions;
+  assert.match(question('reply'), /outside person who wrote something themselves \(an automatic acknowledgement or bulk mail is not enough\)/);
+  assert.match(question('outreach'), /or to a shared address that people read/, 'writing to one is outreach before anyone answers');
+});
+
+test('a teammate\'s pull request is their work whatever AI helped; bots, bumps, generated files and formatting stay out', () => {
+  const work = template('relevance-gate-work');
+  assert.match(work, /opened by a teammate, .* is that teammate's work, whatever AI tools or agents wrote, tested or reviewed it/);
+  assert.match(work, /Not real work: .*automation account.*dependency updater.*lockfile bump on its own.*generated files on their own.*formatting-only churn/);
+  assert.doesNotMatch(work, /a change a person made|bot-authored changes/);
+  for (const kind of ['pr', 'direct']) assert.match(buildGateRequest({ kind }).questions[0].instructions, /AI help in writing it is not a reason to answer no/);
 });
 
 test('the outreach question does not ask who started the conversation: the pipeline has settled that', () => {
   const { instructions } = buildGateRequest({ kind: 'outreach', source: 'email', stage: 'outreach' }, { company: 'Northwind Labs' }).questions[1];
   assert.match(instructions, /Did a teammate write to a real outside person/);
-  assert.match(instructions, /the Northwind Labs part/);
   assert.match(instructions, /Who wrote first is already settled and is not a reason to answer no/);
   assert.doesNotMatch(instructions, /\bstart(ed)?\b|\bopen(ed)?\b/i);
 });
 
-test('work with a supplier can be outreach, never a milestone: the category is not offered for a signed document, folder or claim', async () => {
+test('work with a supplier or a network contact can be outreach, never a milestone: neither category is offered for a signed document, folder or claim', async () => {
   const offered = (event) => buildGateRequest({ kind: 'outreach', ...event }).questions[0].choices.map((c) => c.value);
-  for (const stage of ['outreach', 'reply', 'meeting']) assert.ok(offered({ source: 'email', stage }).includes('supplier'), stage);
+  for (const stage of ['outreach', 'reply', 'meeting']) for (const category of ['supplier', 'network']) assert.ok(offered({ source: 'email', stage }).includes(category), `${stage}: ${category}`);
   for (const event of [{ source: 'signed', stage: 'qualified' }, { source: 'signed', stage: 'deal' }, { source: 'drive', stage: 'qualified' }, { source: 'claim', stage: 'qualified' }]) {
     assert.deepEqual(offered(event), ['customer', 'investor', 'partner', 'hire', 'not_relevant']);
   }
@@ -279,11 +308,13 @@ test('work with a supplier can be outreach, never a milestone: the category is n
   assert.match(partner({ source: 'email', stage: 'reply' }), /helping .* deliver its projects/);
   assert.match(partner({ source: 'signed', stage: 'qualified' }), /not one it engages or pays/, 'nor does a firm helping on a project qualify');
   assert.match(template('relevance-gate'), /an NDA or contract with them is never a milestone/);
-  const runner = fakeRunner({ gate: () => ({ category: 'supplier', category_probability: 0.95, real_probability: 0.95, reason: 'Terms agreed.' }) });
-  const evaluator = createEvaluator({ runner, prompts });
-  const contract = await evaluator.evaluate({ kind: 'outreach', ref: 'email:c', source: 'email', stage: 'reply', prospect: 'payroll.example' });
-  assert.deepEqual([contract.relevant, contract.category], [true, 'supplier']);
-  await assert.rejects(evaluator.evaluate({ kind: 'outreach', ref: 'signed:nda', source: 'signed', stage: 'qualified', prospect: 'payroll.example' }), /invalid category/, 'a supplier answer never passes a milestone');
+  for (const category of ['supplier', 'network']) {
+    const runner = fakeRunner({ gate: () => ({ category, category_probability: 0.95, real_probability: 0.95, reason: 'By the rule.' }) });
+    const evaluator = createEvaluator({ runner, prompts });
+    const reply = await evaluator.evaluate({ kind: 'outreach', ref: 'email:c', source: 'email', stage: 'reply', prospect: 'payroll.example' });
+    assert.deepEqual([reply.relevant, reply.category], [true, category]);
+    await assert.rejects(evaluator.evaluate({ kind: 'outreach', ref: 'signed:nda', source: 'signed', stage: 'qualified', prospect: 'payroll.example' }), /invalid category/, `a ${category} answer never passes a milestone`);
+  }
 });
 
 test('a transient provider error propagates for a retry next pass', async () => {

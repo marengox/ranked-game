@@ -11,6 +11,10 @@ const QUOTA_REASONS = ['userRateLimitExceeded', 'rateLimitExceeded', 'quotaExcee
 // still read for deal attribution.
 const kinds = ['conversations', 'signed', 'outreach', 'replies'];
 const empty = () => Object.fromEntries(kinds.map((k) => [k, {}]));
+// Conversations are stored with the version of the reader they were read with. Older ones may hold drafts, which cannot
+// be told apart once stored, so a mailbox's change scans read those threads again, REREAD at a time, the newest first.
+// It is an ordinary change scan, not a full read: nothing it finds counts as history (engine/ingestion.js fullReadAt).
+const READER = 2, REREAD = 100;
 const stagedKinds = kinds.map((k) => `'staged:${k}'`).join(',');
 const staged = 'staged:';
 
@@ -22,8 +26,10 @@ class SqlMailbox {
   async writeRows(db, maps, prefix = '') {
     const rows = kinds.flatMap(k => Object.entries(maps?.[k] ?? {}).map(([ref, payload]) =>
       ({ kind: prefix + k, ref, payload, occurred_at: payload.at })));
+    // A thread without a conversation is only worth a row when there is one to take away.
     if (rows.length) await db.query(`INSERT INTO gmail_evidence (owner,kind,ref,occurred_at,payload)
       SELECT $1,r.* FROM jsonb_to_recordset($2) AS r(kind text,ref text,occurred_at timestamptz,payload jsonb)
+      WHERE NOT r.payload ? 'gone' OR EXISTS (SELECT 1 FROM gmail_evidence e WHERE e.owner=$1 AND e.ref=r.ref AND e.kind IN (r.kind,substr(r.kind,${staged.length + 1})))
       ON CONFLICT (owner,kind,ref) DO UPDATE SET occurred_at=excluded.occurred_at,payload=excluded.payload`,
     [this.owner, JSON.stringify(rows)]);
   }
@@ -57,6 +63,7 @@ class SqlMailbox {
           SELECT owner,substr(kind,8),ref,occurred_at,payload FROM gmail_evidence WHERE owner=$1 AND kind IN (${stagedKinds})
           ON CONFLICT (owner,kind,ref) DO UPDATE SET occurred_at=excluded.occurred_at,payload=excluded.payload`, [this.owner]);
         await db.query(`DELETE FROM gmail_evidence WHERE owner=$1 AND kind IN (${stagedKinds})`, [this.owner]);
+        await db.query(`DELETE FROM gmail_evidence WHERE owner=$1 AND kind='conversations' AND payload ? 'gone'`, [this.owner]);
       }
       const metadata = { ...state };
       if (publish) delete metadata.work;
@@ -68,6 +75,15 @@ class SqlMailbox {
     });
     if (publish) delete state.work;
     else if (work) Object.assign(work, empty());
+  }
+  // Threads whose stored conversation an older reader read. Once there are none, that is remembered.
+  async outdated() {
+    const key = 'gmail_reader:' + this.owner;
+    if (await this.store.getState(key) === String(READER)) return [];
+    const { rows } = await this.store.query(`SELECT ref FROM gmail_evidence WHERE owner=$1 AND kind='conversations'
+      AND payload->>'reader' IS DISTINCT FROM $2 ORDER BY occurred_at DESC NULLS LAST, ref LIMIT ${REREAD}`, [this.owner, String(READER)]);
+    if (!rows.length) await this.store.setState(key, String(READER));
+    return rows.map((row) => row.ref);
   }
   async evidence(windows) {
     await this.state(); // Also migrates legacy mailboxes on a read-only attribution pass.
@@ -94,7 +110,7 @@ function mailboxStorage(store, owner) {
 // Rows stored before conversations existed are read as conversations too.
 async function readEvidence(storage, owner, windows) {
   const rows = await storage.evidence(windows);
-  return Object.fromEntries(Object.entries(rows).map(([kind, list]) => [kind, list.map((row) => withConversation(row, owner))]));
+  return Object.fromEntries(Object.entries(rows).map(([kind, list]) => [kind, list.filter((row) => !row.gone).map((row) => withConversation(row, owner))]));
 }
 
 export async function readAttributionMailboxes(store, configured) {
@@ -104,9 +120,11 @@ export async function readAttributionMailboxes(store, configured) {
 }
 
 // Gmail's "changes since cursor" adapter. The cursor is a history id: a full scan lists the messages since `since`,
-// a change scan lists messagesAdded since the cursor (404 means Gmail no longer keeps that history). Items are threads.
+// a change scan lists what changed since the cursor (404 means Gmail no longer keeps that history). Items are threads.
+// A draft that is sent is a new message or the same one with other labels, so both are changes; reading and filing mail
+// is not. outdated(): threads to read again whatever changed.
 // Safe quota reasons arrive as 403s and cool down like a 429.
-export function gmailAdapter(extract) {
+export function gmailAdapter(extract, { outdated = async () => [] } = {}) {
   return {
     name: 'gmail', label: 'Gmail', version: SCHEMA_VERSION, kinds,
     async start(request) {
@@ -122,21 +140,33 @@ export function gmailAdapter(extract) {
         const listed = await request(GMAIL + '/messages?' + params);
         return { ids: (listed.messages || []).map((m) => m.threadId), next: listed.nextPageToken || null };
       }
+      params.set('maxResults', '500'); // label changes come along, one for every message read or filed
       params.set('startHistoryId', cursor);
-      params.set('historyTypes', 'messageAdded');
+      for (const type of ['messageAdded', 'labelAdded', 'labelRemoved']) params.append('historyTypes', type);
       let listed;
       try { listed = await request(GMAIL + '/history?' + params); }
       catch (error) { if (error.status === 404) return null; throw error; }
+      const sent = (h) => [
+        ...(h.messagesAdded || []),
+        ...(h.labelsAdded || []).filter((l) => l.labelIds?.includes('SENT')),
+        ...(h.labelsRemoved || []).filter((l) => l.labelIds?.includes('DRAFT')),
+      ];
       return {
-        ids: (listed.history || []).flatMap((h) => (h.messagesAdded || []).map((m) => m.message?.threadId)),
+        ids: [...(listed.history || []).flatMap((h) => sent(h).map((m) => m.message?.threadId)), ...(page ? [] : await outdated())],
         next: listed.nextPageToken || null,
         ...(listed.historyId ? { cursor: String(listed.historyId) } : {}),
       };
     },
+    // What the thread says now replaces what was stored: with no conversation left in it (its only message from the owner
+    // was a draft, or the thread is deleted), the stored one goes.
     async read(request, id) {
+      const gone = [{ ref: id, at: null, gone: true }];
+      let found;
       // A thread deleted between list and get is not an unconsumed event.
-      try { return extract(await request(GMAIL + '/threads/' + encodeURIComponent(id) + '?format=full')); }
-      catch (error) { if (error.status === 404) return null; throw error; }
+      try { found = extract(await request(GMAIL + '/threads/' + encodeURIComponent(id) + '?format=full')); }
+      catch (error) { if (error.status === 404) return { conversations: gone }; throw error; }
+      const conversations = (found.conversations ?? []).map((row) => ({ ...row, reader: READER }));
+      return { ...found, conversations: conversations.length ? conversations : gone };
     },
     transient: (error) => transientStatus(error) || QUOTA_REASONS.includes(error.reason),
   };
@@ -147,7 +177,7 @@ export class MailboxCache {
   constructor({ store, owner, get, extract, since, now = Date.now, random = Math.random, log = () => {}, maxCalls = 500 }) {
     Object.assign(this, { store, owner });
     this.storage = mailboxStorage(store, owner);
-    this.feed = createIngestion({ store, owner, adapter: gmailAdapter(extract), request: get, storage: this.storage, since, now, random, log, maxCalls });
+    this.feed = createIngestion({ store, owner, adapter: gmailAdapter(extract, { outdated: () => this.storage.outdated?.() ?? [] }), request: get, storage: this.storage, since, now, random, log, maxCalls });
   }
   read() { return this.feed.state(); }
   status() { return this.feed.status(); }

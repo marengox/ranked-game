@@ -235,3 +235,59 @@ test('calendar handler awards only attended Meet calls and non-Meet meetings, re
   assert.deepEqual(scopesFor({ calendar: true }), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE]);
   assert.deepEqual(scopesFor({ calendar: false }), ['openid', 'email', 'profile', GMAIL_SCOPE, CALENDAR_SCOPE]);
 });
+
+// Ada and Ben share a call with Pat. attended: the Google ids Meet saw in it; statuses: each one's answer to the invitation.
+async function jointCall(t, { attended, hangoutLink, statuses = {}, googleIds = true }) {
+  const clock = { at: new Date('2026-12-11T12:45:00Z') };
+  const { store } = await testStore(t, clock.at.toISOString());
+  const present = (id) => ({ signedinUser: { user: `users/${id}` }, earliestStartTime: '2026-12-11T12:00:00Z', latestEndTime: '2026-12-11T12:25:00Z' });
+  const seen = { 'conferenceRecords/c': attended.map(present) };
+  const { google: meet } = fakeMeetGoogle({
+    recordsByCode: { 'aua-xfiq-zyw': [{ name: 'conferenceRecords/c', startTime: '2026-12-11T12:00:00Z', endTime: '2026-12-11T12:25:00Z' }] }, participantsByRecord: seen });
+  const event = meetEvent({ ...(hangoutLink === null ? { hangoutLink: undefined } : {}),
+    attendees: [{ email: ADA, responseStatus: statuses.ada ?? 'accepted' }, { email: BEN, responseStatus: statuses.ben ?? 'accepted' }, { email: PROSPECT, responseStatus: 'accepted' }] });
+  const google = { ...meet, listEvents: async () => ({ items: [event] }) };
+  const players = [{ id: 'ada', email: ADA, googleId: googleIds ? ADA_ID : null }, { id: 'ben', email: BEN, googleId: googleIds ? BEN_ID : null }];
+  const { calendar } = createGoogleHandlers({ store, createSource: () => new OutreachSource({ google, players }), now: () => clock.at });
+  return { clock, calendar, join: (id) => seen['conferenceRecords/c'].push(present(id)),
+    paid: async () => (await store.ledgerRows()).map((r) => [r.player, r.ref.split(':').at(-1), r.points]) };
+}
+
+test('a joint call pays every teammate Meet saw in it, whichever calendar is read first, once', async (t) => {
+  for (const order of [['ada', 'ben'], ['ben', 'ada']]) {
+    const { calendar, paid } = await jointCall(t, { attended: [ADA_ID, BEN_ID, PROSPECT_ID] });
+    for (const player of [...order, ...order]) await calendar({ player });
+    assert.deepEqual(await paid(), [[order[0], 'meeting', 5], [order[1], `meeting@${order[1]}`, 5]]);
+  }
+});
+
+test('a teammate Meet did not see is not paid, until it does', async (t) => {
+  for (const order of [['ada', 'ben'], ['ben', 'ada']]) {
+    const { clock, calendar, join, paid } = await jointCall(t, { attended: [ADA_ID, PROSPECT_ID] });
+    for (const player of order) await calendar({ player });
+    assert.deepEqual(await paid(), [['ada', 'meeting', 5]]);
+    join(BEN_ID); // Meet's records catch up.
+    clock.at = new Date('2026-12-11T13:00:00Z');
+    for (const player of order) await calendar({ player });
+    assert.deepEqual(await paid(), [['ada', 'meeting', 5], ['ben', 'meeting@ben', 5]]);
+  }
+});
+
+test('with a Meet link that cannot tell who attended, only the first teammate is credited', async (t) => {
+  const { calendar, paid } = await jointCall(t, { attended: [ADA_ID, BEN_ID, PROSPECT_ID], googleIds: false });
+  for (const player of ['ada', 'ben']) await calendar({ player });
+  assert.deepEqual(await paid(), [['ada', 'meeting', 5]]);
+});
+
+test('without a Meet link the first teammate is credited, and others when they accepted the invitation', async (t) => {
+  const credited = async (statuses, order) => {
+    const { calendar, paid } = await jointCall(t, { attended: [], hangoutLink: null, statuses });
+    for (const player of order) await calendar({ player });
+    return (await paid()).map((r) => r[0]);
+  };
+  assert.deepEqual(await credited({}, ['ben', 'ada']), ['ben', 'ada']);
+  assert.deepEqual(await credited({ ben: 'needsAction' }, ['ada', 'ben']), ['ada']);
+  assert.deepEqual(await credited({ ben: 'tentative' }, ['ada', 'ben']), ['ada']);
+  assert.deepEqual(await credited({ ada: 'needsAction' }, ['ada', 'ben']), ['ada', 'ben']);
+  assert.deepEqual(await credited({ ben: 'declined' }, ['ben', 'ada']), ['ada']);
+});

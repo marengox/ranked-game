@@ -140,6 +140,24 @@ function Verdict({ v, threshold }) {
   );
 }
 
+// What the judge said before a new message had the conversation judged again, newest first.
+function EarlierVerdicts({ list, threshold }) {
+  if (!list?.length) return null;
+  return (
+    <details>
+      <summary className="small">Judged before, on what had been written by then ({list.length})</summary>
+      <div className="stack-tight">
+        {list.map((v, i) => (
+          <div key={i}>
+            <p className="small"><Badge tone={v.relevant ? 'accent' : 'warn'}>{v.relevant ? 'relevant' : 'not relevant'}</Badge> {v.rationale} <span className="muted">{dt(v.decidedAt)} · {v.gateModel}</span></p>
+            <Odds odds={v.odds} threshold={threshold} />
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function JudgeContext({ jc }) {
   if (!jc) return <p className="muted small">Not recorded: judged before the context was saved.</p>;
   return (
@@ -224,6 +242,7 @@ function Detail({ e, threshold, historyStart, onClose }) {
             <Section title="Why">
               {(!d.verdict || e.why !== d.verdict.rationale) && <p>{e.why ?? d.reason ?? <span className="muted">No reason recorded.</span>}</p>}
               {(d.verdict || e.odds) && <Verdict v={d.verdict ?? { relevant: e.outcome !== 'rejected', rationale: e.why, odds: e.odds }} threshold={threshold} />}
+              <EarlierVerdicts list={d.earlierVerdicts} threshold={threshold} />
               {d.signal && <KV rows={[['Classified as', d.signal.stage ?? 'not yet'], ['Counterparty', d.signal.counterparty], ['Reason', d.signal.reason], ['Model', d.signal.model], ['Error', d.signal.judge_error]]} />}
               {d.pr && <KV rows={[['Size', d.pr.size], ['Judge size', d.pr.judge_size], ['Judge reason', d.pr.reason], ['Summary', d.pr.summary], ['Judge error', d.pr.judge_error], ['Override', d.pr.override_by && `${d.pr.override_by}: ${d.pr.override_reason}`], ['Reverted', d.pr.reverted_at && dt(d.pr.reverted_at)]]} />}
             </Section>

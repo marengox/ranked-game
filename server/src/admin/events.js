@@ -9,6 +9,10 @@
 // points and what the event has earned so far. Like every late correction it lands in the event's week while that week
 // is open, otherwise in the open week (engine/weeks.js ledgerWeek). The verdict row takes the new tier so the game
 // shows it, and event_overrides, judge_feedback and the audit log record who changed what and why.
+//
+// A meeting is one event per teammate who was paid for it, all with the one verdict on it. An override or a dispute is
+// about one teammate's event and leaves that verdict alone; a re-score is about the meeting, so when it no longer counts
+// everyone's event falls to none. An admin can add a teammate who was there but whom Google Meet could not see.
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
@@ -40,7 +44,7 @@ const ledgerSelect = (source) => `
          v.kind AS v_kind, v.ref AS v_ref, v.tier AS v_tier, v.points AS v_points, v.rationale, v.relevant, v.category, v.score_pending,
          v.gate_model, v.score_model, v.decided_at, v.evidence IS NOT NULL AS has_evidence,
          p.title AS pr_title, p.url AS pr_url, p.size AS pr_size, p.reason AS pr_reason, p.summary AS pr_summary, p.reverted_at,
-         o.prospect, o.label AS o_label, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage
+         o.prospect, o.label AS o_label, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage, o.status AS o_status, o.source AS o_source, o.ref AS o_ref
     FROM ${source} l
     LEFT JOIN prs p ON l.kind = 'pr' AND ${prRef} = l.ref
     LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND ${outreachRef} = ${outreachLedgerRef} LIMIT 1) o ON true
@@ -62,6 +66,13 @@ const VERDICT_SELECT = `
          ELSE (
            SELECT 1 FROM ledger l WHERE l.ref = v.ref AND l.kind = CASE WHEN v.kind = 'direct' THEN 'pr' ELSE v.kind END LIMIT 1)
          END) IS NULL`;
+
+// A meeting's ledger event: { base: its ledger ref without the player, ref: its calendar event }, or null.
+function meetingOf(ev, row = {}) {
+  const base = /^(.*:meeting)(@.*)?$/s.exec(ev.ref)?.[1];
+  if (ev.type !== 'l' || ev.kind !== 'outreach' || !base || (row.o_stage && row.o_stage !== 'meeting')) return null;
+  return { base, ref: (row.o_source === 'calendar' ? row.o_ref : null) ?? /#([^#]+):meeting$/.exec(base)?.[1] ?? null };
+}
 
 const evidenceNote = (note) => { try { const e = JSON.parse(note); return e && typeof e === 'object' ? e : {}; } catch { return {}; } };
 const playerName = (id) => PLAYERS.find((p) => p.id === id)?.name ?? id;
@@ -155,12 +166,15 @@ export async function listEvents(db, { player = null, kind = null, week = null, 
 // One event in full, or a 404.
 export async function getEvent(db, id) {
   const ev = parseEventId(id);
-  let event, verdict = null;
+  let event, verdict = null, meeting = null;
   if (ev.type === 'l') {
     const { rows } = await db.query(`${ledgerSelect('ledger')} WHERE ${LEDGER_EVENT} AND l.kind = $2 AND l.ref = $3`, [CORRECTION_KINDS, ev.kind, ev.ref]);
     if (!rows.length) throw new HttpError(404, 'not_found', 'No such event');
     const { corrections, latest, disputes } = await annotations(db, [eventKey('l', ev.kind, ev.ref)], [[ev.kind, ev.ref]]);
     event = ledgerEvent(rows[0], corrections, latest, disputes);
+    meeting = meetingOf(ev, rows[0]);
+    if (meeting) event.stage ??= 'meeting';
+    if (meeting) meeting.counts = !rows[0].o_status || rows[0].o_status === 'counted';
     if (rows[0].v_kind) verdict = (await db.query('SELECT * FROM verdicts WHERE kind = $1 AND ref = $2', [rows[0].v_kind, rows[0].v_ref])).rows[0];
   } else {
     const { rows } = await db.query(`${VERDICT_SELECT} AND v.kind = $1 AND v.ref = $2`, [ev.kind, ev.ref]);
@@ -169,18 +183,59 @@ export async function getEvent(db, id) {
     event = verdictEvent(rows[0], latest, disputes);
     verdict = (await db.query('SELECT * FROM verdicts WHERE kind = $1 AND ref = $2', [ev.kind, ev.ref])).rows[0];
   }
-  return { ...event, _ev: ev, _verdict: verdict };
+  return { ...event, _ev: ev, _verdict: verdict, _meeting: meeting };
 }
 
 const evidenceOf = (v) => {
   const text = JSON.stringify(v?.evidence ?? null);
   return text.length > MAX_EVIDENCE ? { truncated: true, text: text.slice(0, MAX_EVIDENCE) } : v?.evidence ?? null;
 };
+// The verdicts a new judgement replaced, newest first (a conversation judged again, Store.reopenCandidate).
+export async function earlierVerdicts(db, kind, ref) {
+  return (await db.query('SELECT verdict, replaced_at FROM earlier_verdicts WHERE kind = $1 AND ref = $2 ORDER BY id DESC', [kind, ref])).rows.map(({ verdict: v, replaced_at: replacedAt }) => ({
+    relevant: v.relevant, category: v.category, rationale: v.rationale, gateModel: v.gate_model, gateVersion: v.gate_version, gateAnswers: v.gate_answers, decidedAt: v.decided_at, replacedAt }));
+}
+
+// Everyone paid for a meeting, first one first: [{ id, player, playerName, points, basis, addedBy, reason }]. id: their event.
+async function attendeesOf(db, meeting) {
+  const [awards, { rows }] = await Promise.all([new Store(db).meetingAwards(meeting),
+    db.query('SELECT player, basis, added_by, reason FROM meeting_attendees WHERE ref = $1', [meeting.ref ?? meeting.base])]);
+  const known = new Map(rows.map((r) => [r.player, r]));
+  const { corrections } = await annotations(db, awards.map((a) => eventKey('l', 'outreach', a.ref)), awards.map((a) => ['outreach', a.ref]));
+  return awards.map((a) => ({ id: eventId('l', 'outreach', a.ref), player: a.player, playerName: playerName(a.player),
+    points: Math.round((a.points + (corrections.get(eventKey('l', 'outreach', a.ref)) ?? 0)) * 100) / 100,
+    basis: known.get(a.player)?.basis ?? null, addedBy: known.get(a.player)?.added_by ?? null, reason: known.get(a.player)?.reason ?? null }));
+}
+
+// Adds a teammate who was in a counted meeting but whom the calendar and Google Meet do not show (two people on one
+// computer): the points the others got, once per person, recorded with who added them and why. Returns { points }.
+export async function addAttendee(db, id, { player, reason, actor, now = new Date() }) {
+  const why = typeof reason === 'string' ? reason.trim() : '';
+  if (!PLAYERS.some((p) => p.id === player)) throw new ValidationError({ player: 'pick a teammate' });
+  if (!why || why.length > 1000) throw new ValidationError({ reason: 'say why, in at most 1000 characters' });
+  return new Store(db, { now: () => now }).tx(async (s) => {
+    const { _ev: ev, _meeting: meeting, ...event } = await getEvent(s, id);
+    if (!meeting) throw new HttpError(409, 'conflict', 'Only a meeting can have more than one teammate');
+    if (!meeting.counts) throw new HttpError(409, 'conflict', 'This meeting does not count any more');
+    const by = actor?.email ?? 'admin', ref = meeting.ref ?? meeting.base;
+    await s.query(`INSERT INTO meeting_attendees (ref, player, basis, added_by, reason, created_at) VALUES ($1, $2, 'admin', $3, $4, $5)
+      ON CONFLICT (ref, player) DO UPDATE SET basis = 'admin', added_by = $3, reason = $4 WHERE NOT meeting_attendees.credited`, [ref, player, by, why, now]);
+    if (!await s.payAttendee({ ...meeting, at: event.at, player, note: `Added by ${PLAYERS.find((p) => p.email === by)?.name ?? 'an admin'}: was in the meeting` })) {
+      throw new HttpError(409, 'conflict', `${playerName(player)} already has the points for this meeting`);
+    }
+    await s.query('UPDATE meeting_attendees SET credited = true WHERE ref = $1 AND player = $2', [ref, player]);
+    const { rows: [award] } = await s.query("SELECT points::float8 AS points FROM ledger WHERE kind = 'outreach' AND ref = $1", [`${meeting.base}@${player}`]);
+    await audit(s, actor, 'event.attendee', eventKey(ev.type, ev.kind, ev.ref), { player, points: award.points, reason: why });
+    return { points: award.points };
+  });
+}
+
 // The admin's view of one event: the event, the verdict (gate answers, evidence), every ledger row, overrides and disputes.
 export async function eventDetail(db, id) {
-  const { _ev: ev, _verdict: v, ...event } = await getEvent(db, id);
+  const { _ev: ev, _verdict: v, _meeting: meeting, ...event } = await getEvent(db, id);
   const key = eventKey(ev.type, ev.kind, ev.ref);
-  const [ledger, overrides, disputes] = await Promise.all([
+  const [attendees, earlier, ledger, overrides, disputes] = await Promise.all([
+    meeting ? attendeesOf(db, meeting) : null, v ? earlierVerdicts(db, v.kind, v.ref) : [],
     db.query(`SELECT id, week::text AS week, points::float8 AS points, kind, ref, note, event_at, created_at FROM ledger
       WHERE ((kind = $1 OR ($1 = 'attendance' AND kind = 'attendance-refund')) AND ref = $2 AND $3) OR (kind = 'override' AND split_part(ref, '@', 1) = $4) ORDER BY id`, [ev.kind, ev.ref, ev.type === 'l', key]),
     db.query(`SELECT id, source, from_tier, to_tier, from_points::float8 AS from_points, to_points::float8 AS to_points, reason, by_email, created_at
@@ -196,6 +251,9 @@ export async function eventDetail(db, id) {
       gateModel: v.gate_model, gateVersion: v.gate_version, gateAnswers: v.gate_answers, scoreModel: v.score_model, scoreVersion: v.score_version,
       scorePending: v.score_pending, rulesVersion: v.rules_version, decidedAt: v.decided_at, evidence: evidenceOf(v),
     } : null,
+    earlierVerdicts: earlier,
+    // teammates: who can still be added. None once the meeting no longer counts (its prospect was excluded).
+    meeting: attendees && { attendees, teammates: meeting.counts ? PLAYERS.filter((p) => !attendees.some((a) => a.player === p.id)).map((p) => ({ id: p.id, name: p.name })) : [] },
     ledger: ledger.rows, overrides: overrides.rows, disputes: disputes.rows, tiers: IMPACT_TIERS,
   };
 }
@@ -218,7 +276,7 @@ async function applyTierInTx(s, id, { tier, reason, source = 'override', actor, 
   const ev = parseEventId(id);
   const table = ev.type === 'l' ? 'ledger' : 'verdicts';
   await s.query(`SELECT 1 FROM ${table} WHERE kind = $1 AND ref = $2 FOR UPDATE`, [ev.kind, ev.ref]);
-  const { _verdict: v, ...event } = await getEvent(s, id);
+  const { _verdict: v, _meeting: meeting, ...event } = await getEvent(s, id);
   if (event.kind === 'attendance') throw new HttpError(409, 'conflict', 'Attendance is not scored by tier');
   if (!event.player || !PLAYERS.some((p) => p.id === event.player)) throw new HttpError(409, 'conflict', 'This event has no player to score');
   const delta = Math.round((target.points - event.points) * 100) / 100;
@@ -236,7 +294,9 @@ async function applyTierInTx(s, id, { tier, reason, source = 'override', actor, 
         rationale = $10, score_pending = false, decided_at = $11 WHERE kind = $1 AND ref = $2`,
       [v.kind, v.ref, u.gateModel, u.gateVersion, u.relevant, u.category ?? null, JSON.stringify(u.gateAnswers ?? {}), u.scoreModel ?? null, u.scoreVersion ?? null, u.rationale, now]);
     }
-    await s.query('UPDATE verdicts SET tier = $3, points = $4 WHERE kind = $1 AND ref = $2', [v.kind, v.ref, tier, Math.round(target.points)]);
+    // The verdict on a joint meeting is about everyone who was in it, not only about this teammate's event.
+    const shared = !verdictUpdate && meeting && (await s.meetingAwards(meeting)).length > 1;
+    if (!shared) await s.query('UPDATE verdicts SET tier = $3, points = $4 WHERE kind = $1 AND ref = $2', [v.kind, v.ref, tier, Math.round(target.points)]);
   }
   if (ev.type === 'l' && ev.kind === 'pr' && source !== 'rescore') {
     await s.query(`UPDATE prs SET override_by = $2, override_reason = $3, override_at = $4 WHERE repo || '#' || number = $1`, [ev.ref, actor?.email ?? 'admin', why, now]);
@@ -254,7 +314,7 @@ async function applyTierInTx(s, id, { tier, reason, source = 'override', actor, 
 
 // Asks the judge again with the stored evidence. evaluate(evidence) -> a verdict (engine/relevance.js createEvaluator).
 export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }) {
-  const { _verdict: v, _ev: ev, ...event } = await getEvent(db, id);
+  const { _verdict: v, _ev: ev, _meeting: meeting, ...event } = await getEvent(db, id);
   if (!v?.evidence) throw new HttpError(409, 'conflict', 'This event has no stored evidence to re-score');
   const fresh = await evaluate(v.evidence);
   if (!fresh || typeof fresh.tier !== 'string') throw new HttpError(502, 'judge_failed', 'The judge gave no verdict');
@@ -268,8 +328,14 @@ export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }
     });
     return { changed: false, delta: 0, from: event.tier, to: event.tier, rationale: fresh.rationale };
   }
-  const result = await applyTier(db, id, {
-    tier: fresh.relevant ? fresh.tier : 'none', reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}`, source: 'rescore', actor, now, verdictUpdate: fresh,
+  const change = { tier: fresh.relevant ? fresh.tier : 'none', reason: `Re-scored: ${String(fresh.rationale ?? '').slice(0, 900)}`, source: 'rescore', actor, now };
+  const result = await new Store(db, { now: () => now }).tx(async (s) => {
+    const own = await applyTierInTx(s, id, { ...change, verdictUpdate: fresh });
+    // A meeting that does not count counts for nobody who was in it.
+    for (const other of meeting ? await attendeesOf(s, meeting) : []) {
+      if (other.id !== id && (await getEvent(s, other.id)).points !== 0) await applyTierInTx(s, other.id, change);
+    }
+    return own;
   });
   return { ...result, to: fresh.relevant ? fresh.tier : 'none', rationale: fresh.rationale };
 }
@@ -278,7 +344,7 @@ export async function rescoreEvent(db, id, { evaluate, actor, now = new Date() }
 export async function openDispute(db, id, { user, player, note }) {
   const text = typeof note === 'string' ? note.trim() : '';
   if (!text || text.length > 1000) throw new ValidationError({ note: 'say what is wrong, in at most 1000 characters' });
-  const { _ev: ev, ...event } = await getEvent(db, id);
+  const { _ev: ev, _meeting, ...event } = await getEvent(db, id);
   if (!player || event.player !== player.id) throw new HttpError(403, 'not_yours', 'You can only dispute your own events');
   if (event.kind === 'attendance' && event.dispute?.status === 'accepted') throw new HttpError(409, 'conflict', 'This penalty was already waived');
   if (event.dispute?.status === 'open') throw new HttpError(409, 'conflict', 'This event is already disputed');

@@ -3,6 +3,7 @@
 import { readAttributionMailboxes } from '../connectors/google/mailbox.js';
 import * as events from './event-index.js';
 import { partyLabel } from './parties.js';
+import { firstBehind, sharedAddressOf } from '../connectors/google/relays.js';
 import { qualificationKey } from './counterparty-intake.js';
 import { createHash } from 'node:crypto';
 import { RULES, PLAYERS, outreachOwner } from './rules.js';
@@ -26,6 +27,14 @@ export function directNumber(repo, player, day, week, branch = null, batch = nul
 export const featureNumber = (groupNumber, index) => -parseInt(createHash('sha256').update(`${groupNumber}:${index}`).digest('hex').slice(0, 7), 16) - 1;
 export const playerByEmail = (email) => PLAYERS.find((p) => p.email === String(email ?? '').trim().toLowerCase()) ?? null;
 const EXCLUDED = 'Excluded';
+// In SQL, for an outreach_candidates row c: the judge turned it down, and that is all there is to it. An admin's override
+// or a dispute settles it. A stage with no verdict (with one of our own addresses) was never judged at all.
+const TURNED_DOWN = `(c.settled AND c.state = 'irrelevant' AND c.stage IN ('outreach', 'reply')
+  AND EXISTS (SELECT 1 FROM verdicts v WHERE v.kind = 'outreach' AND v.ref = c.source || ':' || c.ref AND NOT v.relevant)
+  AND NOT EXISTS (SELECT 1 FROM event_overrides e WHERE e.event_kind = 'verdict:outreach' AND e.event_ref = c.source || ':' || c.ref AND e.source <> 'rescore')
+  AND NOT EXISTS (SELECT 1 FROM disputes d WHERE d.event_kind = 'verdict:outreach' AND d.event_ref = c.source || ':' || c.ref))`;
+// The newest message it was turned down on, and never one from before the upgrade (migration 110).
+const AGAIN_AFTER = "GREATEST(c.read_through, (SELECT since FROM scoring_since WHERE rule = 'second_look'))";
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
 
 export class Store {
@@ -305,6 +314,59 @@ export class Store {
     );
     return rows.length ? rows : [{ player: outreachOwner(), points: RULES.outreach[stage], ref: baseRef }];
   }
+  // Joint meetings. A meeting is one calendar event, and every teammate who attended is paid its full points: the first
+  // to be recorded under the meeting's own ledger ref, everyone else under '<ref>@<player>', as a deal with several
+  // players is.
+  //
+  // One meeting's awards, the first one first, one per player. ref: the calendar event; base: a ledger ref of the meeting;
+  // either may be missing. Its ledger refs come in two forms: under its outreach row's key (which before migration 099 was
+  // the party alone and says nothing about the event) and under '<party>#<event>'. Both are looked up, so that a player
+  // paid by hand under either is never paid again.
+  async meetingAwards({ ref = null, base = null }) {
+    const { rows } = await this.query(`SELECT player, (array_agg(points::float8 ORDER BY id))[1] AS points, (array_agg(ref ORDER BY id))[1] AS ref
+      FROM (SELECT l.id, l.player, l.points, l.ref, ${events.outreachLedgerRef} AS base FROM ledger l WHERE l.kind = 'outreach' AND l.points > 0) l
+      WHERE base = $2::text OR base IN (SELECT entry_key || ':meeting' FROM outreach WHERE source = 'calendar' AND stage = 'meeting' AND ref = $1::text)
+        OR right(base, length('#' || $1::text || ':meeting')) = '#' || $1::text || ':meeting'
+      GROUP BY player ORDER BY min(id)`, [ref, base]);
+    return rows;
+  }
+  // Teammates with evidence that they were in a meeting: [{ ref, player, basis, fullReadAt? }]. The first evidence stays.
+  async addAttendees(list) {
+    if (!list.length) return;
+    await this.query(`INSERT INTO meeting_attendees (ref, player, basis, full_read_at, created_at)
+      SELECT e->>'ref', e->>'player', e->>'basis', (e->>'fullReadAt')::timestamptz, $2 FROM jsonb_array_elements($1) AS e
+      ON CONFLICT DO NOTHING`, [JSON.stringify(list), this.now()]);
+  }
+  // Pays every attendee not paid yet whose meeting has been counted, whichever of the two came first. A meeting that
+  // ended before the upgrade to joint meetings (migration 110) pays nobody else by itself, and neither does one the judge
+  // turned down when an admin asked again. Returns how many were paid.
+  async creditAttendees() {
+    const { rows } = await this.query(`SELECT a.ref, a.player, a.full_read_at FROM meeting_attendees a
+      JOIN outreach o ON o.source = 'calendar' AND o.stage = 'meeting' AND o.ref = a.ref AND o.status = 'counted'
+      WHERE NOT a.credited AND o.occurred_at >= COALESCE((SELECT since FROM scoring_since WHERE rule = 'joint_meetings'), '-infinity')
+        AND NOT EXISTS (SELECT 1 FROM verdicts v WHERE v.kind = 'outreach' AND v.ref = 'calendar:' || a.ref AND NOT v.relevant)
+      ORDER BY o.occurred_at, a.ref, a.created_at, a.player`);
+    let paid = 0;
+    for (const { ref, player, full_read_at: fullReadAt } of rows) if (await this.payAttendee({ ref, player, fullReadAt })) paid += 1;
+    return paid;
+  }
+  // Pays one more teammate for a counted meeting the points its first one got, once per player, at the meeting's own time
+  // (in the open week once its week has closed). base, at: for a meeting that has no outreach row, a ledger ref of it and
+  // its time. False when the player has the points already or the meeting does not count (any more).
+  async payAttendee({ ref = null, base = null, at = null, player, fullReadAt = null, note = null }) {
+    return this.tx(async (db) => {
+      // Excluding the prospect takes back what everyone was paid by then: the lock keeps it from missing this one.
+      const { rows: [row] } = await db.query(`SELECT entry_key, status, occurred_at FROM outreach o WHERE stage = 'meeting'
+        AND ((source = 'calendar' AND ref = $1::text) OR ${events.outreachRef} = $2::text) ORDER BY (${events.outreachRef} = $2::text) DESC NULLS LAST LIMIT 1 FOR UPDATE`, [ref, base]);
+      if (row ? row.status !== 'counted' : !base) return false;
+      const own = base ?? `${row.entry_key}:meeting`, eventAt = row?.occurred_at ?? at;
+      const awards = await db.meetingAwards({ ref, base: own });
+      const paid = !awards.some((a) => a.player === player) && await db.award({ player, eventAt, points: awards[0]?.points ?? RULES.outreach.meeting,
+        kind: 'outreach', ref: `${own}@${player}`, note, history: readAsHistory(eventAt, fullReadAt) });
+      if (ref) await db.query('UPDATE meeting_attendees SET credited = true WHERE ref = $1 AND player = $2', [ref, player]);
+      return paid;
+    });
+  }
   // Corrections use the original award, not a stage's old fixed points.
   async outreachPoints(entryKey, stage) {
     const awards = await this.outreachAwards(entryKey, stage);
@@ -337,6 +399,15 @@ export class Store {
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
   }
+  // Whether a person behind a relay already has this stage under the address they share: people there were not told apart
+  // at first, so one of them holds it, whoever wrote first in the conversation it was counted from.
+  async creditedBehindRelay(party, stage) {
+    const shared = sharedAddressOf(party);
+    if (!shared) return false;
+    const { rows } = await this.query(`SELECT c.payload->'conversation' AS conversation FROM outreach o JOIN outreach_candidates c ON c.source = o.source AND c.ref = o.ref
+      WHERE o.stage = $2 AND $1 IN (o.dedup_key, o.entry_key)`, [shared, stage]);
+    return rows.some((row) => row.conversation && firstBehind(row.conversation, shared) === party);
+  }
   // A stage the outreach pipeline settled, under the key it counts once under (candidate.key, see
   // engine/outreach-pipeline.js). A key already counted for the stage adds nothing: the first to reach it keeps it.
   // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
@@ -355,6 +426,7 @@ export class Store {
     const dedupKey = stage === 'qualified' ? qualificationKey(prospect) : entryKey;
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
+      if (await db.creditedBehindRelay(party, stage)) return false;
       const { rows } = await db.query(
         `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $2, $3, $4, 'counted', $5, $6, $7, $8, $9)
          ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, dedupKey, prospect, stage, at, source, ref, title, shown]);
@@ -384,16 +456,17 @@ export class Store {
   // its player's (so a teammate's copy of a shared thread cannot take it over); a settled candidate never changes.
   // Whether a full read saw it (fullReadAt) is decided by its first sighting: a candidate first seen live stays live
   // when a daily full read offers it again, and history stays history when a live read does.
+  // readThrough: the newest message by a person in its conversation, kept beside the payload (reopenCandidate).
   async addCandidates(events) {
     const batch = new Map();
     const flush = async () => {
       if (!batch.size) return;
-      await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,entry_key,stage,occurred_at,payload)
-        SELECT e->>'source',e->>'ref',e->>'prospect',COALESCE(e->>'key',e->>'prospect'),e->>'stage',(e->>'at')::timestamptz,e
+      await this.query(`INSERT INTO outreach_candidates (source,ref,prospect,entry_key,stage,occurred_at,payload,read_through)
+        SELECT e->>'source',e->>'ref',e->>'prospect',COALESCE(e->>'key',e->>'prospect'),e->>'stage',(e->>'at')::timestamptz,e - 'readThrough',(e->>'readThrough')::timestamptz
         FROM jsonb_array_elements($1) AS e
         ON CONFLICT (source,ref) DO UPDATE SET payload=CASE WHEN outreach_candidates.payload ? 'fullReadAt'
             THEN jsonb_set(EXCLUDED.payload,'{fullReadAt}',outreach_candidates.payload->'fullReadAt')
-            ELSE EXCLUDED.payload - 'fullReadAt' END,prospect=EXCLUDED.prospect,entry_key=EXCLUDED.entry_key,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at
+            ELSE EXCLUDED.payload - 'fullReadAt' END,prospect=EXCLUDED.prospect,entry_key=EXCLUDED.entry_key,stage=EXCLUDED.stage,occurred_at=EXCLUDED.occurred_at,read_through=EXCLUDED.read_through
         WHERE outreach_candidates.state='pending' AND NOT outreach_candidates.settled
           AND COALESCE(EXCLUDED.payload->>'pending','false') <> 'true'
           AND (outreach_candidates.payload->>'pending'='true'
@@ -412,13 +485,39 @@ export class Store {
     await flush();
   }
   // Which of these (source, ref) already have a candidate, or an award an admin made without one, and who it is about:
-  // [{ source, ref, party, prospect, awarded }]. awarded: there is an award and no candidate.
+  // [{ source, ref, party, prospect, awarded, player, reopened, again_after }]. awarded: there is an award and no candidate.
+  // reopened: it is waiting to be judged again. again_after: the judge turned it down, and a message by a person later
+  // than this has it judged again (reopenCandidate); null when nothing does.
   async candidateParties(refs) {
     return (await this.query(`WITH asked AS (SELECT DISTINCT source, ref FROM jsonb_to_recordset($1::jsonb) AS e(source text, ref text)),
-      stored AS (SELECT c.source, c.ref, c.prospect, lower(c.payload->>'party') AS party, false AS awarded FROM outreach_candidates c JOIN asked USING (source, ref))
+      stored AS (SELECT c.source, c.ref, c.prospect, lower(c.payload->>'party') AS party, false AS awarded, c.payload->>'player' AS player,
+        c.reopened_at IS NOT NULL AND NOT c.settled AND c.state = 'pending' AS reopened, CASE WHEN ${TURNED_DOWN} THEN ${AGAIN_AFTER} END AS again_after
+        FROM outreach_candidates c JOIN asked USING (source, ref))
       SELECT * FROM stored UNION ALL
-      SELECT o.source, o.ref, o.prospect, lower(o.entry_key), true FROM outreach o JOIN asked USING (source, ref)
+      SELECT o.source, o.ref, o.prospect, lower(o.entry_key), true, NULL, false, NULL FROM outreach o JOIN asked USING (source, ref)
         WHERE NOT EXISTS (SELECT 1 FROM stored s WHERE s.source = o.source AND s.ref = o.ref)`, [JSON.stringify(refs)])).rows;
+  }
+  // Opens a stage the judge turned down for one more judgement, because of a message written since (event.readThrough):
+  // event is the stage with its whole conversation, dated at that message, so it counts from there and never on a day
+  // that has closed. The earlier verdict is kept in earlier_verdicts. False when there is nothing (more) to judge again,
+  // or nothing to earn: the stage is already recorded with that person.
+  async reopenCandidate({ readThrough, ...event }) {
+    const at = this.now(), ref = `${event.source}:${event.ref}`;
+    return this.tx(async (db) => {
+      // An admin's override locks the verdict too, so either it is seen here or it finds the verdict gone.
+      await db.query("SELECT 1 FROM verdicts WHERE kind = 'outreach' AND ref = $1 FOR UPDATE", [ref]);
+      const { rows } = await db.query(`UPDATE outreach_candidates c SET state='pending',settled=false,delayed=false,payload=$3,prospect=$4,entry_key=$5,
+          occurred_at=$6,read_through=$7::timestamptz,reopened_at=$7::timestamptz,updated_at=$8
+        WHERE c.source=$1 AND c.ref=$2 AND ${TURNED_DOWN} AND ${AGAIN_AFTER} < $7::timestamptz
+          AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.stage = c.stage AND $5 IN (o.dedup_key, o.entry_key)) RETURNING 1`,
+      [event.source, event.ref, JSON.stringify(event), event.prospect, event.key, event.at, readThrough, at]);
+      if (!rows.length) return false;
+      await db.query("INSERT INTO earlier_verdicts (kind, ref, verdict, replaced_at) SELECT kind, ref, to_jsonb(v), $2 FROM verdicts v WHERE kind = 'outreach' AND ref = $1", [ref, at]);
+      await db.query("DELETE FROM verdicts WHERE kind = 'outreach' AND ref = $1", [ref]);
+      await db.query('UPDATE outreach_timings SET occurred_at=$3,seen_at=$4,classified_at=NULL,awarded_at=NULL,board_version=NULL,applied_at=NULL WHERE source=$1 AND ref=$2',
+        [event.source, event.ref, event.at, at]);
+      return true;
+    });
   }
   // The accounts whose older stages are held back: [{ channel, owner, before, released }] (migration 109).
   async outreachHolds() { return (await this.query('SELECT channel, owner, before, released FROM outreach_holds')).rows; }
@@ -429,18 +528,19 @@ export class Store {
     [JSON.stringify(events.map(({ source, ref, at: occurred }) => ({ source, ref, at: occurred }))), at]);
   }
   async pendingCandidates() {
-    return (await this.query(`SELECT payload FROM outreach_candidates
-      WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => r.payload);
+    return (await this.query(`SELECT payload, read_through FROM outreach_candidates
+      WHERE state='pending' AND NOT settled ORDER BY occurred_at,source,ref`)).rows.map((r) => ({ ...r.payload, ...(r.read_through ? { readThrough: r.read_through } : {}) }));
   }
   // Each (entry key, stage) with a classified candidate not yet settled.
   async unsettledClassified() {
     return (await this.query(`SELECT DISTINCT entry_key AS key, stage FROM outreach_candidates WHERE NOT settled AND state <> 'pending'`)).rows;
   }
-  async readyCandidate(event, evaluated) {
-    await this.query(`WITH ruled AS (UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5
+  // readThrough: what the judge had read, in case a later message replaced the candidate meanwhile.
+  async readyCandidate(event, evaluated, readThrough = null) {
+    await this.query(`WITH ruled AS (UPDATE outreach_candidates SET state=$3,payload=$4,delayed=false,updated_at=$5,read_through=$6
       WHERE source=$1 AND ref=$2 AND state='pending' RETURNING source,ref)
       UPDATE outreach_timings t SET classified_at=$5 FROM ruled WHERE t.source=ruled.source AND t.ref=ruled.ref`,
-    [event.source,event.ref,evaluated ? 'ready' : 'irrelevant',JSON.stringify(evaluated ?? event),this.now()]);
+    [event.source,event.ref,evaluated ? 'ready' : 'irrelevant',JSON.stringify(evaluated ?? event),this.now(),readThrough]);
   }
   async delayCandidate(event) {
     await this.query(`UPDATE outreach_candidates SET delayed=true,updated_at=$3

@@ -7,6 +7,9 @@ export const outreachVerdictRef = "(o.source || ':' || o.ref)";
 // A correction suffix starts AFTER the stage; entry keys may themselves contain '@'.
 export const outreachLedgerRef = String.raw`regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\1')`;
 
+// Who was paid for an outreach row o: several teammates for a joint meeting, or a deal more than one of them worked on.
+const awardedTo = `SELECT string_agg(DISTINCT l.player, ', ') AS player FROM ledger l WHERE l.kind = 'outreach' AND l.points > 0 AND ${outreachLedgerRef} = ${outreachRef}`;
+
 export async function eventLabels(db) {
   const [prs, outreach, verdicts] = await Promise.all([
     db.query(`SELECT ${prRef} AS ref, title, size FROM prs p`),
@@ -136,7 +139,7 @@ export async function prospectHistory(db, { parties = [], names = {}, before = n
   const { rows } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title, o.source, o.ref, o.label,
       l.player, v.category, v.rationale
     FROM outreach o
-    JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
+    JOIN LATERAL (${awardedTo}) l ON l.player IS NOT NULL
     LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
     WHERE o.status = 'counted' AND o.prospect = ANY($1) AND ($2::timestamptz IS NULL OR o.occurred_at < $2)
       AND ($3 = '' OR o.source IS DISTINCT FROM $4 OR ${conversationRefSql("COALESCE(o.ref, '')")} <> $3)
@@ -163,7 +166,7 @@ export async function prospectHistory(db, { parties = [], names = {}, before = n
     const { rows: labelled } = await db.query(`SELECT o.prospect, o.stage, o.occurred_at AS at, o.title, o.source, o.ref, o.label,
         l.player, v.category, v.rationale
       FROM outreach o
-      JOIN ledger l ON l.kind = 'outreach' AND l.ref = ${outreachRef} AND l.points > 0
+      JOIN LATERAL (${awardedTo}) l ON l.player IS NOT NULL
       LEFT JOIN verdicts v ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
       WHERE o.status = 'counted' AND o.label IS NOT NULL AND ($1::timestamptz IS NULL OR o.occurred_at < $1)
         AND ($2 = '' OR o.source IS DISTINCT FROM $3 OR ${conversationRefSql("COALESCE(o.ref, '')")} <> $2)

@@ -77,6 +77,25 @@ DELETE FROM sync_state WHERE key = 'outreach_synced_at' OR key LIKE 'outreach_sy
 COMMIT;
 ```
 
+## Upgrading to joint meetings and second looks (migration 110)
+
+From migration 110 on:
+
+- **Joint meetings:** every teammate who attended a meeting gets its full points. With a Google Meet link, that means Meet
+  saw them in the call. Without one, the first teammate is credited as before, and the others if they accepted the invitation.
+- **Second looks:** an outreach or reply the judge turned down is judged again when a person writes in the conversation. It
+  then counts from that message. A yes, an admin's override, a disputed verdict, an excluded prospect and a held stage are
+  left as they are. **Admin → Logs** keeps the earlier verdicts.
+
+The upgrade moves no past points. Only meetings that end, and messages that are written, after it count for these two rules;
+`scoring_since` keeps the time. Email conversations also show more people than before, so migration 110 moves the holds of
+migration 109 up to each mailbox's last pass before the upgrade. What that adds is listed and released as described above.
+
+To credit a teammate for an earlier meeting, or for one Google Meet couldn't see them in (two people on one computer), open
+the meeting in **Admin → Events** and use **Add a teammate who was there**. Nobody can be paid twice for one meeting,
+including those credited by hand in the ledger under `<party>:meeting@<player>` or `<party>#<event id>:meeting@<player>`.
+The points land in the open week if the meeting's own week has closed.
+
 ## Roll back
 
 Stop the new app first (`docker compose stop app`). If the database remains compatible and no migration changed

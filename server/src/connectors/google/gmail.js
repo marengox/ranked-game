@@ -1,8 +1,12 @@
 // Gmail's wire format, read in one place: headers, address lists, MIME bodies, quoted history and automated mail.
 // A thread becomes a conversation (engine/conversation.js) for the engine and the models, which never see Gmail's shape.
 import { isOwnAddress } from '../../engine/counterparty-intake.js';
+import { behindRelays } from './relays.js';
 
-export const AUTOMATED_SENDER = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|notifications?|bounce[s]?|auto-?reply|alerts?|support|billing|invoices?|receipts?|auto-?confirm|calendar-notification|gemini-notes)\b|note-?taker\b/i;
+// Addresses nobody writes from, wherever the word is in them (hello+noreply@, messages-noreply@).
+const MACHINE_SENDER = /^(mailer-daemon|postmaster|notifications?|bounces?|auto-?reply|auto-?confirm|calendar-notification|gemini-notes)\b|note-?taker\b|(^|[-_.+])(no|do[-_.]?not)[-_.]?reply(?![a-z])/i;
+// Desks a company shares: a machine or a person can be writing.
+const SHARED_DESK = /^(alerts?|support|billing|invoices?|receipts?)\b/i;
 
 // E-signature services and signing platforms. Only their "it's signed" notices count, never
 // requests, reminders, "viewed" notices or marketing.
@@ -22,12 +26,15 @@ export const isSignPlatform = (addr) => SIGN_SENDERS.some((d) => addr.endsWith(`
 
 export const isBankAlertSender = (addr) => BANK_ALERT_DOMAINS.some((d) => addr.endsWith(`@${d}`) || addr.endsWith(`.${d}`));
 
-// A machine, not a person: booking and calendar tools, signing platforms, bank alerts, no-reply and support desks.
-export const isAutomatedAddress = (addr) => AUTOMATED_SENDER.test(addr.split('@')[0])
+// A machine, not a person: booking and calendar tools, signing platforms, bank alerts and no-reply addresses. In mail a
+// shared desk (support@, billing@) is not one: the address alone doesn't hide the person who answers there.
+export const isMachineAddress = (addr) => MACHINE_SENDER.test(addr.split('@')[0])
   || addr.endsWith('calendar.google.com')
   || addr.endsWith('.luma-mail.com') || addr === 'luma-mail.com'
   || isSignPlatform(addr)
   || isBankAlertSender(addr);
+// On a calendar invite a shared desk is not a person who came to the meeting.
+export const isAutomatedAddress = (addr) => isMachineAddress(addr) || SHARED_DESK.test(addr.split('@')[0]);
 
 export const addressOf = (headerValue) => {
   const match = /<([^>]+)>/.exec(headerValue ?? '');
@@ -46,13 +53,16 @@ export function mailboxesOf(header) {
 
 const header = (message, name) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
 
-// Mailing lists, bulk mail, auto-replies and Google Calendar appointment-scheduling notices (which Google sends From
-// the calendar owner's own address without Auto-Submitted/Precedence headers).
+// Bulk mail, auto-replies and Google Calendar appointment-scheduling notices (which Google sends From the calendar
+// owner's own address without Auto-Submitted/Precedence headers).
 export const isCalendarBookingNotice = (subject, text) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(subject ?? '').trim())
   && /(Powered by Google Calendar appointment scheduling|Join with Google Meet|meet\.google\.com\/|Test your setup any time before your appointment|Booked by\b)/i.test(String(text ?? ''));
+// Mail through a list or group. People write there too, and at a shared desk, so mail from either is only a machine's when
+// it is a newsletter: those carry the one-click unsubscribe that Gmail asks of bulk senders.
+const isListMail = (message) => Boolean(header(message, 'List-Id')) || /^list$/i.test(header(message, 'Precedence'));
 const isAutomatedMail = (message, subject, text) => /^auto-/i.test(header(message, 'Auto-Submitted'))
-  || /^(bulk|auto_reply|list)$/i.test(header(message, 'Precedence'))
-  || Boolean(header(message, 'List-Id'))
+  || /^(bulk|junk|auto_reply)$/i.test(header(message, 'Precedence'))
+  || (Boolean(header(message, 'List-Unsubscribe-Post')) && (isListMail(message) || SHARED_DESK.test(addressOf(header(message, 'From')))))
   || isCalendarBookingNotice(subject, text);
 
 const decode = (data) => Buffer.from(data ?? '', 'base64url').toString('utf8');
@@ -79,52 +89,72 @@ export function ownText(text) {
   return own || clip(stripHtml(String(text ?? '')).replace(/\s+/g, ' ').trim(), 300);
 }
 
-// Mail as the conversation builder reads it: { from, to, cc, subject, at, text, automated } with raw header values.
+// Gmail returns a thread with its drafts, and every edit of a draft is another message. Only mail that went out, or came
+// in, is anyone's words. Mail in the owner's name that Gmail labels but not as sent has not gone out from here either.
+const isUnsent = ({ labelIds: labels = [], ...message }, owner) => labels.includes('DRAFT')
+  || (labels.length > 0 && !labels.includes('SENT') && addressOf(header(message, 'From')) === owner);
+const mailIn = (thread, owner) => (thread.messages ?? []).filter((message) => !isUnsent(message, owner));
+
+// Mail as the conversation builder reads it: { from, to, cc, subject, at, text, automated, sent, list } with raw header
+// values. sent: it left from this mailbox, whatever address it is from. list: it came through a list or group. A group
+// that rewrites From to its own address ("Ana Lee via Founders <founders@...>") names who wrote in X-Original-From.
 const mailOf = (message) => {
   const subject = header(message, 'Subject');
   const text = plainText(message.payload) || message.snippet || '';
   return {
-    from: header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'), subject,
+    from: (isListMail(message) && header(message, 'X-Original-From')) || header(message, 'From'), to: header(message, 'To'), cc: header(message, 'Cc'), subject,
     at: Number(message.internalDate) ? new Date(Number(message.internalDate)).toISOString() : null,
     text,
     automated: isAutomatedMail(message, subject, text),
+    sent: (message.labelIds ?? []).includes('SENT'), list: isListMail(message),
   };
 };
 
 function buildConversation(ref, mails, owner) {
   const participants = new Map();
-  const meet = (address, name) => {
+  // An address outside our domains that the owner sends from is still the owner.
+  const aliases = new Set(mails.filter((mail) => mail.sent).map((mail) => mailboxesOf(mail.from)[0]?.address).filter((address) => address && !isOwnAddress(address)));
+  const meet = (raw, name) => {
+    const address = aliases.has(raw) ? owner : raw;
     if (!participants.has(address)) {
       const us = address === owner || isOwnAddress(address);
-      participants.set(address, { role: us ? 'player' : 'party', identity: address, ...(name ? { name } : {}), ...(isAutomatedAddress(address) ? { automated: true } : {}) });
+      participants.set(address, { role: us ? 'player' : 'party', identity: address, ...(name ? { name } : {}), ...(isMachineAddress(address) ? { automated: true } : {}) });
     } else if (name && !participants.get(address).name) participants.get(address).name = name;
     return address;
   };
   const messages = [];
   for (const mail of mails) {
     const [from] = mailboxesOf(mail.from);
-    const sender = from ? meet(from.address, from.name) : null;
-    const to = [...new Set([...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)].map(({ name, address }) => meet(address, name)))];
+    const recipients = [...mailboxesOf(mail.to), ...mailboxesOf(mail.cc)];
+    // What left from this mailbox is the owner's, also under another of our addresses. Except what one of those sends only
+    // to itself: that is a website form handing in an enquiry (contact@ to contact@), not the owner writing to anyone.
+    const form = from && isOwnAddress(from.address) && recipients.length > 0 && recipients.every(({ address }) => address === from.address);
+    const sender = from ? meet(mail.sent && !form ? owner : from.address, from.name) : null;
+    const to = [...new Set(recipients.map(({ name, address }) => meet(address, name)))];
     if (!sender) continue;
-    const automated = mail.automated || isAutomatedAddress(sender);
+    // List mail in the owner's name that they didn't send themselves is a newsletter.
+    const automated = mail.automated || isMachineAddress(sender) || (mail.list && !mail.sent && sender === owner);
     messages.push({ sender, to, ...(mail.at ? { at: mail.at } : {}), text: ownText(mail.text), ...(automated ? { automated: true } : {}) });
   }
   const title = mails[0]?.subject;
-  return { channel: 'email', ref, ...(title ? { title } : {}), participants: [...participants.values()], messages };
+  return behindRelays({ channel: 'email', ref, ...(title ? { title } : {}), participants: [...participants.values()], messages });
 }
 
-const byTime = (thread) => [...(thread.messages ?? [])].sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+const byTime = (thread, owner) => mailIn(thread, owner).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
 
 // The conversation of a Gmail thread, read from the mailbox of `owner` (a player): the owner and teammates are
-// players, everyone else is a party; messages in time order, each with only its sender's own words.
+// players, everyone else is a party; messages in time order, each with only its sender's own words. Drafts are left out.
 export function conversationOf(thread, owner, { limit = Infinity } = {}) {
-  return buildConversation(thread.id, byTime(thread).slice(0, limit).map(mailOf), String(owner ?? '').toLowerCase());
+  const address = String(owner ?? '').toLowerCase();
+  return buildConversation(thread.id, byTime(thread, address).slice(0, limit).map(mailOf), address);
 }
 
 // Evidence rows stored before conversations carried Gmail-shaped messages ({ from, to, cc, date, subject, text }).
-// They are rebuilt on read, so the engine only ever sees conversations.
+// They are rebuilt on read, so the engine only ever sees conversations, and those stored before relays were known get the
+// people behind them.
 export function withConversation(row, owner) {
-  if (!row || row.conversation || row.participants || !Array.isArray(row.messages)) return row;
+  if (row?.participants) return behindRelays(row);
+  if (!row || row.conversation || !Array.isArray(row.messages)) return row;
   const { messages, ...rest } = row;
   const ref = String(row.ref ?? '').replace(/:outreach$/, '');
   const mails = messages.map((m) => ({ from: m?.from, to: m?.to, cc: m?.cc, subject: m?.subject, at: m?.date ?? null, text: m?.text ?? '', automated: false }));
@@ -174,6 +204,6 @@ export const isSignedNoticeMessage = (message) => {
 // What the mailbox cache keeps of a thread: its conversation, when it is an exchange, and any signed-document notices.
 export function extractThreadEvidence(thread, owner) {
   const conversation = exchangeOf(thread, owner);
-  const signed = (thread.messages ?? []).filter(isSignedNoticeMessage).map(signedNotice);
+  const signed = mailIn(thread, owner).filter(isSignedNoticeMessage).map(signedNotice);
   return { conversations: conversation ? [conversation] : [], signed };
 }
