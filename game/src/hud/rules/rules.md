@@ -80,11 +80,19 @@ When the admins change these points, the change applies to work scored after it;
 
 **Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. There is no limit per company, suppliers included. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
 
+**Only sent mail.** Only mail that was really sent counts. A draft or a scheduled message scores nothing until it goes out.
+
+**People behind a relay or a shared address.** Someone who writes to you through a message relay, such as a founder community's, is their own person, so each one can score. The same goes for a person behind a shared address such as support@.
+
 **Everyone on a thread.** One thread can credit several people. Your opening message is an outreach with each outside person it is addressed to. A reply counts with each outside person who writes in the thread and has a real exchange with you: they answer you, or you answer them. Someone who is only copied in and never writes is not a reply, and neither is an automatic answer.
 
 **Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message in it since then (a follow-up) is the outreach with everyone it is addressed to, and each person's first answer after it is their reply. Still once per party, and each on its own day.
 
-**First to reach it.** Each stage with a party goes to whoever reached it first, by the time of the earliest message, and never moves. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
+**First to reach it.** Outreach and reply with a party go to whoever reached them first, by the time of the earliest message, and never move. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
+
+**Joint meetings.** Every teammate who was in the meeting gets the full meeting points. On Google Meet, that means Meet shows you were in the call. Without a Meet link, the first teammate counts, and others count if they accepted the invitation. If Meet couldn't see you, for example because you shared a computer, an admin can add you.
+
+**A "no" can change.** If a conversation was turned down and someone writes in it again, it is judged again with the full conversation. A yes is never taken back this way, and an admin's decision stands. Meetings and signed documents are judged once.
 
 **Once per counterparty.** A counterparty qualifies once, whether an NDA is signed or a customer folder appears on Google Drive first. Another NDA, notice or folder for the same counterparty adds nothing. A folder counts as qualified, never as a deal. An NDA or contract with a supplier, a contractor or a network contact is neither.
 
