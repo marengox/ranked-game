@@ -23,7 +23,7 @@ import { readCareer } from '../engine/view.js';
 import { historyStart, closeInstant } from '../engine/weeks.js';
 import { conversationStages, stagesOf } from '../engine/outreach-pipeline.js';
 import { conversationRefSql } from '../engine/conversation.js';
-import { CORRECTION_KINDS, eventKey } from './events.js';
+import { CORRECTION_KINDS, earlierVerdicts, eventKey } from './events.js';
 
 const DAY_MS = 86_400_000;
 const MAX_DAYS = 31;
@@ -170,7 +170,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     lpLines(store, to),
     db.query(`SELECT c.source, c.ref, c.prospect, c.entry_key, c.stage, c.occurred_at, c.state, c.settled, c.delayed, c.updated_at,
         c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
-        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
+        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, c.reopened_at, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
         t.seen_at, t.classified_at, t.awarded_at, t.applied_at, o.status AS o_status,
         v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM outreach_candidates c
@@ -207,9 +207,10 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   const out = [];
 
   for (const c of candidates.rows) {
-    const owners = Array.isArray(c.players) && c.players.length ? c.players : [c.player];
     const base = `${c.entry_key}:${c.stage}`;
     const all = byBase.get(`outreach\u0001${base}`) ?? [];
+    // Everyone paid for it has it in their list: a joint meeting's candidate names only the teammate it was first read from.
+    const owners = [...new Set([...(Array.isArray(c.players) && c.players.length ? c.players : [c.player]), ...(c.o_status === 'counted' ? all.map((r) => r.player) : [])])];
     for (const who of owners) {
       const mine = c.o_status === 'counted' ? take('outreach', base, who) : [];
       let outcome;
@@ -228,7 +229,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
           : outcome === 'excluded' ? `${c.prospect} is an excluded prospect.` : outcome === 'waiting' ? (c.state === 'pending' ? 'Waiting for the judge.' : 'Waiting behind an earlier candidate for the same person.')
             : outcome === 'retrying' ? 'The judge could not be reached; retrying.' : c.rationale,
         odds: gateOdds(c.gate_answers), category: c.category,
-        flags: [c.continued === 'true' && 'follow-up on an older conversation', c.full_read_at && 'found by a full read', Number(c.lookups) > 0 && `${c.lookups} memory lookup${Number(c.lookups) === 1 ? '' : 's'}`].filter(Boolean),
+        flags: [c.continued === 'true' && 'follow-up on an older conversation', c.full_read_at && 'found by a full read', c.reopened_at && 'judged again after a new message', Number(c.lookups) > 0 && `${c.lookups} memory lookup${Number(c.lookups) === 1 ? '' : 's'}`].filter(Boolean),
       }));
     }
   }
@@ -346,7 +347,8 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
     const c = (await db.query('SELECT * FROM outreach_candidates WHERE source = $1 AND ref = $2', [source, ref])).rows[0];
     if (!c) throw new HttpError(404, 'not_found', 'No such candidate');
     const base = `${c.entry_key}:${c.stage}`;
-    const [timings, counted, ledger, v, rivals] = await Promise.all([
+    const [earlier, timings, counted, ledger, v, rivals] = await Promise.all([
+      earlierVerdicts(db, 'outreach', `${source}:${ref}`),
       db.query('SELECT * FROM outreach_timings WHERE source = $1 AND ref = $2', [source, ref]),
       db.query('SELECT * FROM outreach WHERE entry_key = $1 AND stage = $2', [c.entry_key, c.stage]),
       ledgerOf(`kind = 'outreach' AND regexp_replace(ref, ':(${STAGES})(@.*)?$', ':\\1') = $1`, [base]),
@@ -357,7 +359,7 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
     return {
       type: 'candidate', key: { source, ref, entryKey: c.entry_key, stage: c.stage, prospect: c.prospect },
       state: { state: c.state, settled: c.settled, delayed: c.delayed, updatedAt: iso(c.updated_at) },
-      timings: timings.rows[0] ?? null, counted: counted.rows, ledger, verdict: v, rivals: rivals.rows, payload, conversation: conversation ?? null,
+      timings: timings.rows[0] ?? null, counted: counted.rows, ledger, verdict: v, earlierVerdicts: earlier.map(({ gateAnswers, ...e }) => ({ ...e, odds: gateOdds(gateAnswers) })), rivals: rivals.rows, payload, conversation: conversation ?? null,
       teammates: ledger.map((r) => lines.teammates.filter((t) => t.player === r.player && t.ref === r.ref)).flat(),
     };
   }
