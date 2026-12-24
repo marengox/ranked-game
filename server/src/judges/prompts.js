@@ -11,7 +11,7 @@ import { DEFAULT_IMPACT_TIERS } from '../engine/rules.js';
 const DIR = new URL('../../prompts/', import.meta.url);
 
 export const PROMPTS = {
-  'relevance-gate': 'Gate for email, meetings, signed documents and deals: is this real work for the company with someone outside it? States the outreach rule. The only call for a pipeline stage: valid ones score the points table. Includes company-context.',
+  'relevance-gate': 'Gate for email, meetings, signed documents and deals: is a teammate dealing with someone outside the company for its benefit? States the outreach rule. The only call for a pipeline stage: valid ones score the points table. Includes company-context.',
   'relevance-gate-work': 'Gate for pull requests and commits: is this real work?',
   'relevance-gate-social': 'Gate for personal LinkedIn and X posts: is this about the company or its field?',
   'impact-scorer': 'Scorer: picks one impact tier for a pull request, commit or social post that passed the gate.',
