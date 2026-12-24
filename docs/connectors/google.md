@@ -16,6 +16,20 @@ The connector only reads: it never sends mail, edits events or writes to Drive.
 
 Turn it on in **Admin > Connectors > Google**.
 
+### Which mail counts
+
+- **Only mail that was sent.** Drafts are left out, however often they are edited. A draft counts from the moment it goes
+  out, on what was sent.
+- **Mail with a person behind it.** No-reply and bounce addresses, auto-replies, bulk mail and newsletters, booking notices,
+  notetakers, signing platforms and bank alerts are machines and never a party. A shared address such as `support@` or
+  `billing@`, and mail through a group or mailing list, can be a person, so the judge decides from what was written. On a
+  calendar invite a shared address is still not an attendee.
+- **Who really wrote it.** Some services pass on people's messages from one address. Each person behind such a relay is
+  their own party, named after the relay (`bookface+ana-lee@ycombinator.com`). Relays are listed in
+  `server/src/connectors/google/relays.js`; Bookface is the only one so far. When a Google Group puts its own address in
+  From, the original sender is used.
+- **From any of the player's addresses.** What leaves a player's mailbox is theirs, also from an alias or a shared address.
+
 ## Choose how Ranked reads Google
 
 ### Per-user OAuth (default)
@@ -75,6 +89,8 @@ numeric Google account id.
 By default every mailbox and calendar is read on the engine's sync interval (every 5 minutes): a reconcile pass
 requests `gmail:<player>` and `calendar:<player>` for each connected player, plus `claims`, `drive` and `attendance`.
 Gmail is read incrementally (the history API from a stored cursor), so a quiet mailbox costs one request.
+After an upgrade that reads mail differently, each pass also reads up to 100 stored threads again until all are up to
+date; a thread that is gone from Gmail, or held only a draft, is dropped. This moves no past points.
 
 A mailbox's first read (and a full read again when Gmail no longer keeps the history since the cursor) lists every
 thread since the start of the history window, and a calendar's first read every meeting since then. What a first read
