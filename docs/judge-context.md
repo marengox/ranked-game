@@ -20,3 +20,19 @@ the judges receive them.
 MCP arguments are a JSON object per tool. String values can use `{{query}}` (the event's key words), `{{party}}`,
 `{{domain}}` (the customer involved), `{{title}}` and `{{kind}}`. With no arguments, the tool's first text parameter
 gets `{{query}}`.
+
+## What counts
+
+Judge context says who people are. What counts is in the prompts (**Admin > Prompts**), stated once each:
+
+- **Email, LinkedIn messages and meetings:** the outreach rule in `relevance-gate`. The judge also files each one under
+  a category: customer, investor, partner, hire, supplier (anyone who helps run the company) or network (other business
+  contacts). The category is shown in the logs and does not change the points. Signed documents and customer folders are
+  never filed as supplier or network.
+- **Pull requests and commits:** `relevance-gate-work`. Work a teammate opens is theirs, whatever AI tools helped.
+
+It helps to list suppliers, advisors and teammates' personal addresses in the brief or a document: the judge treats
+mail with a teammate as internal whatever address they write from, but it has to be able to tell who they are.
+
+A prompt an admin has edited replaces the default, so an upgrade does not change it. After an upgrade that changes the
+rule, compare your version with the new default, or reset it.
