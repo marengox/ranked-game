@@ -77,11 +77,12 @@ test('automated senders are marked: by address, by mailing-list and bulk headers
   assert.deepEqual(messages.map((m) => Boolean(m.automated)), [true, true, true, true]);
 });
 
-test('drafts are nobody\'s words: not in the messages, the participants or the signed notices', () => {
+test('drafts and mail that has not gone out are nobody\'s words: not in the messages, the participants or the signed notices', () => {
   const draft = (message) => ({ ...message, labelIds: ['DRAFT'] });
   const thread = { id: 't4', messages: [
     gmail('a', '2026-11-01T09:00:00Z', { From: 'pat@acme.com', To: owner, Subject: 'Hello' }, 'Hi'),
     draft(gmail('b', '2026-11-01T10:00:00Z', { From: owner, To: 'pat@acme.com, kim@globex.example' }, 'Not yet')),
+    { ...gmail('s', '2026-11-05T09:00:00Z', { From: `Ada <${owner}>`, To: 'kim@globex.example' }, 'Goes out on Thursday'), labelIds: ['SCHEDULED'] },
     draft(gmail('c', '2026-11-01T11:00:00Z', { From: 'dse@docusign.net', To: owner, Subject: 'Completed: Order form' }, 'Signed')),
   ] };
   const conversation = conversationOf(thread, owner);
@@ -105,6 +106,8 @@ test('a person at a shared desk or on a list is a person; no-reply addresses, au
   assert.equal(from('support@acme.com'), false);
   assert.equal(from('no-reply@acme.com'), null, 'nobody is there');
   assert.equal(from('support@acme.com', { 'Auto-Submitted': 'auto-replied' }), true);
+  assert.equal(from('support@acme.com', { 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }), true);
+  assert.equal(from('pat@acme.com', { 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }), false, 'a person whose mail tool adds it');
   assert.equal(from('pat@acme.com', list), false);
   assert.equal(from('news@acme.com', { ...list, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' }), true);
 });

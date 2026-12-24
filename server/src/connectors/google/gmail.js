@@ -57,12 +57,12 @@ const header = (message, name) => message.payload?.headers?.find((h) => h.name.t
 // owner's own address without Auto-Submitted/Precedence headers).
 export const isCalendarBookingNotice = (subject, text) => /^Appointment (booked|canceled|cancelled|updated):/i.test(String(subject ?? '').trim())
   && /(Powered by Google Calendar appointment scheduling|Join with Google Meet|meet\.google\.com\/|Test your setup any time before your appointment|Booked by\b)/i.test(String(text ?? ''));
-// Mail through a list or group. People write there too, so it is only a machine's when it is a newsletter: those carry
-// the one-click unsubscribe that Gmail asks of bulk senders.
+// Mail through a list or group. People write there too, and at a shared desk, so mail from either is only a machine's when
+// it is a newsletter: those carry the one-click unsubscribe that Gmail asks of bulk senders.
 const isListMail = (message) => Boolean(header(message, 'List-Id')) || /^list$/i.test(header(message, 'Precedence'));
 const isAutomatedMail = (message, subject, text) => /^auto-/i.test(header(message, 'Auto-Submitted'))
   || /^(bulk|junk|auto_reply)$/i.test(header(message, 'Precedence'))
-  || (isListMail(message) && Boolean(header(message, 'List-Unsubscribe-Post')))
+  || (Boolean(header(message, 'List-Unsubscribe-Post')) && (isListMail(message) || SHARED_DESK.test(addressOf(header(message, 'From')))))
   || isCalendarBookingNotice(subject, text);
 
 const decode = (data) => Buffer.from(data ?? '', 'base64url').toString('utf8');
@@ -90,9 +90,10 @@ export function ownText(text) {
 }
 
 // Gmail returns a thread with its drafts, and every edit of a draft is another message. Only mail that went out, or came
-// in, is anyone's words.
-const isDraft = (message) => (message.labelIds ?? []).includes('DRAFT');
-const mailIn = (thread) => (thread.messages ?? []).filter((message) => !isDraft(message));
+// in, is anyone's words. Mail in the owner's name that Gmail labels but not as sent has not gone out from here either.
+const isUnsent = ({ labelIds: labels = [], ...message }, owner) => labels.includes('DRAFT')
+  || (labels.length > 0 && !labels.includes('SENT') && addressOf(header(message, 'From')) === owner);
+const mailIn = (thread, owner) => (thread.messages ?? []).filter((message) => !isUnsent(message, owner));
 
 // Mail as the conversation builder reads it: { from, to, cc, subject, at, text, automated, sent, list } with raw header
 // values. sent: it left from this mailbox, whatever address it is from. list: it came through a list or group. A group
@@ -136,12 +137,13 @@ function buildConversation(ref, mails, owner) {
   return behindRelays({ channel: 'email', ref, ...(title ? { title } : {}), participants: [...participants.values()], messages });
 }
 
-const byTime = (thread) => mailIn(thread).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
+const byTime = (thread, owner) => mailIn(thread, owner).sort((a, b) => Number(a.internalDate) - Number(b.internalDate));
 
 // The conversation of a Gmail thread, read from the mailbox of `owner` (a player): the owner and teammates are
 // players, everyone else is a party; messages in time order, each with only its sender's own words. Drafts are left out.
 export function conversationOf(thread, owner, { limit = Infinity } = {}) {
-  return buildConversation(thread.id, byTime(thread).slice(0, limit).map(mailOf), String(owner ?? '').toLowerCase());
+  const address = String(owner ?? '').toLowerCase();
+  return buildConversation(thread.id, byTime(thread, address).slice(0, limit).map(mailOf), address);
 }
 
 // Evidence rows stored before conversations carried Gmail-shaped messages ({ from, to, cc, date, subject, text }).
@@ -199,6 +201,6 @@ export const isSignedNoticeMessage = (message) => {
 // What the mailbox cache keeps of a thread: its conversation, when it is an exchange, and any signed-document notices.
 export function extractThreadEvidence(thread, owner) {
   const conversation = exchangeOf(thread, owner);
-  const signed = mailIn(thread).filter(isSignedNoticeMessage).map(signedNotice);
+  const signed = mailIn(thread, owner).filter(isSignedNoticeMessage).map(signedNotice);
   return { conversations: conversation ? [conversation] : [], signed };
 }
