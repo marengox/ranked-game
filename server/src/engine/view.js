@@ -97,7 +97,9 @@ export function recentEvents(events, labels = { prs: new Map(), outreach: new Ma
     const e = events[i];
     if (e.kind !== 'attendance' && !Number(e.points) && !e.gain) continue;
     const key = e.kind === 'outreach' ? String(e.ref).replace(/:(outreach|reply|meeting|qualified|deal)(?:@.*)?$/, ':$1') : String(e.ref).split('@')[0];
-    const tier = labels.tiers?.get(`${e.kind}:${key}`);
+    // A teammate's own outreach or reply has a verdict of its own, or none (event-index.js awardVerdictRef).
+    const award = String(e.ref).replace(/@(excluded|restored)@.*$/, '');
+    const tier = labels.tiers?.get(`${e.kind}:${e.kind === 'outreach' && /:(outreach|reply)@/.test(award) ? award : key}`);
     if (e.kind === TEAMMATES) { out.push({ at: e.at, kind: e.kind, ref: e.ref, title: TEAMMATES_TITLE, lp: round2(e.gain), ...(e.after ? { after: true } : {}) }); continue; }
     const item = { at: e.at, kind: e.kind, ref: e.ref, ...(tier ? tierFields(tier) : {}) };
     if (e.kind === 'attendance-refund') {
@@ -165,7 +167,9 @@ function workItem(row) {
     return {
       ...tierFields(row.tier), kind: row.kind, ref: row.ref, prospect: row.prospect, stage: row.stage, player: row.player, title: row.outreach_label ?? row.prospect,
       type: { outreach: 'Outreach', reply: 'Reply', meeting: 'Meeting', qualified: 'Qualified', deal: 'Deal' }[row.stage] ?? row.stage,
-      source: row.source, points: row.points, reason: row.outreach_reason, note: row.note, status: row.status, at: row.occurred_at ?? row.event_at ?? null,
+      source: row.source, points: row.points, reason: row.outreach_reason, note: row.note, status: row.status,
+      // The outreach row is the first teammate's: another one's exchange with the person has its own time.
+      at: (/:(outreach|reply)@/.test(row.ref) ? row.event_at : row.occurred_at) ?? row.event_at ?? null,
     };
   }
   return { ...tierFields(row.tier), kind: row.kind, ref: row.ref, player: row.player, title: row.note ?? row.ref, type: row.kind, points: row.points, at: row.event_at ?? null };

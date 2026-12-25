@@ -18,11 +18,14 @@
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { readSettings } from '../core/settings.js';
-import { Store } from '../engine/store.js';
+import { Store, isExchange } from '../engine/store.js';
 import { readCareer } from '../engine/view.js';
 import { historyStart, closeInstant } from '../engine/weeks.js';
 import { conversationStages, stagesOf } from '../engine/outreach-pipeline.js';
-import { conversationRefSql } from '../engine/conversation.js';
+import { conversationRef, conversationRefSql } from '../engine/conversation.js';
+import { isOwnAddress } from '../engine/counterparty-intake.js';
+import { isMachineAddress } from '../connectors/google/gmail.js';
+import { outreachLedgerRef } from '../engine/event-index.js';
 import { CORRECTION_KINDS, earlierVerdicts, eventKey } from './events.js';
 
 const DAY_MS = 86_400_000;
@@ -102,20 +105,36 @@ const lpOf = (lines, rows) => {
 
 const outcomeLabel = {
   scored: 'Scored', rejected: 'Rejected by the judge', duplicate: 'Already counted', excluded: 'Excluded prospect', waiting: 'Waiting',
-  retrying: 'Retrying', held: 'Held back', ignored: 'No stage', lp: 'LP line', correction: 'Correction', none: 'Scored 0',
+  teammate: 'Counted for a teammate', unsent: 'Never sent', retrying: 'Retrying', held: 'Held back', ignored: 'No stage', lp: 'LP line', correction: 'Correction', none: 'Scored 0',
 };
 const entry = (e) => ({ ...e, outcomeLabel: outcomeLabel[e.outcome] ?? e.outcome });
 
+// Who was paid for the outreach or reply with a person: a function of { party, stage } that gives their player ids.
+// Rows from before parties were keyed (migration 099) and people behind a relay are found as Store.exchangeState does.
+async function exchangePlayers(store, events) {
+  const parties = [...new Set(events.map((e) => e.party).filter(Boolean))];
+  const id = (party, stage) => `${party}\u0001${stage}`;
+  const entries = new Map(parties.flatMap((party) => ['outreach', 'reply'].map((stage) => [id(party, stage), new Set([party])])));
+  for (const r of (await store.query("SELECT entry_key, dedup_key, stage FROM outreach WHERE dedup_key = ANY($1) AND entry_key <> dedup_key AND stage IN ('outreach', 'reply')", [parties])).rows) entries.get(id(r.dedup_key, r.stage))?.add(r.entry_key);
+  for (const party of parties) for (const stage of ['outreach', 'reply']) for (const key of await store.creditedBehindRelay(party, stage)) entries.get(id(party, stage)).add(key);
+  const refs = [...entries].flatMap(([key, set]) => [...set].map((entry) => `${entry}:${key.split('\u0001').at(-1)}`));
+  const paid = new Map();
+  for (const r of (await store.query(`SELECT DISTINCT ${outreachLedgerRef} AS ref, l.player FROM ledger l WHERE l.kind = 'outreach' AND ${outreachLedgerRef} = ANY($1)`, [refs])).rows) paid.set(r.ref, [...paid.get(r.ref) ?? [], r.player]);
+  return ({ party, stage }) => [...new Set([...entries.get(id(party, stage)) ?? []].flatMap((entry) => paid.get(`${entry}:${stage}`) ?? []))];
+}
+
 // Outreach and replies held back at an upgrade, oldest first: [{ event, channel, store, conversation, ... }]. event is what
-// Store.recordAutomatic takes, should an admin award it; it is then no longer held. alreadyCounted: the player's team has
-// that stage with that person from elsewhere, so awarding it would add nothing.
+// Store.recordAutomatic takes, should an admin award it; it is then no longer held. alreadyCounted: awarding it would add
+// nothing, because the player has that stage with that person from elsewhere, or a teammate had it first (countedFor).
 async function heldStages(store, conversations) {
   const from = new Map(conversations.map((s) => [{ ...s.conversation, channel: s.channel, owner: s.conversation?.owner ?? s.store, player: s.player }, s]));
   const { held } = await conversationStages(store, [...from.keys()], { excluded: await store.excludedProspects() });
   if (!held.length) return [];
-  const counted = new Set((await store.query('SELECT DISTINCT COALESCE(dedup_key, entry_key) AS key, stage FROM outreach WHERE dedup_key = ANY($1) OR entry_key = ANY($1)', [held.map((h) => h.event.party)])).rows
-    .map((r) => `${r.key}:${r.stage}`));
-  return held.map(({ item, event: { conversation, ...event } }) => ({ ...from.get(item), event: { ...event, key: event.party, alreadyCounted: counted.has(`${event.party}:${event.stage}`) } }))
+  const paid = await exchangePlayers(store, held.map((h) => h.event));
+  return held.map(({ item, event: { conversation, ...event } }) => {
+    const countedFor = paid(event);
+    return { ...from.get(item), event: { ...event, key: event.party, alreadyCounted: countedFor.length > 0, countedFor } };
+  })
     .sort((a, b) => a.event.at.localeCompare(b.event.at));
 }
 const HELD = 'Reached before the last upgrade, and never offered for scoring by the version that read it. Held back until an admin decides.';
@@ -125,8 +144,8 @@ export async function heldOutreach(db) {
 }
 
 // Why a stored conversation gave no stage on or after the history start (stagesOf, as offer() reads it).
-function noStageReason(conversation, player, since) {
-  const found = stagesOf({ ...conversation, player }, { since });
+function noStageReason(conversation, player, { since, newcomersSince }) {
+  const found = stagesOf({ ...conversation, player }, { since, newcomersSince });
   const messages = conversation.messages ?? [];
   const owner = String(conversation.owner ?? '').toLowerCase();
   if (!conversation.participants?.some((p) => p.role === 'party' && !p.automated)) return 'Nobody outside the company is on it (teammates and automated senders are not parties).';
@@ -134,8 +153,24 @@ function noStageReason(conversation, player, since) {
   if (found.length && found.every((e) => e.at < since)) {
     return `Its stages (${found.map((e) => `${e.stage} on ${e.at.slice(0, 10)}`).join(', ')}) are all from before the history start (${since.slice(0, 10)}).`;
   }
-  if (!found.length) return 'No outreach or reply: the player\'s messages are not to an outside person, or the outside person has not answered since.';
+  if (!found.length) return 'No outreach or reply: the player\'s messages are not to an outside person, or only to people already on the conversation who have not answered since.';
   return 'Its stages were found but not offered yet: they show up after the next pass.';
+}
+
+// What became of the mail an email stage was read from. Until migration 110 a draft was read as sent mail; a thread stored
+// since then (reader) holds only what went out, so this is asked only of verdicts from before (oldRule). 'never': the thread is stored, and neither that mail nor any later one
+// from the player to that person is in it. 'gone': the mailbox was read again without drafts and holds no exchange in the
+// thread any more, so it was a draft or a mail deleted since, which can't be told apart. null: it was sent, it was
+// somebody else's message, or nothing stored can tell.
+function unsentMail(c, thread, readers) {
+  if (!isExchange(c.stage) || !c.mail || c.reopened_at) return null;
+  const { sender, at } = c.mail;
+  if (thread) {
+    if (!thread.reader) return null;
+    const sent = thread.messages.filter((m) => m.sender === sender || m.sender === thread.owner);
+    return sent.some((m) => Date.parse(m.at) === Date.parse(at) || (Date.parse(m.at) >= Date.parse(at) && (!m.to || m.to.includes(c.party)))) ? null : 'never';
+  }
+  return readers.has(sender) && !isOwnAddress(c.party) && !isMachineAddress(c.party) ? 'gone' : null;
 }
 
 // Stored conversations: LinkedIn chats (Unipile checkpoints) and Gmail threads, each with its player.
@@ -164,13 +199,17 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   const to = new Date(now), from = new Date(+to - span * DAY_MS);
   const store = new Store(db, { now: () => to });
   const since = historyStart();
-  const [players, ledger, lines, candidates, allCandidateRefs, prs, verdicts, signals, excluded, settings] = await Promise.all([
+  const [players, ledger, lines, candidates, allCandidateRefs, prs, verdicts, signals, excluded, settings, began, readers] = await Promise.all([
     db.query('SELECT id, name, active FROM players ORDER BY position, created_at, id'),
     store.ledgerRows(),
     lpLines(store, to),
     db.query(`SELECT c.source, c.ref, c.prospect, c.entry_key, c.stage, c.occurred_at, c.state, c.settled, c.delayed, c.updated_at,
         c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
-        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, c.reopened_at, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
+        c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, c.reopened_at, c.award_ref,
+        -- The message of ours the stage was read from, when it was one of ours.
+        (SELECT jsonb_build_object('sender', m->>'sender', 'at', m->>'at') FROM jsonb_array_elements(c.payload->'conversation'->'messages') AS m
+          WHERE c.source = 'email' AND (m->>'at')::timestamptz = (c.payload->>'at')::timestamptz AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.payload->'conversation'->'participants') AS p
+            WHERE p->>'identity' = m->>'sender' AND p->>'role' = 'player') LIMIT 1) AS mail, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
         t.seen_at, t.classified_at, t.awarded_at, t.applied_at, o.status AS o_status,
         v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM outreach_candidates c
@@ -191,6 +230,9 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     db.query('SELECT ref, source, occurred_at, sender, subject, stage, counterparty, reason, model, judge_error, judged_at, player FROM signals WHERE occurred_at >= $1 AND occurred_at < $2', [from, to]),
     db.query('SELECT prospect FROM excluded_prospects'),
     readSettings(db),
+    store.scoringSince(),
+    // The mailboxes whose stored threads have all been read without drafts (connectors/google/mailbox.js).
+    db.query("SELECT substr(key, length('gmail_reader:') + 1) AS owner FROM sync_state WHERE key LIKE 'gmail\\_reader:%'"),
   ]);
   const excludedSet = new Set(excluded.rows.map((r) => r.prospect));
   const byBase = new Map();
@@ -199,20 +241,67 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     (byBase.get(key) ?? byBase.set(key, []).get(key)).push(r);
   }
   const covered = new Set();
-  const take = (kind, ref, who = null) => {
-    const rows = (byBase.get(`${kind}\u0001${ref}`) ?? []).filter((r) => !who || r.player === who);
+  const take = (kind, ref, mine = () => true) => {
+    const rows = (byBase.get(`${kind}\u0001${ref}`) ?? []).filter(mine);
     for (const r of rows) covered.add(r.id);
     return rows;
   };
   const out = [];
 
-  for (const c of candidates.rows) {
+  const conversations = await storedConversations(db);
+  const threads = new Map(conversations.filter((s) => s.channel === 'email').map((s) => [`${s.store}\u0001${s.conversation.ref}`, s.conversation]));
+  const cleanReaders = new Set(readers.rows.map((r) => r.owner));
+  const paidFor = await exchangePlayers(store, candidates.rows.filter((c) => isExchange(c.stage)).map((c) => ({ party: c.entry_key, stage: c.stage })));
+  // An outreach or reply is one teammate's own: its award is the candidate's (migration 111) and nobody else's.
+  for (const c of candidates.rows.filter((x) => isExchange(x.stage))) {
+    const base = `${c.entry_key}:${c.stage}`;
+    const award = c.award_ref ?? (c.o_status === 'counted' ? base : null);
+    const mine = award ? take('outreach', baseOf(award), (r) => r.ref === award || r.ref.startsWith(`${award}@restored@`)) : [];
+    const paid = paidFor({ party: c.entry_key, stage: c.stage });
+    const oldRule = Boolean(began.judge_rule && c.decided_at && +new Date(c.decided_at) < Date.parse(began.judge_rule));
+    const unsent = oldRule ? unsentMail(c, threads.get(`${c.mail?.sender}\u0001${conversationRef(c.ref)}`), cleanReaders) : null;
+    let outcome;
+    if (c.state === 'pending') outcome = c.delayed ? 'retrying' : 'waiting';
+    else if (mine.length) outcome = 'scored';
+    else if (c.state === 'ready' && !c.settled) outcome = 'waiting';
+    else if (paid.includes(c.player)) outcome = 'duplicate';
+    else if (unsent === 'never') outcome = 'unsent';
+    else if (c.state === 'irrelevant') outcome = 'rejected';
+    else if (excludedSet.has(c.prospect)) outcome = 'excluded';
+    else outcome = paid.length ? 'teammate' : 'none';
+    const name = c.title || c.party || c.prospect, what = STAGE_LABEL[c.stage];
+    const why = {
+      waiting: c.state === 'pending' ? 'Waiting for the judge.' : 'Waiting behind an earlier candidate for the same person.',
+      retrying: 'The judge could not be reached; retrying.',
+      duplicate: `${what} with ${c.party ?? name} already counted for ${c.player}, from another conversation.`,
+      unsent: 'Read from a draft: no such mail went out in this thread.',
+      excluded: `${c.prospect} is an excluded prospect.`,
+      teammate: `${what} with ${c.party ?? name} already counted for ${paid.join(', ')}, and this one could only count for whoever reached them first.`,
+      none: 'It counted, but no points were recorded for it.',
+    }[outcome] ?? c.rationale;
+    for (const who of new Set([c.player, ...mine.map((r) => r.player)])) {
+      const rows = mine.filter((r) => r.player === who);
+      out.push(entry({
+        id: logId('c', c.source, c.ref), type: 'candidate', player: who, at: iso(c.occurred_at), seenAt: iso(c.seen_at),
+        source: c.source, sourceLabel: sourceLabel(c.source), what, stage: c.stage, title: name, party: c.party ?? c.prospect,
+        outcome, points: rows.reduce((s, r) => s + Number(r.points), 0), lp: lpOf(lines, rows), why,
+        odds: gateOdds(c.gate_answers), category: c.category,
+        flags: [c.continued === 'true' && 'follow-up on an older conversation', c.full_read_at && 'found by a full read', c.reopened_at && 'judged again after a new message',
+          Number(c.lookups) > 0 && `${c.lookups} memory lookup${Number(c.lookups) === 1 ? '' : 's'}`,
+          oldRule && outcome === 'rejected' && 'judged before the current rule',
+          unsent === 'gone' && outcome === 'rejected' && 'no longer in the mailbox: a draft or a deleted mail',
+          unsent === 'never' && outcome === 'scored' && 'read from a draft that was never sent'].filter(Boolean),
+      }));
+    }
+  }
+
+  for (const c of candidates.rows.filter((x) => !isExchange(x.stage))) {
     const base = `${c.entry_key}:${c.stage}`;
     const all = byBase.get(`outreach\u0001${base}`) ?? [];
     // Everyone paid for it has it in their list: a joint meeting's candidate names only the teammate it was first read from.
     const owners = [...new Set([...(Array.isArray(c.players) && c.players.length ? c.players : [c.player]), ...(c.o_status === 'counted' ? all.map((r) => r.player) : [])])];
     for (const who of owners) {
-      const mine = c.o_status === 'counted' ? take('outreach', base, who) : [];
+      const mine = c.o_status === 'counted' ? take('outreach', base, (r) => r.player === who) : [];
       let outcome;
       if (c.state === 'pending') outcome = c.delayed ? 'retrying' : 'waiting';
       else if (c.state === 'irrelevant') outcome = 'rejected';
@@ -235,15 +324,14 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   }
 
   const candidateRefs = new Set(allCandidateRefs.rows.map((c) => `${c.source}\u0001${c.base_ref}`));
-  const conversations = await storedConversations(db);
   const heldIn = new Set();
   for (const { event: e, channel, store: account, conversation: c } of await heldStages(store, conversations)) {
     heldIn.add(c);
     if (e.at < iso(from) || e.at >= iso(to)) continue;
     out.push(entry({
       id: logId('h', channel, account, String(c.ref), e.ref), type: 'held', player: e.player, at: e.at, source: channel, sourceLabel: sourceLabel(channel),
-      what: STAGE_LABEL[e.stage], stage: e.stage, title: c.title || e.label || e.party, party: e.label ?? e.party, outcome: e.alreadyCounted ? 'duplicate' : 'held', points: 0, lp: null,
-      why: e.alreadyCounted ? `Held back at the last upgrade, and ${STAGE_LABEL[e.stage].toLowerCase()} with them already counted from another conversation.` : HELD,
+      what: STAGE_LABEL[e.stage], stage: e.stage, title: c.title || e.label || e.party, party: e.label ?? e.party, outcome: e.countedFor.includes(e.player) ? 'duplicate' : e.alreadyCounted ? 'teammate' : 'held', points: 0, lp: null,
+      why: e.alreadyCounted ? `Held back at the last upgrade, and ${STAGE_LABEL[e.stage].toLowerCase()} with them already counted for ${e.countedFor.join(', ')} from another conversation.` : HELD,
     }));
   }
   for (const s of conversations) {
@@ -254,7 +342,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     out.push(entry({
       id: logId('r', s.channel, s.store, String(c.ref)), type: 'read', player: s.player, at, source: s.channel, sourceLabel: sourceLabel(s.channel),
       what: s.channel === 'email' ? 'Email thread' : 'LinkedIn chat', title: c.title || others.join(', ') || String(c.ref), party: others.join(', ') || null,
-      outcome: 'ignored', points: 0, lp: null, why: noStageReason(c, s.player, since), messages: c.messages?.length ?? 0,
+      outcome: 'ignored', points: 0, lp: null, why: noStageReason(c, s.player, { since, newcomersSince: began.thread_newcomers }), messages: c.messages?.length ?? 0,
     }));
   }
 
@@ -347,7 +435,7 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
     const c = (await db.query('SELECT * FROM outreach_candidates WHERE source = $1 AND ref = $2', [source, ref])).rows[0];
     if (!c) throw new HttpError(404, 'not_found', 'No such candidate');
     const base = `${c.entry_key}:${c.stage}`;
-    const [earlier, timings, counted, ledger, v, rivals] = await Promise.all([
+    const [earlier, timings, counted, awards, v, rivals] = await Promise.all([
       earlierVerdicts(db, 'outreach', `${source}:${ref}`),
       db.query('SELECT * FROM outreach_timings WHERE source = $1 AND ref = $2', [source, ref]),
       db.query('SELECT * FROM outreach WHERE entry_key = $1 AND stage = $2', [c.entry_key, c.stage]),
@@ -356,6 +444,9 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
       db.query('SELECT source, ref, state, settled, occurred_at, payload->>\'player\' AS player FROM outreach_candidates WHERE entry_key = $1 AND stage = $2 ORDER BY occurred_at', [c.entry_key, c.stage]),
     ]);
     const { conversation, ...payload } = c.payload ?? {};
+    // Another teammate's outreach or reply with the same person has its own entry.
+    const award = c.award_ref ?? (counted.rows.some((o) => o.source === source && o.ref === ref) ? base : null);
+    const ledger = isExchange(c.stage) ? awards.filter((r) => award && (r.ref === award || r.ref.startsWith(`${award}@restored@`))) : awards;
     return {
       type: 'candidate', key: { source, ref, entryKey: c.entry_key, stage: c.stage, prospect: c.prospect },
       state: { state: c.state, settled: c.settled, delayed: c.delayed, updatedAt: iso(c.updated_at) },
@@ -367,9 +458,9 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
     const [channel, owner, ref] = key;
     const conv = (await storedConversations(db)).find((s) => s.channel === channel && String(s.store) === owner && String(s.conversation?.ref) === ref);
     if (!conv) throw new HttpError(404, 'not_found', 'No such conversation');
-    const since = historyStart();
-    return { type: 'read', channel, player: conv.player, historyStart: since, reason: noStageReason(conv.conversation, conv.player, since),
-      stages: stagesOf({ ...conv.conversation, player: conv.player }, { since }).map(({ conversation, ...s }) => s), conversation: conv.conversation };
+    const since = historyStart(), newcomersSince = (await store.scoringSince()).thread_newcomers;
+    return { type: 'read', channel, player: conv.player, historyStart: since, reason: noStageReason(conv.conversation, conv.player, { since, newcomersSince }),
+      stages: stagesOf({ ...conv.conversation, player: conv.player }, { since, newcomersSince }).map(({ conversation, ...s }) => s), conversation: conv.conversation };
   }
   if (type === 'h') {
     const [channel, account, ref, stageRef] = key;

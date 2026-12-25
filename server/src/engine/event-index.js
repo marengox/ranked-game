@@ -7,14 +7,25 @@ export const outreachVerdictRef = "(o.source || ':' || o.ref)";
 // A correction suffix starts AFTER the stage; entry keys may themselves contain '@'.
 export const outreachLedgerRef = String.raw`regexp_replace(l.ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\1')`;
 
-// Who was paid for an outreach row o: several teammates for a joint meeting, or a deal more than one of them worked on.
+// A ledger row without what a correction added behind its award.
+const awardOf = "regexp_replace(l.ref, '@(excluded|restored)@.*$', '')";
+// The verdict behind an outreach ledger row l with its outreach row o. A teammate's own outreach or reply
+// ('<party>:<stage>@<player>') has the verdict on their own conversation (outreach_candidates.award_ref, migration 111),
+// and none when an admin gave it without one: the outreach row's is about the first teammate's conversation.
+export const awardVerdictRef = `COALESCE((SELECT c.source || ':' || c.ref FROM outreach_candidates c WHERE c.award_ref = ${awardOf} LIMIT 1),
+  CASE WHEN ${awardOf} ~ ':(outreach|reply)@' AND right(${awardOf}, length(l.player) + 1) = '@' || l.player THEN NULL ELSE ${outreachVerdictRef} END)`;
+
+// Who was paid for an outreach row o: several teammates with one person or in a joint meeting, or a deal more than one
+// of them worked on.
 const awardedTo = `SELECT string_agg(DISTINCT l.player, ', ') AS player FROM ledger l WHERE l.kind = 'outreach' AND l.points > 0 AND ${outreachLedgerRef} = ${outreachRef}`;
 
 export async function eventLabels(db) {
   const [prs, outreach, verdicts] = await Promise.all([
     db.query(`SELECT ${prRef} AS ref, title, size FROM prs p`),
     db.query(`SELECT DISTINCT ${outreachRef} AS ref, COALESCE(o.label, o.prospect) AS title FROM outreach o`),
-    db.query(`SELECT v.tier, CASE WHEN v.kind IN ('pr', 'direct') THEN 'pr:' || v.ref WHEN v.kind = 'social' THEN 'social:' || v.ref ELSE 'outreach:' || ${outreachRef} END AS key FROM verdicts v LEFT JOIN outreach o ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}`),
+    db.query(`SELECT v.tier, CASE WHEN v.kind IN ('pr', 'direct') THEN 'pr:' || v.ref WHEN v.kind = 'social' THEN 'social:' || v.ref ELSE 'outreach:' || COALESCE(c.award_ref, ${outreachRef}) END AS key FROM verdicts v
+      LEFT JOIN outreach o ON v.kind = 'outreach' AND v.ref = ${outreachVerdictRef}
+      LEFT JOIN outreach_candidates c ON v.kind = 'outreach' AND c.award_ref IS NOT NULL AND v.ref = c.source || ':' || c.ref`),
   ]);
   return { prs: new Map(prs.rows.map((r) => [r.ref, r])), outreach: new Map(outreach.rows.map((r) => [r.ref, r.title])), tiers: new Map(verdicts.rows.map((r) => [r.key, r.tier])) };
 }
@@ -193,7 +204,7 @@ export async function weekItems(db, week, options = {}) {
                                             WHEN l.kind = 'override' THEN split_part(l.ref, '@', 1) END
      LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind IN ('outreach', 'outreach-reversal')
          AND ${outreachRef} = ${outreachLedgerRef} LIMIT 1) o ON true
-     LEFT JOIN LATERAL (SELECT tier FROM verdicts v WHERE v.ref = COALESCE(${prRef}, ${outreachVerdictRef}, CASE WHEN l.kind = 'social' THEN l.ref END)
+     LEFT JOIN LATERAL (SELECT tier FROM verdicts v WHERE v.ref = COALESCE(${prRef}, CASE WHEN o.stage IS NOT NULL THEN ${awardVerdictRef} END, CASE WHEN l.kind = 'social' THEN l.ref END)
        AND v.kind = ANY(CASE WHEN p.repo IS NOT NULL THEN ARRAY['pr','direct'] WHEN o.stage IS NOT NULL THEN ARRAY['outreach'] ELSE ARRAY['social'] END) LIMIT 2) v ON true
      WHERE l.week = $1 ${player == null ? '' : 'AND l.player = $2'} AND o.reason IS DISTINCT FROM 'Excluded' ORDER BY l.points DESC, l.id`, player == null ? [week] : [week, player]);
   return rows;

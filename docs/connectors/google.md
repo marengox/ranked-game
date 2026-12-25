@@ -4,7 +4,7 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 
 | What | Becomes | Needs |
 | --- | --- | --- |
-| Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) | Gmail read |
+| Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) for each player | Gmail read |
 | A meeting that ended, which the player and an outside person attended (verified via Google Meet when the event has a Meet link; otherwise Calendar RSVP) | an `outreach` event (stage `meeting`) | Calendar read (+ Meet read for Google Meet calls) |
 | A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | `qualified` once per counterparty or `deal` once per signed document, as classified by the judge | Gmail read |
 | A new item in the customers folder | a `qualified` signal, never a deal | Drive metadata read, a folder id |

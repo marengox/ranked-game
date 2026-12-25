@@ -14,11 +14,12 @@ const isoDay = (ms) => new Date(ms).toISOString().slice(0, 10);
 const NOW = Date.now();
 const ADA = 'ada@northwind.example', BEN = 'ben@northwind.example', CLEO = 'cleo@northwind.example';
 
-async function setup(t, seasonStart) {
+async function setup(t, seasonStart, settings = null) {
   const app = await startApp({ env: { RANKED_DEV_LOGIN: '1' } });
   t.after(() => app.close());
   const admin = app.client();
   assert.equal((await admin.post('/api/auth/dev', { email: ADA, name: 'Ada', setup: await issueSetupToken(app.db) })).status, 200);
+  if (settings) assert.equal((await admin.patch('/api/admin/settings', { values: settings })).status, 200);
   const userId = async (email) => (await app.db.query('SELECT id FROM users WHERE email = $1', [email])).rows[0].id;
   for (const [email, name] of [[BEN, 'Ben'], [CLEO, 'Cleo']]) {
     assert.equal((await admin.post('/api/admin/invites', { email, role: 'member' })).status, 200);
@@ -108,7 +109,9 @@ test('GET /api/v1/standings carries every field the weekly post and the MCP tool
 });
 
 test('GET /api/v1/standings before the season\'s first close: no week, so the weekly post stays silent', async (t) => {
-  const { read } = await setup(t, isoDay(NOW));
+  // The week closes two days from now, so that a season starting today has no closed week on whatever day this runs.
+  const day = new Date(NOW + 2 * DAY).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' }).toLowerCase();
+  const { read } = await setup(t, isoDay(NOW), { 'company.weekClose': { day, time: '17:00' } });
   const r = await read('/api/v1/standings');
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.deepEqual([r.data.week, r.data.weekNumber, r.data.bestWeek, r.data.highlights], [null, 0, null, { biggestPr: null, deals: [] }]);

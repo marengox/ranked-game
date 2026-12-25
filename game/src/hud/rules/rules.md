@@ -78,17 +78,17 @@ The judge only decides whether a conversation counts and which stage it reached.
 
 When the admins change these points, the change applies to work scored after it; points already earned stay as they are.
 
-**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party: a second email or a new thread to the same person adds nothing, but three people at one company are three parties. There is no limit per company, suppliers included. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
+**Once per party.** A party is one person's email address or one LinkedIn profile. Outreach and reply each count once per party for each player: a second email or a new thread to the same person adds nothing for you, but three people at one company are three parties. There is no limit per company, suppliers included. Someone's email address and their LinkedIn profile are two parties. Meetings count per meeting, so follow-up meetings with the same person also count.
 
 **Only sent mail.** Only mail that was really sent counts. A draft or a scheduled message scores nothing until it goes out.
 
 **People behind a relay or a shared address.** Someone who writes to you through a message relay, such as a founder community's, is their own person, so each one can score. The same goes for a person behind a shared address such as support@.
 
-**Everyone on a thread.** One thread can credit several people. Your opening message is an outreach with each outside person it is addressed to. A reply counts with each outside person who writes in the thread and has a real exchange with you: they answer you, or you answer them. Someone who is only copied in and never writes is not a reply, and neither is an automatic answer.
+**Everyone on a thread.** One thread can credit several people. Your opening message is an outreach with each outside person it is addressed to. When you later write to someone outside who wasn't on the thread yet, that is an outreach with them too. People already on it, even only copied in, are not new, and neither is anyone a teammate already wrote to there. A reply counts with each outside person who writes in the thread and has a real exchange with you: they answer you, or you answer them. Someone who is only copied in and never writes is not a reply, and neither is an automatic answer. Being copied in on a teammate's mail earns you nothing.
 
 **Conversations from before the game.** A conversation that started before the game began reading history still counts from then on: your first message in it since then (a follow-up) is the outreach with everyone it is addressed to, and each person's first answer after it is their reply. Still once per party, and each on its own day.
 
-**First to reach it.** Outreach and reply with a party go to whoever reached them first, by the time of the earliest message, and never move. Each stage stands alone: if a teammate already earned the outreach with someone, a reply you earn in your own conversation with them still counts for you.
+**Each player's own exchange.** You earn outreach and reply with a party in your own exchange with them, also when a teammate already has. Each is judged on its own, so a "no" for a teammate takes nothing from you, and points never move from one player to another. One exception: a follow-up on a conversation from before the game, with someone a teammate had already written to there, counts only for whoever reached them first.
 
 **Joint meetings.** Every teammate who was in the meeting gets the full meeting points. On Google Meet, that means Meet shows you were in the call. Without a Meet link, the first teammate counts, and others count if they accepted the invitation. If Meet couldn't see you, for example because you shared a computer, an admin can add you.
 

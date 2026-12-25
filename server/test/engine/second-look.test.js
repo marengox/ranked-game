@@ -93,7 +93,7 @@ test('an admin\'s decision, a dispute, an excluded prospect and a stage recorded
     },
     excluded: ({ store }) => store.addExcluded('acme.example', 'Known', ADMIN.email),
     recorded: async ({ store }) => {
-      for (const stage of ['outreach', 'reply']) await store.recordAutomatic({ prospect: 'acme.example', stage, at: h(8), source: 'email', ref: `other:${stage}`, key: PAT, party: PAT, player: 'ben' });
+      for (const stage of ['outreach', 'reply']) await store.recordAutomatic({ prospect: 'acme.example', stage, at: h(8), source: 'email', ref: `other:${stage}`, key: PAT, party: PAT, player: 'ada' });
     },
   };
   for (const [name, decide] of Object.entries(cases)) {

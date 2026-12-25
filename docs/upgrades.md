@@ -96,6 +96,29 @@ the meeting in **Admin → Events** and use **Add a teammate who was there**. No
 including those credited by hand in the ledger under `<party>:meeting@<player>` or `<party>#<event id>:meeting@<player>`.
 The points land in the open week if the meeting's own week has closed.
 
+## Upgrading to each teammate's own outreach (migration 111)
+
+From migration 111 on:
+
+- **Each teammate's own exchange:** outreach and reply count once per person for each teammate, not once for the team. Each
+  is judged on that teammate's own conversation. Nobody is paid twice for one person and stage.
+- **Someone new on a thread:** when a player writes to an outside person who was on no earlier message of the thread, that
+  message is an outreach with them. People already on it, also only copied in, are not new.
+
+The upgrade moves no past points. Both rules apply only to messages written after it; `scoring_since` keeps the time. An
+older stage a teammate missed because a colleague had it stays as it is, however often its thread is read again, and so does
+an older one released from a hold. A later exchange counts when it reaches the stage in another conversation: a settled
+stage is not opened again by more messages in its own.
+
+The first teammate's award keeps its ledger ref, `<party>:<stage>`; everyone else's is `<party>:<stage>@<player>`. Awards an
+admin added in that form count as paid, before and after the upgrade. The migration links each to that teammate's own
+conversation with the person, if one is stored, so that **Admin → Events** shows its own verdict.
+
+**Admin → Logs** now says **Already counted** only when that same teammate was paid from another conversation, also when the
+judge turned this copy down. **Counted for a teammate** marks an older stage a colleague had first. A stage that was read
+from a draft that never went out says **Never sent**, when the stored thread shows it, and a "no" from before the current
+rule says so.
+
 ## Roll back
 
 Stop the new app first (`docker compose stop app`). If the database remains compatible and no migration changed

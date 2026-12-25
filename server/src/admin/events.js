@@ -10,14 +10,15 @@
 // is open, otherwise in the open week (engine/weeks.js ledgerWeek). The verdict row takes the new tier so the game
 // shows it, and event_overrides, judge_feedback and the audit log record who changed what and why.
 //
-// A meeting is one event per teammate who was paid for it, all with the one verdict on it. An override or a dispute is
-// about one teammate's event and leaves that verdict alone; a re-score is about the meeting, so when it no longer counts
-// everyone's event falls to none. An admin can add a teammate who was there but whom Google Meet could not see.
+// Each teammate's outreach or reply with a person is an event of its own, with the verdict on their own conversation:
+// whatever is done to it leaves a colleague's alone. A meeting is one event per teammate who was paid for it, all with
+// the one verdict on it. An override or a dispute is about one teammate's event and leaves that verdict alone; a re-score
+// is about the meeting, so when it no longer counts everyone's event falls to none. An admin can add a teammate who was there but whom Google Meet could not see.
 import { randomUUID } from 'node:crypto';
 import { HttpError } from '../http/util.js';
 import { ValidationError } from '../core/settings.js';
 import { audit } from '../core/audit.js';
-import { prRef, outreachRef, outreachLedgerRef, outreachVerdictRef } from '../engine/event-index.js';
+import { prRef, outreachRef, outreachLedgerRef, outreachVerdictRef, awardVerdictRef } from '../engine/event-index.js';
 import { Store } from '../engine/store.js';
 import { IMPACT_TIERS, PLAYERS } from '../engine/rules.js';
 import { weekOf } from '../engine/weeks.js';
@@ -44,12 +45,13 @@ const ledgerSelect = (source) => `
          v.kind AS v_kind, v.ref AS v_ref, v.tier AS v_tier, v.points AS v_points, v.rationale, v.relevant, v.category, v.score_pending,
          v.gate_model, v.score_model, v.decided_at, v.evidence IS NOT NULL AS has_evidence,
          p.title AS pr_title, p.url AS pr_url, p.size AS pr_size, p.reason AS pr_reason, p.summary AS pr_summary, p.reverted_at,
-         o.prospect, o.label AS o_label, o.title AS o_title, o.reason AS o_reason, o.stage AS o_stage, o.status AS o_status, o.source AS o_source, o.ref AS o_ref
+         o.prospect, o.label AS o_label, COALESCE(a.title, o.title) AS o_title, o.reason AS o_reason, o.stage AS o_stage, o.status AS o_status, o.source AS o_source, o.ref AS o_ref
     FROM ${source} l
     LEFT JOIN prs p ON l.kind = 'pr' AND ${prRef} = l.ref
     LEFT JOIN LATERAL (SELECT * FROM outreach o WHERE l.kind = 'outreach' AND ${outreachRef} = ${outreachLedgerRef} LIMIT 1) o ON true
+    LEFT JOIN LATERAL (SELECT c.payload->>'title' AS title FROM outreach_candidates c WHERE l.kind = 'outreach' AND c.award_ref = l.ref LIMIT 1) a ON true
     LEFT JOIN LATERAL (SELECT * FROM verdicts v WHERE
-        v.ref = CASE WHEN l.kind = 'outreach' THEN ${outreachVerdictRef} ELSE l.ref END
+        v.ref = CASE WHEN l.kind = 'outreach' THEN ${awardVerdictRef} ELSE l.ref END
         AND v.kind = ANY(CASE WHEN l.kind = 'pr' THEN ARRAY['pr','direct'] ELSE ARRAY[l.kind] END)
       ORDER BY v.decided_at DESC LIMIT 1) v ON true`;
 const LEDGER_EVENT = `l.kind <> ALL($1::text[]) AND l.ref NOT LIKE '%@restored@%'`;
@@ -62,7 +64,8 @@ const VERDICT_SELECT = `
     FROM verdicts v
    WHERE (CASE WHEN v.kind = 'outreach' THEN (
            SELECT 1 FROM outreach o JOIN ledger l ON l.kind = 'outreach' AND ${outreachLedgerRef} = ${outreachRef}
-            WHERE ${outreachVerdictRef} = v.ref LIMIT 1)
+            WHERE ${outreachVerdictRef} = v.ref
+           UNION ALL SELECT 1 FROM outreach_candidates c WHERE c.source = split_part(v.ref, ':', 1) AND c.ref = substr(v.ref, strpos(v.ref, ':') + 1) AND c.award_ref IS NOT NULL LIMIT 1)
          ELSE (
            SELECT 1 FROM ledger l WHERE l.ref = v.ref AND l.kind = CASE WHEN v.kind = 'direct' THEN 'pr' ELSE v.kind END LIMIT 1)
          END) IS NULL`;

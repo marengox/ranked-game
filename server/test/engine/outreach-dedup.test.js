@@ -1,7 +1,6 @@
-// Per-party dedup and first-to-reach credit, through offer() on the real Store: outreach, reply and meeting count once
-// per party (one email address or one LinkedIn profile); qualified once per counterparty; deal once per signed
-// document. Each stage goes to whoever reached it first and is never reassigned; parties scored under the old
-// per-thread keys are not scored again.
+// Per-party dedup through offer() on the real Store: outreach and reply count once per party (one email address or one
+// LinkedIn profile) for each teammate (more in teammate-credit.test.js); qualified once per counterparty; deal once per
+// signed document. Credit is never reassigned; parties scored under the old per-thread keys are not scored again.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PGlite } from '@electric-sql/pglite';
@@ -55,21 +54,22 @@ test('outreach and reply count once per party, follow-up meetings each count, an
   assert.deepEqual(pat, { ref: 't1:outreach', prospect: 'acme.example' });
 });
 
-test('two teammates on one party: the earliest message wins each stage, a later candidate waits, and credit is never reassigned', async (t) => {
+test('two teammates on one party: each earns their own, one waiting for the judge holds nobody else back, and credit is never reassigned', async (t) => {
   const { store, clock } = await fresh(t);
   let blocked = true;
   const judge = scriptedJudge((event) => { if (blocked && event.ref === 'email:early:outreach') throw busy(); return {}; });
   const pipeline = pipelineFor(store, clock, judge);
   // Ada wrote to Pat first and got no answer; Cleo wrote later and Pat answered Cleo.
   const first = await pipeline.offer([opened('early', 'ada', 'pat@acme.example', '2026-11-18T08:00:00Z'), outbound('late', 'cleo', 'pat@acme.example', '2026-11-18T10:00:00Z')]);
-  assert.deepEqual(first, { counted: 1, rejected: 0, waiting: 2, reason: 'usage limit' }, 'Cleo\'s outreach waits behind Ada\'s');
-  assert.deepEqual(await rows(store), [['cleo', 'pat@acme.example:reply']], 'a reply in her own conversation is hers');
+  assert.deepEqual(first, { counted: 2, rejected: 0, waiting: 1, reason: 'usage limit' });
+  const cleo = [['cleo', 'pat@acme.example:outreach'], ['cleo', 'pat@acme.example:reply']];
+  assert.deepEqual(await rows(store), cleo);
   blocked = false;
-  assert.deepEqual(await pipeline.offer([]), { counted: 1, rejected: 1, waiting: 0 });
-  assert.deepEqual(await rows(store), [['ada', 'pat@acme.example:outreach'], ['cleo', 'pat@acme.example:reply']]);
-  // An even earlier message seen after the stage settled changes nothing.
-  assert.deepEqual(await pipeline.offer([outbound('earliest', 'ben', 'pat@acme.example', '2026-11-18T07:00:00Z')]), { counted: 0, rejected: 2, waiting: 0 });
-  assert.deepEqual(await rows(store), [['ada', 'pat@acme.example:outreach'], ['cleo', 'pat@acme.example:reply']]);
+  assert.deepEqual(await pipeline.offer([]), { counted: 1, rejected: 0, waiting: 0 });
+  assert.deepEqual(await rows(store), [['ada', 'pat@acme.example:outreach@ada'], ...cleo]);
+  // An even earlier message of Cleo's, seen after her stages settled, changes nothing.
+  assert.deepEqual(await pipeline.offer([outbound('earliest', 'cleo', 'pat@acme.example', '2026-11-18T07:00:00Z')]), { counted: 0, rejected: 2, waiting: 0 });
+  assert.deepEqual(await rows(store), [['ada', 'pat@acme.example:outreach@ada'], ...cleo]);
 });
 
 test('one signed document counts once however many notices name it; two documents with one counterparty count twice', async (t) => {

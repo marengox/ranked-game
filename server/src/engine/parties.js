@@ -91,7 +91,11 @@ export function partiesOf(event) {
   const role = (party) => (conversation
     ? `${party.started ? 'started the conversation, ' : ''}${party.wrote ? `wrote ${party.wrote} of ${count} messages` : 'only addressed, never wrote'}`
     : `${party.started ? 'organizer, ' : 'invited, '}${party.status ?? 'no response'}`);
-  return [...parties.values()].sort((a, b) => b.wrote - a.wrote).slice(0, MAX_PARTIES).map((party) => ({
+  const listed = [...parties.values()].sort((a, b) => b.wrote - a.wrote).slice(0, MAX_PARTIES);
+  // The person the event is about is always listed, also on a thread many others wrote in (someone new on it).
+  const own = conversation && event.party ? parties.get(partyKey(conversation.channel, event.party)) : null;
+  if (own && !listed.includes(own)) listed[listed.length - 1] = own;
+  return listed.map((party) => ({
     party: party.party,
     people: [...party.people].slice(0, 3).map(([identity, name]) => clip(name ? `${name} <${identity}>` : identity, 120)),
     role: role(party),
