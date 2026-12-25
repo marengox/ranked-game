@@ -1,4 +1,4 @@
-// Outreach and reply credit each outside person on a thread, once per person across threads. The person a thread
+// Outreach and reply credit each outside person on a thread, once per person across threads for each teammate. The person a thread
 // credited when it credited only one keeps the thread's own refs, so what is settled never changes or repeats. Stages an
 // upgrade finds in older threads are held back: held-outreach.test.js.
 import test from 'node:test';
@@ -27,7 +27,10 @@ test('outreach: each outside person the opening message was addressed to, never 
     { from: ME, to: [PAT, 'late@acme.example'], at: h(9) },
   ]);
   item.participants.find((p) => p.identity === 'no-reply@acme.example').automated = true;
-  assert.deepEqual(stages(item), [['outreach', PAT, 't:outreach'], ['outreach', KIM, `t:outreach:${KIM}`], ['outreach', LEE, `t:outreach:${LEE}`]]);
+  const opening = [['outreach', PAT, 't:outreach'], ['outreach', KIM, `t:outreach:${KIM}`], ['outreach', LEE, `t:outreach:${LEE}`]];
+  // Whoever the player adds later is someone new (teammate-credit.test.js).
+  assert.deepEqual(stages(item), [...opening, ['outreach', 'late@acme.example', 't:outreach:late@acme.example']]);
+  assert.deepEqual(stages(item, { since: '2026-11-01T00:00:00.000Z', newcomersSince: h(10) }), opening);
 });
 
 test('reply: each outside person who wrote and had an exchange with the player; people only copied in earn nothing', () => {
@@ -74,8 +77,8 @@ test('several people on one thread each count once, also across threads, and the
   const reordered = { ...group, participants: [...group.participants].reverse(), messages: group.messages.map((m) => ({ ...m, to: [...m.to].reverse() })) };
   assert.deepEqual(await pipeline.offer([reordered]), { counted: 0, rejected: 0, waiting: 0 });
   assert.equal(asked.length, calls);
-  // A new thread to the same people, from a teammate: already counted, for whoever reached them first.
-  await pipeline.offer([conversation('t2', 'ben', [{ from: 'ben@northwind.example', to: [KIM, LEE], at: h(11) }])]);
+  // A new thread to the same people: already counted.
+  await pipeline.offer([conversation('t2', 'ada', [{ from: ME, to: [KIM, LEE], at: h(11) }])]);
   assert.deepEqual(await awards(store), expected);
   // A person who joins later is new; the thread's other rows stay as they are.
   await pipeline.offer([{ ...group, participants: [...group.participants, { role: 'party', identity: 'zoe@acme.example' }], messages: [...group.messages, { sender: 'zoe@acme.example', to: [ME], at: h(11), text: 'Hello' }] }]);

@@ -36,6 +36,8 @@ const TURNED_DOWN = `(c.settled AND c.state = 'irrelevant' AND c.stage IN ('outr
 // The newest message it was turned down on, and never one from before the upgrade (migration 110).
 const AGAIN_AFTER = "GREATEST(c.read_through, (SELECT since FROM scoring_since WHERE rule = 'second_look'))";
 const sizePoints = (size) => RULES.sizes[size] ?? 0;
+// The stages of an exchange with one person, which each teammate can earn for themselves.
+export const isExchange = (stage) => stage === 'outreach' || stage === 'reply';
 
 export class Store {
   constructor(pool, { now = () => new Date(), inTx = false } = {}) { this.pool = pool; this.now = now; this.inTx = inTx; }
@@ -286,7 +288,7 @@ export class Store {
       const stamp = new Date(db.now()).toISOString();
       for (const row of rows) {
         const awards = await db.outreachAwards(row.entry_key, row.stage);
-        for (const a of awards) await db.award({ player: a.player, eventAt: row.occurred_at, points: -a.points, kind: 'outreach-reversal', ref: `${a.ref}@excluded@${stamp}`, note: 'Excluded' });
+        for (const a of awards) await db.award({ player: a.player, eventAt: a.event_at ?? row.occurred_at, points: -a.points, kind: 'outreach-reversal', ref: `${a.ref}@excluded@${stamp}`, note: 'Excluded' });
       }
     });
   }
@@ -298,15 +300,16 @@ export class Store {
       const stamp = new Date(db.now()).toISOString();
       for (const row of rows) {
         const awards = await db.outreachAwards(row.entry_key, row.stage);
-        for (const a of awards) await db.award({ player: a.player, eventAt: row.occurred_at, points: a.points, kind: 'outreach', ref: `${a.ref}@restored@${stamp}` });
+        for (const a of awards) await db.award({ player: a.player, eventAt: a.event_at ?? row.occurred_at, points: a.points, kind: 'outreach', ref: `${a.ref}@restored@${stamp}` });
       }
     });
   }
-  // Every positive ledger award row for one (entry_key, stage) pair (supports multi-player deals).
+  // Every ledger award for one (entry_key, stage) pair, one per player: each teammate's own exchange with a person, a
+  // joint meeting, a deal with several players.
   async outreachAwards(entryKey, stage) {
     const baseRef = `${entryKey}:${stage}`;
     const { rows } = await this.query(
-      `SELECT DISTINCT ON (player) player, points::float8 AS points, ref
+      `SELECT DISTINCT ON (player) player, points::float8 AS points, ref, event_at
        FROM ledger
        WHERE kind = 'outreach' AND regexp_replace(ref, ':(outreach|reply|meeting|qualified|deal)(@.*)?$', ':\\1') = $1
        ORDER BY player, id`,
@@ -399,22 +402,75 @@ export class Store {
     ]);
     return { signals: signals.rows, outreachRows: outreachRows.rows, mailboxes: mailboxes.filter(Boolean) };
   }
-  // Whether a person behind a relay already has this stage under the address they share: people there were not told apart
-  // at first, so one of them holds it, whoever wrote first in the conversation it was counted from.
+  // The outreach rows (entry keys) under which a person behind a relay already has this stage by the address they share:
+  // people there were not told apart at first, so one of them holds it, whoever wrote first in the conversation it was
+  // counted from.
   async creditedBehindRelay(party, stage) {
     const shared = sharedAddressOf(party);
-    if (!shared) return false;
-    const { rows } = await this.query(`SELECT c.payload->'conversation' AS conversation FROM outreach o JOIN outreach_candidates c ON c.source = o.source AND c.ref = o.ref
+    if (!shared) return [];
+    const { rows } = await this.query(`SELECT o.entry_key, c.payload->'conversation' AS conversation FROM outreach o JOIN outreach_candidates c ON c.source = o.source AND c.ref = o.ref
       WHERE o.stage = $2 AND $1 IN (o.dedup_key, o.entry_key)`, [shared, stage]);
-    return rows.some((row) => row.conversation && firstBehind(row.conversation, shared) === party);
+    return rows.filter((row) => row.conversation && firstBehind(row.conversation, shared) === party).map((row) => row.entry_key);
+  }
+  // When each rule that applies from an upgrade on began here (migrations 110 and 111): { rule: ISO time }. A rule without
+  // an entry has always applied.
+  async scoringSince() {
+    return Object.fromEntries((await this.query('SELECT rule, since FROM scoring_since')).rows.map((r) => [r.rule, new Date(r.since).toISOString()]));
+  }
+  // Who has the outreach or reply with a person (key), and whether `player` can still earn it from a message at `at`:
+  // { row, players, own, open }.
+  //   row      the person's outreach row for the stage, locked: the first teammate's. Null when there is none
+  //   players  everyone paid for it, under the row's key or the person's, also by hand; own: this player is one of them
+  //   open     nobody is ever paid twice. Each teammate earns it for themselves, except from a message older than the
+  //            upgrade that brought this (migration 111, 'teammate_credit') or an outreach to someone a colleague had
+  //            already written to on the thread (joined, engine/outreach-pipeline.js): then only the first teammate does.
+  async exchangeState({ key, stage, player, at, party = null, joined = false }) {
+    const { rows } = await this.query(`SELECT entry_key, status, occurred_at FROM outreach WHERE stage = $2 AND (dedup_key = $1 OR entry_key = $1)
+      ORDER BY dedup_key = $1 DESC NULLS LAST FOR UPDATE`, [key, stage]);
+    const entries = [...rows.map((r) => r.entry_key), ...await this.creditedBehindRelay(party, stage)];
+    const awards = (await this.query(`SELECT l.player, min(l.event_at) AS at FROM ledger l WHERE l.kind = 'outreach' AND ${events.outreachLedgerRef} = ANY($1::text[]) GROUP BY l.player`,
+      [[...new Set([key, ...entries])].map((entry) => `${entry}:${stage}`)])).rows;
+    // A row without a ledger award is the outreach owner's, as everywhere (outreachAwards).
+    if (entries.length && !awards.length) awards.push({ player: outreachOwner(), at: rows[0]?.occurred_at ?? 0 });
+    // An admin can also pay a conversation that did not score, through its verdict (admin/events.js).
+    const raised = async () => (await this.query(`SELECT 1 FROM outreach_candidates c
+      JOIN ledger l ON l.kind = 'override' AND split_part(l.ref, '@', 1) = 'verdict:outreach:' || replace(c.source || ':' || c.ref, '@', '%40')
+      WHERE c.entry_key = $1 AND c.stage = $2 AND c.payload->>'player' = $3 HAVING sum(l.points) > 0`, [key, stage, player])).rows.length > 0;
+    const own = awards.some((a) => a.player === player) || await raised();
+    const row = rows[0] ?? null;
+    const since = (await this.scoringSince()).teammate_credit;
+    const before = (time) => Boolean(since) && +new Date(time) < Date.parse(since);
+    const taken = joined ? awards.length > 0 : before(at) && [...awards.map((a) => a.at), ...rows.map((r) => r.occurred_at)].some(before);
+    return { row, players: awards.map((a) => a.player), own, open: !own && !taken && (!row || row.status === 'counted') };
+  }
+  // An outreach or reply a player earned with one person: the first teammate's under the person's own ledger ref, everyone
+  // else's under '<ref>@<player>', at the time of their own message. False when it is not theirs to earn (exchangeState).
+  async recordExchange({ key, prospect, stage, at, source, ref, title, label, party, player, points, joined, history }) {
+    let state = await this.exchangeState({ key, stage, player, at, party, joined });
+    if (!state.open) return false;
+    let awardRef = `${key}:${stage}`;
+    if (!state.row) {
+      const { rows } = await this.query(`INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $1, $2, $3, 'counted', $4, $5, $6, $7, $8)
+        ON CONFLICT DO NOTHING RETURNING entry_key`, [key, prospect, stage, at, source, ref, title, label]);
+      // Another pass recorded it meanwhile: it is known and locked now.
+      if (!rows.length) {
+        state = await this.exchangeState({ key, stage, player, at, party, joined });
+        if (!state.open || !state.row) return false;
+      }
+    }
+    if (state.row) awardRef = `${state.row.entry_key}:${stage}@${player}`;
+    if (!await this.award({ player, eventAt: at, points, kind: 'outreach', ref: awardRef, history })) return false;
+    await this.query('UPDATE outreach_candidates SET award_ref = $3 WHERE source = $1 AND ref = $2', [source, ref, awardRef]);
+    return true;
   }
   // A stage the outreach pipeline settled, under the key it counts once under (candidate.key, see
-  // engine/outreach-pipeline.js). A key already counted for the stage adds nothing: the first to reach it keeps it.
+  // engine/outreach-pipeline.js). Outreach and reply count once per person for each teammate (recordExchange). For the
+  // other stages a key already counted adds nothing: the first to reach it keeps it.
   // The one exception adds and never takes away: a teammate's copy of the same signed notice (one send reaches every
   // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
   // a reminder or a re-send, adds nothing. fullReadAt: the start of the full read that first saw the candidate, if one
   // did; a stage from before it is history and counts on its own day (weeks.js readAsHistory).
-  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null, fullReadAt = null }) {
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null, fullReadAt = null, joined = false }) {
     const history = readAsHistory(at, fullReadAt);
     // A candidate offered before labels were written still carries its conversation, so its label is worked out here.
     const shown = label ?? partyLabel({ source, party, conversation });
@@ -426,7 +482,7 @@ export class Store {
     const dedupKey = stage === 'qualified' ? qualificationKey(prospect) : entryKey;
     return this.tx(async (db) => {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
-      if (await db.creditedBehindRelay(party, stage)) return false;
+      if (isExchange(stage)) return db.recordExchange({ key: entryKey, prospect, stage, at, source, ref, title, label: shown, party, player: recipients[0], points, joined, history });
       const { rows } = await db.query(
         `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $2, $3, $4, 'counted', $5, $6, $7, $8, $9)
          ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, dedupKey, prospect, stage, at, source, ref, title, shown]);
@@ -500,16 +556,16 @@ export class Store {
   // Opens a stage the judge turned down for one more judgement, because of a message written since (event.readThrough):
   // event is the stage with its whole conversation, dated at that message, so it counts from there and never on a day
   // that has closed. The earlier verdict is kept in earlier_verdicts. False when there is nothing (more) to judge again,
-  // or nothing to earn: the stage is already recorded with that person.
+  // or nothing to earn: the player already has the stage with that person, or it is not theirs to earn (exchangeState).
   async reopenCandidate({ readThrough, ...event }) {
     const at = this.now(), ref = `${event.source}:${event.ref}`;
     return this.tx(async (db) => {
       // An admin's override locks the verdict too, so either it is seen here or it finds the verdict gone.
       await db.query("SELECT 1 FROM verdicts WHERE kind = 'outreach' AND ref = $1 FOR UPDATE", [ref]);
+      if (!(await db.exchangeState(event)).open) return false;
       const { rows } = await db.query(`UPDATE outreach_candidates c SET state='pending',settled=false,delayed=false,payload=$3,prospect=$4,entry_key=$5,
           occurred_at=$6,read_through=$7::timestamptz,reopened_at=$7::timestamptz,updated_at=$8
-        WHERE c.source=$1 AND c.ref=$2 AND ${TURNED_DOWN} AND ${AGAIN_AFTER} < $7::timestamptz
-          AND NOT EXISTS (SELECT 1 FROM outreach o WHERE o.stage = c.stage AND $5 IN (o.dedup_key, o.entry_key)) RETURNING 1`,
+        WHERE c.source=$1 AND c.ref=$2 AND ${TURNED_DOWN} AND ${AGAIN_AFTER} < $7::timestamptz RETURNING 1`,
       [event.source, event.ref, JSON.stringify(event), event.prospect, event.key, event.at, readThrough, at]);
       if (!rows.length) return false;
       await db.query("INSERT INTO earlier_verdicts (kind, ref, verdict, replaced_at) SELECT kind, ref, to_jsonb(v), $2 FROM verdicts v WHERE kind = 'outreach' AND ref = $1", [ref, at]);
@@ -547,14 +603,19 @@ export class Store {
       WHERE source=$1 AND ref=$2 AND state='pending'`,[event.source,event.ref,this.now()]);
   }
   // Settles one key's candidates in time order. The first to reach the key is credited; an earlier candidate still
-  // pending holds every later one back, so a slow verdict cannot hand the stage to someone who reached it later.
+  // pending holds every later one back, so a slow verdict cannot hand the stage to someone who reached it later. An
+  // outreach or reply a player earns for themselves (exchangeState) only waits behind that player's own.
   async finalizeCandidates(key, stage) {
     return this.tx(async (db) => {
       const { rows } = await db.query(`SELECT source,ref,state,payload FROM outreach_candidates
         WHERE entry_key=$1 AND stage=$2 AND NOT settled ORDER BY occurred_at,source,ref FOR UPDATE`, [key,stage]);
+      const since = isExchange(stage) ? Date.parse((await db.scoringSince()).teammate_credit ?? '') || -Infinity : Infinity;
+      const pending = new Set();
       let counted=0, settled=0;
       for (const row of rows) {
-        if (row.state === 'pending') break;
+        const { player, at, joined } = row.payload;
+        if (row.state === 'pending') { pending.add(player); continue; }
+        if (Date.parse(at) >= since && !joined ? pending.has(player) : pending.size) continue;
         if (row.state === 'ready' && await db.recordAutomatic(row.payload)) {
           counted++;
           // The award bumped board_version in this transaction: it reaches LP when that version is published.

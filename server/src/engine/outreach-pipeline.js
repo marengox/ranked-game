@@ -15,8 +15,9 @@
 //   { channel: 'email', ref, player, stage: 'deal', document: signed-document id, at, sender, subject, snippet, body }
 //   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
 //
-// Each stage counts once under its key and goes to whoever reached it first, never reassigned: outreach and reply once
-// per party (one email address or one LinkedIn profile, never linked across channels); meeting once per calendar event
+// Each stage counts once under its key and is never reassigned: outreach and reply once per party (one email address or
+// one LinkedIn profile, never linked across channels) for each teammate, who earns them in their own exchange, read from
+// their own account (Store.recordExchange); meeting once per calendar event
 // (so follow-up meetings with the same person count), and every other teammate whose attendance the channel states gets
 // its full points too (Store.creditAttendees); qualified once per counterparty across folders and notices; deal
 // once per signed document with a counterparty.
@@ -67,17 +68,33 @@ function opening(conversation, count) {
   return { ...conversation, participants: conversation.participants.filter((p) => seen.has(p.identity)), messages };
 }
 
+// Another address of someone who wrote, which their mail asks to answer to (a reply-to address, a help desk's ticket), is
+// not another person: it carries the same name, or reads like theirs at the same domain.
+const words = (text) => new Set(String(text ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 1));
+function sameWriter(a, b) {
+  const name = (p) => String(p.name ?? '').trim().toLowerCase();
+  if (name(a) && name(a) === name(b)) return true;
+  const [[local, domain], [other, home]] = [a, b].map((p) => p.identity.split('@'));
+  return Boolean(domain) && domain === home && [...words(local)].some((word) => words(other).has(word));
+}
+
 // The stages a conversation reached, one per person: outreach with each outside person the player's opening message was
 // addressed to (when the player opened it, or was the first to write to anyone outside), and a reply with each outside
 // person who wrote and had an exchange with the player: they wrote after the player did, or the player answered them.
 // Someone who was only copied in and never wrote has no reply. Machines and our own addresses are never credited.
+// Colleagues on a conversation: whom a colleague had already written to on it is not the player's outreach, and an answer
+// to a colleague is not a reply to a player who never wrote to that person.
+// Someone new: when the player writes to an outside person who was on no earlier message, not even copied in, that message
+// is an outreach with them (from newcomersSince on, migration 111). A message to everyone on the conversation adds nobody.
 // A conversation older than the game's history (messages before `since`, the history start) carries on: the player's
 // first message to anyone outside from `since` on is the opening message for whoever has no outreach since, and their
 // first answer after it the reply (a follow-up on an old thread counts, still once per party). These are marked
-// continued: nothing could score them before, so they count on their own day whenever they are found (offer()).
+// continued: nothing could score them before, so they count on their own day whenever they are found (offer()). When a
+// colleague had already written to that person on it, the outreach is also marked joined: only the first teammate earns it
+// (Store.exchangeState).
 // Refs: the person a conversation credited when it credited only one a stage (the first one the opening message was
 // addressed to, the first one to write) keeps the conversation's own ref; everyone else gets their own (personRef).
-export function stagesOf(item, { since = historyStart() } = {}) {
+export function stagesOf(item, { since = historyStart(), newcomersSince = null } = {}) {
   const conversation = core(item);
   const { channel, ref, participants, messages } = conversation;
   const owner = String(item.owner ?? '').toLowerCase();
@@ -87,13 +104,21 @@ export function stagesOf(item, { since = historyStart() } = {}) {
   const addressed = (m) => [...new Set((m.to ?? everyone).filter(outside))];
   const fromOwner = (m) => m.sender === owner && !m.automated;
   const fromParty = (m) => outside(m.sender) && !m.automated;
+  const fromColleague = (m) => m.sender !== owner && people.get(m.sender)?.role === 'player' && !m.automated;
   const [first] = messages;
   if (!first || !owner) return [];
   let found = [], outreachFirst = null, replyFirst = null;
   const opened = (index, rest = {}) => {
-    const recipients = addressed(messages[index]);
+    const theirs = new Set(messages.slice(0, index).filter(fromColleague).flatMap(addressed));
+    const recipients = addressed(messages[index]).filter((party) => rest.continued || !theirs.has(party));
     outreachFirst = recipients[0];
-    for (const party of recipients) found.push({ stage: 'outreach', party, at: messages[index].at, conversation: opening(conversation, index + 3), ...rest });
+    for (const party of recipients) found.push({ stage: 'outreach', party, at: messages[index].at, conversation: opening(conversation, index + 3), ...rest, ...(theirs.has(party) ? { joined: true } : {}) });
+  };
+  // Whether what an outside person wrote (message `index`) can answer the player: the player had written to them, or was
+  // the last of ours to write to anyone. Otherwise it answers a colleague.
+  const answersPlayer = (index) => {
+    const ours = messages.slice(0, index).filter((m) => (fromOwner(m) || fromColleague(m)) && addressed(m).length);
+    return !ours.length || fromOwner(ours.at(-1)) || ours.some((m) => fromOwner(m) && addressed(m).includes(messages[index].sender));
   };
 
   const start = messages.findIndex((m) => fromOwner(m) && addressed(m).length);
@@ -102,7 +127,7 @@ export function stagesOf(item, { since = historyStart() } = {}) {
   if (start >= 0 && (start === 0 || !fromOwner(first)) && !messages.slice(0, start).some(fromParty)) opened(start);
   const replies = new Map();
   let wrote = [], playerWrote = first.sender === owner;
-  for (const m of messages) {
+  for (const [index, m] of messages.entries()) {
     if (fromOwner(m)) {
       const to = addressed(m);
       if (to.length) playerWrote = true;
@@ -111,7 +136,7 @@ export function stagesOf(item, { since = historyStart() } = {}) {
       if (to.length && wrote.length && !answered.length) answered.push(wrote.at(-1));
       for (const party of answered) if (!replies.has(party)) replies.set(party, m.at);
     } else if (fromParty(m)) {
-      if (playerWrote && !replies.has(m.sender)) replies.set(m.sender, m.at);
+      if (playerWrote && !replies.has(m.sender) && answersPlayer(index)) replies.set(m.sender, m.at);
       wrote = [...wrote.filter((party) => party !== m.sender), m.sender];
     }
   }
@@ -125,11 +150,26 @@ export function stagesOf(item, { since = historyStart() } = {}) {
       found = found.filter((e) => live(e.at));
       if (!found.some((e) => e.stage === 'outreach')) opened(again, { continued: true });
       const answers = new Map();
-      for (const m of messages.slice(again + 1)) if (fromParty(m) && !answers.has(m.sender)) answers.set(m.sender, m.at);
+      for (const [index, m] of messages.entries()) if (index > again && fromParty(m) && !answers.has(m.sender) && answersPlayer(index)) answers.set(m.sender, m.at);
       const replied = new Set(found.filter((e) => e.stage === 'reply').map((e) => e.party));
       if (!replied.has(replyFirst)) replyFirst = [...answers.keys()][0] ?? null;
       for (const [party, at] of answers) if (!replied.has(party)) found.push({ stage: 'reply', party, at, conversation, continued: true });
     }
+  }
+
+  // Someone new, in time order: met is everyone on an earlier message.
+  const met = new Set(), wroteBefore = new Set(), opens = new Set(found.filter((e) => e.stage === 'outreach').map((e) => e.party));
+  const counts = (at) => [since, newcomersSince].every((from) => !from || Date.parse(at) >= Date.parse(from));
+  for (const [index, m] of messages.entries()) {
+    if (fromOwner(m) && counts(m.at)) {
+      const to = addressed(m), answers = !to.some((party) => wroteBefore.has(party));
+      for (const party of to) {
+        if (met.has(party) || opens.has(party) || (answers && [...wroteBefore].some((writer) => sameWriter(people.get(party), people.get(writer))))) continue;
+        found.push({ stage: 'outreach', party, at: m.at, conversation: opening(conversation, index + 3) });
+      }
+    }
+    for (const identity of [m.sender, ...(m.to ?? everyone)]) met.add(identity);
+    if (fromParty(m)) wroteBefore.add(m.sender);
   }
   return found.filter((e) => e.at && !isOwnAddress(e.party)).map((e) => {
     const event = { prospect: prospectKeyOf(channel, e.party), title: item.title ?? '', ...e,
@@ -154,10 +194,15 @@ export function stagesOf(item, { since = historyStart() } = {}) {
 //
 // Judged again: a stage the judge turned down is offered once more, marked again, when a person has written in the
 // conversation since (whose message it was does not matter). It then carries the whole conversation and counts from that
-// message. A yes, an admin's decision and a held stage stay as they are (Store.reopenCandidate).
+// message. A yes, an admin's decision and a held stage stay as they are, and so does a stage that is no longer the
+// player's to earn (Store.reopenCandidate).
+//
+// Someone new on a conversation from before migration 111 is left out altogether, never held: releasing an account's hold
+// must not bring them back.
 export async function conversationStages(store, items, { since = historyStart(), excluded = new Set(), now = new Date() } = {}) {
   const counts = (event) => event.at >= since && !excluded.has(event.prospect);
-  const read = items.flatMap((item) => stagesOf(item, { since }).filter(counts).map((event) => {
+  const newcomersSince = (await store.scoringSince()).thread_newcomers ?? null;
+  const read = items.flatMap((item) => stagesOf(item, { since, newcomersSince }).filter(counts).map((event) => {
     const ref = conversationRef(event.ref);
     return { item, event, shared: stageRef(ref, event.stage), own: personRef(ref, event.stage, event.party) };
   }));
@@ -188,7 +233,7 @@ export async function conversationStages(store, items, { since = historyStart(),
     const before = hold ? +new Date(hold.before) : -Infinity;
     if (Date.parse(event.at) >= before) { events.push({ ...event, ref, readThrough }); continue; }
     if (hold.released) { events.push({ ...event, ref, readThrough, fullReadAt: event.fullReadAt ?? iso(now) }); continue; }
-    const next = stagesOf(item, { since: iso(before) }).find((e) => e.stage === event.stage && e.party === event.party && Date.parse(e.at) >= before);
+    const next = stagesOf(item, { since: iso(before), newcomersSince }).find((e) => e.stage === event.stage && e.party === event.party && Date.parse(e.at) >= before);
     if (next) { const { continued, ...fresh } = next; events.push({ ...fresh, ref, readThrough }); } else held.push({ event: { ...event, ref }, item });
   }
   return { events, held };
@@ -221,15 +266,15 @@ function signalOf(item) {
 export function createOutreachPipeline({ store, judge = null, now = () => new Date(), log = () => {}, wake = () => {},
   aliases = '', dealOwner = null, configuredMailboxes = [] } = {}) {
 
-  async function evaluate(event) {
+  async function evaluate({ joined, ...event }) {
     // A candidate stored before one of our own domains was known: never credited.
     if (isOwnAddress(event.party)) return null;
-    if (!asJudge(judge)?.evaluateEvent) return event;
+    if (!asJudge(judge)?.evaluateEvent) return { ...event, ...(joined ? { joined } : {}) };
     const verdict = await eventVerdict(store, judge, { ...event, kind: 'outreach', ref: `${event.source}:${event.ref}` });
     // The judge only classifies: a valid stage carries no points of its own, so settlement awards the points table as
     // it stands then (recordAutomatic's default).
     const { points, ...valid } = event;
-    return verdict.relevant ? valid : null;
+    return verdict.relevant ? { ...valid, ...(joined ? { joined } : {}) } : null;
   }
 
   // A deal or a customer folder goes to every teammate whose mailbox saw the counterparty, else to the deal owner.
@@ -302,7 +347,7 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
   }
 
   // Classify every pending candidate, then settle each (key, stage) in line: verdicts may finish in any order,
-  // ledger writes may not. The earliest sighting wins.
+  // ledger writes may not. The earliest sighting wins, or each teammate's earliest (Store.finalizeCandidates).
   async function settle(events, placeholders, tally) {
     await store.addCandidates([...events, ...placeholders].map(keyed));
     const lineOf = (event) => JSON.stringify([event.key ?? event.prospect, event.stage]);

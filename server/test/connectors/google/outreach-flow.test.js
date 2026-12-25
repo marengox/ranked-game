@@ -165,7 +165,7 @@ test('an accepted stage scores the points table once, whatever the conversation 
   assert.ok((await outreachRows(store)).some(([, ref, points]) => ref.endsWith(':qualified') && points === 15));
 });
 
-test('verdicts run in parallel but the earliest sighting of a party wins even when it finishes last', async (t) => {
+test('verdicts run in parallel but a party\'s own ledger ref goes to the earliest sighting even when it finishes last', async (t) => {
   const { store, clock } = await testStore(t, AT); const releases = new Map();
   const evaluator = legacyEvaluator({ client: async (path, { input }) => {
     const key = input.includes('Other evidence') ? 'other' : input.includes('Earlier') ? 'earlier' : 'later'; const done = deferred(); releases.set(key, done); await done.promise;
@@ -177,8 +177,9 @@ test('verdicts run in parallel but the earliest sighting of a party wins even wh
     inbound('other', 'ada', 'lee@other.example', '2026-11-18T11:30:00Z', { title: 'Other evidence' }),
   ]);
   await until(() => releases.size === 3); releases.get('later').resolve(); releases.get('other').resolve(); releases.get('earlier').resolve();
-  assert.deepEqual(await pass, { counted: 2, rejected: 1, waiting: 0 });
+  assert.deepEqual(await pass, { counted: 3, rejected: 0, waiting: 0 });
   assert.equal((await store.ledgerRows()).find((r) => r.ref === 'pat@acme.example:reply').player, 'cleo');
+  assert.equal((await store.ledgerRows()).find((r) => r.ref === 'pat@acme.example:reply@ada').player, 'ada');
 });
 
 test('a known earlier pending party holds back a later owner, not an unrelated party', async (t) => {

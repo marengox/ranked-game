@@ -7,7 +7,7 @@ const FILTERS = [
   ['all', 'All'], ['scored', 'Scored'], ['rejected', 'Rejected'], ['duplicate', 'Already counted'], ['waiting', 'Waiting'], ['held', 'Held back'],
   ['ignored', 'No stage'], ['lp', 'LP lines'], ['other', 'Other'],
 ];
-const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', excluded: 'neutral', held: 'warn', ignored: 'neutral', lp: 'neutral', correction: 'warn', none: 'neutral' };
+const TONE = { scored: 'accent', rejected: 'warn', retrying: 'warn', waiting: 'neutral', duplicate: 'neutral', teammate: 'neutral', unsent: 'neutral', excluded: 'neutral', held: 'warn', ignored: 'neutral', lp: 'neutral', correction: 'warn', none: 'neutral' };
 const filterOf = (e) => (['scored', 'rejected', 'duplicate', 'held', 'ignored', 'lp'].includes(e.outcome) ? e.outcome : ['waiting', 'retrying'].includes(e.outcome) ? 'waiting' : 'other');
 
 const dt = (d) => (d ? new Date(d).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–');
@@ -254,7 +254,7 @@ function Detail({ e, threshold, historyStart, onClose }) {
                 {d.counted?.length > 0 && <KV rows={d.counted.map((o) => [`Counted ${o.stage}`, `${o.source}:${o.ref} at ${dt(o.occurred_at)} (${o.status})`])} />}
                 {d.rivals?.length > 1 && (
                   <div>
-                    <div className="small muted">Every sighting of this stage with this person (the earliest counts):</div>
+                    <div className="small muted">Every sighting of this stage with this person:</div>
                     <ul className="list small">{d.rivals.map((r) => <li key={`${r.source}:${r.ref}`}>{dt(r.occurred_at)} · {r.player} · {r.source}:{r.ref} · {r.state}{r.settled ? ', settled' : ''}</li>)}</ul>
                   </div>
                 )}

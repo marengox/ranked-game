@@ -141,8 +141,8 @@ test('the Gmail pass runs one refresh per scoped mailbox and offers its conversa
   assert.equal(fetches.filter((f) => f === 'ada@northwind.example:messages').length, 1);
 
   const byPlayer = Object.fromEntries((await store.weeklyScores()).map((s) => [s.player, s.score]));
-  // Each has their own signed SAFE; the reply to the same buyer counts once, for the first to reach it.
-  assert.deepEqual(byPlayer, { ben: 50, ada: 51 });
+  // Each has their own signed SAFE; and their own reply to the same buyer.
+  assert.deepEqual(byPlayer, { ben: 51, ada: 51 });
 });
 
 test('findMatchingEmailPlayers returns players in canonical order across Gmail caches and signals', () => {
