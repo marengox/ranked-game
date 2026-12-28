@@ -2,14 +2,16 @@
 // river, day = the crater rim in ash daylight, dawn and dusk their own rose-gold / blood-orange light, blended by daylight (the cave
 // opens as the day comes: stalactites and the lavafall dry up, the crater cone appears). Weather is drawn in the volcano's own way:
 // rain and snow fall as ash (dark streaks / pale drifting flakes that settle on the rock), fog is a smoke haze, a storm throws
-// lightning in the ash plume. Hand-made pixel textures (./pixels.js) on stylised low-poly geometry, toon-banded light, billboard
-// embers / smoke. Contract: docs/ranked-game.md "Environment module".
+// lightning in the ash plume. Voxel banks, island and forge; pixel-painted liquid lava, smoke and sky.
+// Contract: docs/ranked-game.md "Environment module".
+import { buildCaldera } from './caldera.js';
+import { rankPlinths } from '../plinths.js';
 import { toCanvas } from '../../pixel/engine.js';
 import * as PXL from './pixels.js';
 import { KEYS, ASH } from './skystate.js';
 import { clamp01, lerp, sstep, mixTree, phaseWeights, weatherTargets } from '../meadow/skystate.js';
 import { createPrecip, createBolt } from '../meadow/weather.js';
-import { combatLayout, PLINTH } from '../combat.js';
+import { combatLayout } from '../combat.js';
 
 const LAVA_Y = -0.55; // surface of the lava
 // Combat stage (src/env/combat.js): the boss stands on its island at the middle of the front crust, in a round lava pool carved out of it, and the
@@ -17,14 +19,14 @@ const LAVA_Y = -0.55; // surface of the lava
 // in front of the far bank; nothing else stands within about 5.8 units of the island.
 const ISLAND_TOP = 0.55;
 const LAYOUT = combatLayout({ x: 0, z: 0.5, boss: ISLAND_TOP });
-const ISLAND = { x: LAYOUT.boss.x, z: LAYOUT.boss.z, r: 1.25, top: ISLAND_TOP }; // 12-sided, 2.5 across
+const ISLAND = { x: LAYOUT.boss.x, z: LAYOUT.boss.z, r: 1.25, top: ISLAND_TOP };
 const BAY = { x: ISLAND.x, z: ISLAND.z, r: 2.5 }; // the lava pool round the island (a hole in the crust)
-const PLINTHS = LAYOUT.plinths;
 const RIVER_Z = -6.5; // the crust's back edge
-const FALL_X = -5.4;
+const SPILL = { x: -5.4, y: -0.25, z: -8.6 };
+const CRATER = { x: 0.4, y: 4.0, z: -16.4 };
+const BRAZ = [[-7.6, -4.4], [7.6, -4.4]];
 const hash = (x, y = 0, s = 0) => { let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(s | 0, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 const rnd = (i, s) => hash(i, 7, s); // deterministic 0..1
-const q = (v) => Math.round(v * 4) / 4;
 const hexRGB = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
 const ORDER = ['night', 'dawn', 'day', 'dusk'];
 
@@ -45,69 +47,51 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
     t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.needsUpdate = true;
     return t;
   };
-  const grad = track(own.texs, new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 128, 128, 128, 255, 196, 196, 196, 255, 255, 255, 255, 255]), 4, 1, THREE.RGBAFormat));
-  grad.magFilter = grad.minFilter = THREE.NearestFilter; grad.generateMipmaps = false; grad.needsUpdate = true;
-  // Every textured surface keeps its day (map) and night (mapB) texture; a shader hook cross-fades them by uNight, grades the unlit ones
-  // (dawn / dusk tints) and dusts up-facing rock with settled ash, pixel by pixel. mat.map stays the day texture (the lava scrolls it).
+  const geo = (g) => track(own.geos, g);
+  // Dark cavern by night, a dusty crater by day. Only the moving liquid
+  // uses paired pixel textures. The voxel solids take settled ash in world space.
   const U = { uNight: { value: 1 }, uGrade: { value: new THREE.Vector3(1, 1, 1) }, uAsh: { value: 0 }, uAshCol: { value: new THREE.Vector3(0.5, 0.46, 0.46) } };
-  const VERT_DECL = 'varying vec3 vSW; varying float vSU;\n';
-  const FRAG_DECL = 'varying vec3 vSW; varying float vSU; uniform sampler2D mapB; uniform float uNight, uAsh; uniform vec3 uGrade, uAshCol;\n';
-  const skin = (mat, build) => {
-    const lit = mat.isMeshToonMaterial, dust = lit && mat.side !== THREE.DoubleSide, uB = { value: build('dark') };
-    mat.map = build('light'); mat.userData.uB = uB;
+  const basic = (build, opts = {}) => {
+    const mapB = { value: build('dark') };
+    const mat = track(own.mats, new THREE.MeshBasicMaterial({ map: build('light'), ...opts }));
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, U, { mapB: uB });
-      sh.vertexShader = VERT_DECL + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
-        vec4 sw_ = vec4( transformed, 1.0 );
-        #ifdef USE_INSTANCING
-        sw_ = instanceMatrix * sw_;
-        #endif
-        vSW = ( modelMatrix * sw_ ).xyz;
-        ${dust ? `vec3 sn_ = objectNormal;
-        #ifdef USE_INSTANCING
-        sn_ = mat3( instanceMatrix ) * sn_;
-        #endif
-        vSU = normalize( mat3( modelMatrix ) * sn_ ).y;` : 'vSU = 0.0;'}`);
-      sh.fragmentShader = FRAG_DECL + sh.fragmentShader.replace('#include <map_fragment>', `
-        #ifdef USE_MAP
-        diffuseColor *= mix( texture2D( map, vMapUv ), texture2D( mapB, vMapUv ), uNight );
-        #endif
-        ${lit ? '' : 'diffuseColor.rgb *= uGrade;'}
+      Object.assign(sh.uniforms, U, { mapB });
+      sh.fragmentShader = 'uniform sampler2D mapB; uniform float uNight; uniform vec3 uGrade;\n' +
+        sh.fragmentShader.replace('#include <map_fragment>', `
+          diffuseColor *= mix( texture2D( map, vMapUv ), texture2D( mapB, vMapUv ), uNight );
+          diffuseColor.rgb *= uGrade;`);
+    };
+    return mat;
+  };
+  const basalt = track(own.mats, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  basalt.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    const vary = 'varying vec3 vSW; varying float vSU;\n';
+    sh.vertexShader = vary + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vec4 sw_ = vec4( transformed, 1.0 );
+      #ifdef USE_INSTANCING
+      sw_ = instanceMatrix * sw_;
+      #endif
+      vSW = ( modelMatrix * sw_ ).xyz;
+      vSU = objectNormal.y;`);
+    sh.fragmentShader = vary + 'uniform float uAsh, uNight; uniform vec3 uAshCol;\n' +
+      sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+        // Cool reflected fill keeps the blue rock visible under red point lights.
+        // The hot inlays still glow on faces turned away from the light.
+        float heat = smoothstep(0.1, 0.65, vColor.r - vColor.b);
+        totalEmissiveRadiance += diffuseColor.rgb * (vec3(0.06, 0.08, 0.12) + uNight * 0.21 + heat * (0.25 + uNight * 0.5));
         if ( uAsh > 0.01 && vSU > 0.55 ) {
           vec2 c_ = floor( vSW.xz * 18.0 );
           vec2 b_ = floor( vSW.xz * 3.0 );
           float n_ = 0.3 * fract( sin( dot( b_, vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) + 0.7 * fract( sin( dot( c_, vec2( 39.3468, 11.135 ) ) ) * 24634.6345 );
           if ( n_ < uAsh * 1.15 - 0.03 ) diffuseColor.rgb = mix( diffuseColor.rgb, uAshCol * ( 0.9 + 0.2 * fract( n_ * 7.0 ) ), 0.85 );
         }`);
-    };
-    mat.customProgramCacheKey = () => `volcano|${mat.type}|${lit}|${dust}`;
-    return mat;
   };
-  const toon = (build, opts = {}) => skin(track(own.mats, new THREE.MeshToonMaterial({ gradientMap: grad, ...opts })), build);
-  const basic = (build, opts = {}) => skin(track(own.mats, new THREE.MeshBasicMaterial(opts)), build);
-  const geo = (g) => track(own.geos, g);
-  const flat = (g) => { const f = g.toNonIndexed(); g.dispose(); f.computeVertexNormals(); return f; }; // faceted normals for the toon bands
-
-  const mRockSide = toon((s) => tex(PXL.sideTile(s), 1, 1));
-  const mPodSide = toon((s) => tex(PXL.sideTile(s), 1, 1));
-  const mPlate = toon((s) => tex(PXL.plateTile(s)));
-  const mCrustTop = toon((s) => tex(PXL.crustTile(s), 0.25, 0.25));
-  const mCrustSide = toon((s) => tex(PXL.sideTile(s), 0.5, 0.5));
-  const mIsland = toon((s) => tex(PXL.islandTop(s)));
-  const stageMats = [mPodSide, mIsland];
-  const mSpike = toon((s) => tex(PXL.spikeTile(s)), { side: THREE.DoubleSide });
-  const mSpire = toon((s) => tex(PXL.spikeTile(s, false)), { side: THREE.DoubleSide });
   const mLava = basic((s) => tex(PXL.lavaTile(s), 20, 20));
   const mGlint = basic((s) => tex(PXL.lavaGlint(s), 15, 15), { transparent: true, opacity: 0.55, depthWrite: false });
-  const mLip = basic((s) => tex(PXL.lipTile(s)), { side: THREE.DoubleSide });
-  const mChannel = basic((s) => tex(PXL.lavaTile(s), 0.33, 1), { color: 0xb08a78 });
-  const mFall = track(own.mats, new THREE.MeshBasicMaterial({ map: tex(PXL.fallTile(), 1, 4), color: 0x9a6a58 }));
+  const mChannel = basic((s) => tex(PXL.lavaTile(s), 0.33, 0.3));
+  const mFall = track(own.mats, new THREE.MeshBasicMaterial({ map: tex(PXL.fallTile(), 1, 1) }));
   const mRune = track(own.mats, new THREE.MeshBasicMaterial({ map: tex(PXL.runeGlow()), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-  // rank plinths: metal-rimmed top plate by tier, the front face carries the place numeral (32 px a unit, sized to each plinth)
-  const PX = 32, TOPW = PLINTH.w + 0.12, TOPD = PLINTH.d + 0.12, TOPT = 0.1;
-  const mPodTop = [0, 1, 2].map((tier) => toon((s) => tex(PXL.plinthTop(tier, s, Math.round(TOPW * PX / 2) * 2, Math.round(TOPD * PX / 2) * 2))));
-  const mPodFront = PLINTHS.map((p) => toon((s) => tex(PXL.plinthFront(p.n, s, Math.round((p.h - TOPT) * PX), Math.round(PLINTH.w * PX)))));
-  stageMats.push(...mPodTop, ...mPodFront);
   // the sky dome blends four hand-drawn banded gradients (night / dawn / day / dusk) by weight, then greys it with ash cover, fills it with haze
   const skyTexs = ['dark', 'dawn', 'light', 'dusk'].map((s) => tex(PXL.skyTile(s), 14, 1));
   const mSky = track(own.mats, new THREE.ShaderMaterial({
@@ -127,50 +111,8 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
         #include <colorspace_fragment>
       }`,
   }));
-  const mCone = track(own.mats, new THREE.MeshBasicMaterial({ map: tex(PXL.coneBackdrop()), transparent: true }));
 
-  // ------------------------------------------------------------------ geometry helpers
-  // hex / round prism with its base at y = 0; side UVs keep ~16 px per unit, the cap keeps the circle UVs
-  const prism = (r, h, seg) => {
-    const g = new THREE.CylinderGeometry(r, r, h, seg, 1, false);
-    g.groups.length = 2; // side, top
-    const uv = g.attributes.uv, side = (seg + 1) * 2, circ = 2 * r * seg * Math.sin(Math.PI / seg);
-    const ku = Math.max(1, Math.round(circ * 16 / 32)), kv = h * 16 / 32;
-    for (let i = 0; i < side; i++) uv.setXY(i, uv.getX(i) * ku, uv.getY(i) * kv);
-    g.translate(0, h / 2, 0);
-    return geo(flat(g));
-  };
-  const capOnly = (g) => { g.groups = [g.groups[1]]; g.groups[0].materialIndex = 0; return g; };
   const mesh = (g, m, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, m); o.position.set(x, y, z); root.add(o); return o; };
-
-  // outline helpers: closed polygon of [x, z]
-  const area = (p) => p.reduce((a, [x, z], i) => { const [x2, z2] = p[(i + 1) % p.length]; return a + (x * z2 - x2 * z); }, 0) / 2;
-  function slab(pts, depth, holes = []) {
-    const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
-    for (const h of holes) shape.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, -z))));
-    const g = geo(new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false }));
-    const m = new THREE.Mesh(g, [mCrustTop, mCrustSide]);
-    m.rotation.x = -Math.PI / 2; m.position.y = -depth; root.add(m);
-    return m;
-  }
-  function lip(pts, width = 0.5, y = LAVA_Y + 0.05) {
-    const sgn = area(pts) >= 0 ? 1 : -1, n = pts.length, pos = [], uvs = [], idx = [];
-    let len = 0;
-    for (let i = 0; i <= n; i++) {
-      const p = pts[i % n], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
-      const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]], l1 = Math.hypot(...e1) || 1, l2 = Math.hypot(...e2) || 1;
-      let nx = (e1[1] / l1 + e2[1] / l2), nz = (-e1[0] / l1 - e2[0] / l2); const nl = Math.hypot(nx, nz) || 1;
-      nx = nx / nl * sgn; nz = nz / nl * sgn;
-      const k = Math.min(1.6, 1 / Math.max(0.5, (e1[1] * e2[1] + e1[0] * e2[0]) / (l1 * l2) * 0.5 + 0.5));
-      if (i > 0) len += Math.hypot(p[0] - pts[(i - 1) % n][0], p[1] - pts[(i - 1) % n][1]);
-      pos.push(p[0], y, p[1], p[0] + nx * width * k, y, p[1] + nz * width * k);
-      uvs.push(0, len / 0.25, 1, len / 0.25);
-      if (i < n) idx.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-    }
-    const g = geo(new THREE.BufferGeometry());
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2)); g.setIndex(idx);
-    const m = new THREE.Mesh(g, mLip); m.renderOrder = 1; root.add(m); return m;
-  }
 
   // ------------------------------------------------------------------ sky, lava
   {
@@ -180,145 +122,60 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
   const lava = mesh(geo(new THREE.PlaneGeometry(80, 80).rotateX(-Math.PI / 2)), mLava, 0, LAVA_Y, 0);
   const glint = mesh(geo(new THREE.PlaneGeometry(60, 60).rotateX(-Math.PI / 2)), mGlint, 0, LAVA_Y + 0.025, 0);
 
-  // ------------------------------------------------------------------ ground: front crust, far bank, island
-  const frontPts = [];
-  for (let x = -10.4; x <= 10.5; x += 1.3) frontPts.push([q(x), q(RIVER_Z + 0.5 * Math.sin(x * 0.5 + 0.9) + 0.3 * Math.sin(x * 1.7 + 2) + (rnd(Math.round(x * 10), 1) - 0.5) * 0.35)]);
-  frontPts.push([10.9, -4], [11, -1.2], [11, 2], [10.5, 5], [11, 8], [10.2, 9.8]);
-  for (let x = 8.5; x >= -8.6; x -= 1.7) frontPts.push([q(x), q(10 + 0.35 * Math.sin(x * 0.8))]);
-  frontPts.push([-10.2, 9.8], [-11, 8], [-10.5, 5], [-11, 2], [-11, -1.2], [-10.9, -4]);
-  const pool = []; // the lava pool round the island: the crust has a round hole (listed the other way round, so its glowing lip faces the pool)
-  for (let i = 0; i < 28; i++) { const a = -i / 28 * Math.PI * 2; pool.push([q(BAY.x + Math.cos(a) * BAY.r), q(BAY.z + Math.sin(a) * BAY.r)]); }
-    slab(frontPts, 1.6, [pool]); lip(frontPts); lip(pool);
-
-  const bankPts = [];
-  for (let x = -11.6; x <= 11.7; x += 1.3) bankPts.push([q(x), q(-8.7 + 0.45 * Math.sin(x * 0.6 + 1) + 0.25 * Math.sin(x * 1.9) + (rnd(Math.round(x * 10), 2) - 0.5) * 0.3)]);
-  bankPts.push([12, -10], [16, -14], [18, -34]);
-  for (let x = 8; x >= -8; x -= 8) bankPts.push([x, -34]);
-  bankPts.push([-18, -34], [-16, -14], [-12, -10]);
-  slab(bankPts, 1.6); lip(bankPts);
-
-  // the boss island: a carved stone disc in the river, ringed with a skirt of basalt columns
-  {
-    const H = ISLAND.top + 1.7;
-    const isl = new THREE.Mesh(prism(ISLAND.r, H, 12), [mPodSide, mIsland]);
-    isl.position.set(ISLAND.x, -1.7, ISLAND.z); isl.rotation.y = Math.PI / 12; root.add(isl);
-    const rune = new THREE.Mesh(capOnly(new THREE.CylinderGeometry(ISLAND.r - 0.02, ISLAND.r - 0.02, 0.02, 12, 1, false)), [mRune]);
-    own.geos.push(rune.geometry); rune.position.set(ISLAND.x, ISLAND.top + 0.012, ISLAND.z); rune.rotation.y = Math.PI / 12; root.add(rune);
-    rune.renderOrder = 2; rune.name = 'runes';
-    const ring = [];
-    for (let i = 0; i < 24; i++) ring.push([ISLAND.x + Math.cos(i / 24 * Math.PI * 2) * (ISLAND.r + 0.02), ISLAND.z + Math.sin(i / 24 * Math.PI * 2) * (ISLAND.r + 0.02)]);
-    lip(ring, 0.3);
-  }
-
-  // ------------------------------------------------------------------ columns: one instanced hex prism for the wall, the island skirt and loose rocks
-  const COLS = []; // { x, z, top, s, rot, tint, wall, sink }
-  const skipFall = (x) => Math.abs(x - FALL_X) < 1.55;
-  for (let row = 0; row < 2; row++) {
-    const n = row ? 40 : 46;
-    for (let i = 0; i < n; i++) {
-      const th = (-26 + (i + rnd(i, 3 + row) * 0.9) / n * 232) * Math.PI / 180, rf = 1 + row * 0.12 + (rnd(i, 17 + row) - 0.5) * 0.12;
-      const x = 11.3 * Math.cos(th) * rf, z = -1.2 - 10.3 * Math.sin(th) * rf + (rnd(i, 5) - 0.5) * 1.2;
-      if (z < -8.6 && skipFall(x)) continue;
-      const edge = Math.abs(Math.cos(th)), kind = rnd(i, 19 + row * 3), swell = Math.sin(th * 3.1 + row) * 0.9; // clusters rise and fall along the wall
-      let top = 1.5 + rnd(i, 9 + row) * 1.6 + edge * 2.2 + row * 1.1 + swell;
-      if (kind < 0.14) top -= 1.2; else if (kind > 0.88) top += 2.4; // stubs and spires
-      const wide = rnd(i, 11) < 0.18;
-      COLS.push({ x, z, top: Math.max(0.9, top), s: wide ? 0.95 + rnd(i, 12) * 0.35 : 0.38 + rnd(i, 11) * 0.5, rot: rnd(i, 13) * 3, tint: 0.4 + rnd(i, 15) * 0.32 + row * 0.1, wall: true, mid: Math.abs(x) < 6.2 && z < -8 });
-    }
-  }
-  for (let i = 0; i < 9; i++) { // a skirt of low columns round the back and sides of the boss island (none in front of its feet)
+  // Rocks keep their original footprints: the scene uses them when seating the raid.
+  const rocks = [];
+  for (let i = 0; i < 9; i++) {
     const a = Math.PI * (0.8 + i / 8 * 1.4), rr = ISLAND.r + 0.1 + rnd(i, 21) * 0.15;
-    COLS.push({ x: ISLAND.x + Math.cos(a) * rr, z: ISLAND.z + Math.sin(a) * rr, top: -0.2 + rnd(i, 23) * 0.5, s: 0.22 + rnd(i, 25) * 0.1, rot: rnd(i, 27) * 3, tint: 0.8 + rnd(i, 29) * 0.3 });
+    rocks.push({ x: ISLAND.x + Math.cos(a) * rr, z: ISLAND.z + Math.sin(a) * rr, top: -0.2 + rnd(i, 23) * 0.5, s: 0.22 + rnd(i, 25) * 0.1 });
   }
   for (const [x, z, top] of [[-9.6, 1.6, 1.5], [-10.1, 3.4, 0.8], [-9.3, 6.4, 1.2], [9.7, 1.1, 1.9], [10.1, 3.6, 0.9], [9.4, 6.8, 1.4], [-6.6, 9.6, 0.7], [6.8, 9.7, 0.9]]) {
-    COLS.push({ x, z, top, s: 0.6 + rnd(Math.round(x * 3), 31) * 0.35, rot: rnd(Math.round(z * 3), 33) * 3, tint: 0.9 });
+    rocks.push({ x, z, top, s: 0.6 + rnd(Math.round(x * 3), 31) * 0.35 });
   }
-  const columns = new THREE.InstancedMesh(prism(1, 8, 6), [mRockSide, mPlate], COLS.length);
-  columns.frustumCulled = false; root.add(columns);
-  const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _c = new THREE.Color();
-  let openness = 0; // 0 cave .. 1 open crater: the middle of the back wall sinks to show the cone
-  const placeColumns = () => {
-    COLS.forEach((c, i) => {
-      const sink = c.mid ? (c.top > 4.4 ? 3.4 : 2.3) * openness : 0;
-      _p.set(c.x, c.top - sink - 8, c.z); _q.setFromEuler(_e.set(0, c.rot, 0)); _s.set(c.s, 1, c.s);
-      columns.setMatrixAt(i, _m.compose(_p, _q, _s));
+  const openCaldera = buildCaldera(THREE, root, geo, basalt, {
+    island: ISLAND, bay: BAY, river: RIVER_Z, braziers: BRAZ, rocks, spill: SPILL, crater: CRATER,
+  });
+  const rune = mesh(geo(new THREE.PlaneGeometry(2.5, 2.5).rotateX(-Math.PI / 2)), mRune, ISLAND.x, ISLAND.top + 0.006, ISLAND.z);
+  rune.renderOrder = 2; rune.name = 'runes';
+
+  // The contact shadows travel with their podiums, not with the initial seats.
+  const plinths = rankPlinths(THREE, 'volcano', LAYOUT.plinths);
+  const shadow = geo(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
+  const shade = track(own.mats, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, color: 0x110e22, opacity: 0.34 }));
+  const stageMats = [];
+  for (const group of plinths) {
+    root.add(group);
+    group.traverse((o) => {
+      if (!o.isMesh) return;
+      geo(o.geometry); own.mats.push(o.material); stageMats.push(o.material);
     });
-    columns.instanceMatrix.needsUpdate = true;
-  };
-  COLS.forEach((c, i) => columns.setColorAt(i, _c.setScalar(c.tint)));
-
-  // spikes: obsidian spires in the river and on the banks, stalactites hanging from the cave roof (dark)
-  const spireG = geo(flat(new THREE.ConeGeometry(1, 1, 5, 1, true).translate(0, 0.5, 0)));
-  const SPIRES = [[-0.6, -7.6, 1.7], [3.9, -7.9, 1.3], [-6.2, -7.5, 2.0], [6.6, -7.6, 1.7], [-8.8, -7.2, 1.5], [8.6, -7.4, 1.9], [-1.3, -8.4, 1.3], [2.3, -8.5, 1.5], [5.6, -8.6, 1.1], [-7.8, -8.3, 1.4], [-9.6, -2.0, 1.1], [9.9, -2.4, 1.3]];
-  const spires = new THREE.InstancedMesh(spireG, mSpire, SPIRES.length);
-  SPIRES.forEach(([x, z, h], i) => { const w = 0.3 + h * 0.14; spires.setMatrixAt(i, _m.compose(_p.set(x, z < -8.3 || z > RIVER_Z + 0.3 ? 0 : -0.7, z), _q.identity(), _s.set(w, h, w))); });
-  spires.frustumCulled = false; root.add(spires);
-
-  const stalG = geo(flat(new THREE.ConeGeometry(1, 1, 5, 1, true).rotateX(Math.PI).translate(0, 0.5, 0)));
-  const STAL = [];
-  for (let i = 0; i < (low ? 18 : 30); i++) {
-    const th = (-20 + i / 29 * 220 + (rnd(i, 41) - 0.5) * 3) * Math.PI / 180, rr = 0.82 + rnd(i, 43) * 0.2;
-    const len = 1.2 + rnd(i, 45) * 2.2, tip = 3.6 + rnd(i, 47) * 2.0;
-    const x = 11.3 * Math.cos(th) * rr, z = -1.2 - 10.3 * Math.sin(th) * rr, w = 0.35 + len * 0.13;
-    STAL.push([x, tip, z, w, len]);
+    for (const radius of [1.65, 1.9]) {
+      const contact = new THREE.Mesh(shadow, shade);
+      contact.scale.setScalar(radius);
+      contact.position.set(0.06, 0.004, -0.08);
+      group.add(contact);
+    }
   }
-  const stal = new THREE.InstancedMesh(stalG, mSpike, STAL.length);
-  STAL.forEach(([x, y, z, w, len], i) => stal.setMatrixAt(i, _m.compose(_p.set(x, y, z), _q.identity(), _s.set(w, len, w))));
-  stal.frustumCulled = false; root.add(stal);
-  let stalK = -1; // 1 hanging from the roof .. 0 pulled up into it (the cave opens by day)
-  const placeStal = (k) => {
-    if (Math.abs(k - stalK) < 0.004) return; stalK = k; stal.visible = k > 0.01;
-    STAL.forEach(([x, y, z, w, len], i) => stal.setMatrixAt(i, _m.compose(_p.set(x, y + len * (1 - k), z), _q.identity(), _s.set(w * (0.5 + 0.5 * k), len * Math.max(0.01, k), w * (0.5 + 0.5 * k)))));
-    stal.instanceMatrix.needsUpdate = true;
-  };
-
-  // ------------------------------------------------------------------ rank plinths (basalt blocks, front to the camera) + the boss's island
   const stage = {
-    players: LAYOUT.players, plinths: PLINTHS.map((p) => { const g = new THREE.Group(); g.position.set(p.x, 0, p.z); root.add(g); return g; }), // a group at each plinth's centre on the ground; the scene moves them
-    boss: LAYOUT.boss, pad: ISLAND.r + 0.1,
-    // the raid (combat.js raidSeats): on the crust, clear of the lava pool, inside the column wall, short of the river, off the braziers and rocks
+    players: LAYOUT.players, plinths, boss: LAYOUT.boss, pad: ISLAND.r + 0.1,
     raid: {
       min: BAY.r + 0.8, max: 10,
       fits: (x, z) => z > RIVER_Z + 1.0 && (x / 11.3) ** 2 + ((z + 1.2) / 10.3) ** 2 < 0.78 ** 2,
-      // read when the scene lays the raid out (the braziers are declared further down)
-      get obstacles() { return [...BRAZ.map(([x, z]) => ({ x, z, r: 1.0 })), ...COLS.filter((k) => !k.wall).map((k) => ({ x: k.x, z: k.z, r: 0.7 + 0.4 * (k.s ?? 1) }))]; },
+      obstacles: [...BRAZ.map(([x, z]) => ({ x, z, r: 1.0 })), ...rocks.map(({ x, z, s }) => ({ x, z, r: 0.7 + 0.4 * s }))],
     },
     camera: { target: { x: 0, y: 1.6, z: ISLAND.z }, distance: 16, polar: 1.0, minDistance: 8, maxDistance: 19, minPolar: 0.7, maxPolar: 1.45, minAzimuth: -0.95, maxAzimuth: 0.95 },
   };
-  { // one merged body (sides tiled at 16 px a unit, the front painted to size) and one merged top plate per tier
-    const box = (w, h, d, x, y, z, faces) => {
-      const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, sz = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
-      for (let f = 0; f < 6; f++) if (faces[f] === 'tile') for (let k = 0; k < 4; k++) uv.setXY(f * 4 + k, uv.getX(f * 4 + k) * sz[f][0] / 2, uv.getY(f * 4 + k) * sz[f][1] / 2);
-      g.translate(x, y, z); return g;
-    };
-    PLINTHS.forEach((p, i) => {
-      const bodyH = p.h - TOPT, T = 'tile';
-      const body = new THREE.Mesh(geo(box(PLINTH.w, bodyH + 0.3, PLINTH.d, 0, (bodyH - 0.3) / 2, 0, [T, T, T, T, 'face', T])), [mPodSide, mPodSide, mPodSide, mPodSide, mPodFront[i], mPodSide]);
-      // the body sinks 0.3 into the crust; the front texture covers only the part above ground
-      const uv = body.geometry.attributes.uv; for (let k = 16; k < 20; k++) uv.setY(k, uv.getY(k) * (bodyH + 0.3) / bodyH - 0.3 / bodyH);
-      const top = new THREE.Mesh(geo(box(TOPW, TOPT, TOPD, 0, p.h - TOPT / 2, 0, [T, T, 'face', T, T, T])), [mPodSide, mPodSide, mPodTop[i], mPodSide, mPodSide, mPodSide]);
-      stage.plinths[i].add(body, top);
-    });
-  }
 
-  // braziers flank the fight: one at the river's edge behind the left end of the arc, one beyond the boss's bay on the right
-  const BRAZ = [[-7.6, -4.4], [7.6, -4.4]];
-  for (const [x, z] of BRAZ) {
-    const post = new THREE.Mesh(prism(0.5, 1.75, 6), [mRockSide, mPlate]); post.position.set(x, -0.7, z); // down into the lava root.add(post);
-    const bowl = new THREE.Mesh(prism(0.78, 0.3, 6), [mRockSide, mPlate]); bowl.position.set(x, 1.05, z); root.add(bowl);
-  }
-
-  // ------------------------------------------------------------------ lavafall + the channel it feeds (dark)
-  const fallGrp = new THREE.Group(); root.add(fallGrp);
-  const fall = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.3, 9.5)), mFall); fall.position.set(FALL_X, 4.75, -12.0); fallGrp.add(fall);
-  const channel = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.3, 3.4).rotateX(-Math.PI / 2)), mChannel); channel.position.set(FALL_X, 0.03, -10.3); fallGrp.add(channel);
-  const back = new THREE.Mesh(geo(new THREE.PlaneGeometry(4, 10)), track(own.mats, new THREE.MeshBasicMaterial({ color: 0x0a0510 }))); back.position.set(FALL_X, 5, -13.2); fallGrp.add(back);
-  const rimMat = track(own.mats, new THREE.MeshBasicMaterial({ color: 0x120810 }));
-  for (const sx of [-0.95, 0.95]) { const w = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 9.5, 0.9)), rimMat); w.position.set(FALL_X + sx, 4.75, -12.3); fallGrp.add(w); }
-
-  // distant crater (light): backdrop sprite, ~10 art px per unit
-  const cone = new THREE.Mesh(geo(new THREE.PlaneGeometry(30, 10)), mCone); cone.position.set(0, 0.3, -16.5); root.add(cone);
-  const CRATER = { x: 0.4, y: 4.0, z: -16.4 };
+  // The spillway's mouth feeds the river in the dark. The liquid withdraws
+  // as the cavern opens; its stone and brass surround remains.
+  const fallGrp = new THREE.Group();
+  fallGrp.position.set(SPILL.x, LAVA_Y + 0.04, SPILL.z + 1.39);
+  root.add(fallGrp);
+  const fallHeight = SPILL.y + 9 / 8 - fallGrp.position.y;
+  const fall = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.3, fallHeight)), mFall);
+  fall.position.y = fallHeight / 2;
+  const channel = new THREE.Mesh(geo(new THREE.PlaneGeometry(1.3, 0.6).rotateX(-Math.PI / 2)), mChannel);
+  channel.position.z = 0.3;
+  fallGrp.add(fall, channel);
 
   // ------------------------------------------------------------------ lights
   const hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1); root.add(hemi);
@@ -370,7 +227,7 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
   const smoke = billboards(low ? 8 : 14, 3, THREE.NormalBlending, false, tex(PXL.puffTile()));
   const S = Array.from({ length: smoke.n }, (_, i) => ({ i, x: 0, y: 0, z: 0, age: 0, life: 1, vy: 0.3, vx: 0, s0: 1, s1: 2 }));
   const ventsDay = [{ ...CRATER, w: 1.2, plume: true }, { x: -7.5, y: -0.4, z: -7.5, w: 2 }, { x: 7.5, y: -0.4, z: -7.5, w: 2 }];
-  const ventsNight = [{ x: FALL_X, y: 0.2, z: -10.4, w: 1.2 }, { x: 7.5, y: -0.4, z: -7.5, w: 2.5 }, { x: -7.8, y: -0.4, z: -7.5, w: 2.5 }, { x: 3.4, y: 0, z: -9.4, w: 2 }];
+  const ventsNight = [{ x: SPILL.x, y: 0.2, z: SPILL.z + 1.6, w: 1.2 }, { x: 7.5, y: -0.4, z: -7.5, w: 2.5 }, { x: -7.8, y: -0.4, z: -7.5, w: 2.5 }, { x: 3.4, y: 0, z: -9.4, w: 2 }];
   const spawnSmoke = (s, warm = false) => {
     const set = look.plume ? ventsDay : ventsNight, v = set[s.i % set.length], L = look.plume && v.plume;
     s.x = v.x + (Math.random() - 0.5) * v.w; s.y = v.y; s.z = v.z + (Math.random() - 0.5) * 0.6;
@@ -389,7 +246,7 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
 
   // heat glow hovering over the river
   const glows = billboards(10, 1, THREE.AdditiveBlending);
-  const GL = [[-5.5, 0.1, -3.8, 4.2], [5.6, 0.1, -3.4, 4.2], [-1.6, 0.0, -2.6, 3.4], [BAY.x, -0.2, BAY.z + 1.4, 2.6], [-8.2, 0.2, -5.4, 3.6], [8.4, 0.2, -5.6, 3.6], [-5.4, 0.8, -10.4, 3.0], [0.4, 0.2, -6.8, 3.8], ...BRAZ.map(([x, z]) => [x, 1.4, z, 2.6])];
+  const GL = [[-5.5, 0.1, -3.8, 4.2], [5.6, 0.1, -3.4, 4.2], [-1.6, 0.0, -2.6, 3.4], [BAY.x, -0.2, BAY.z + 1.4, 2.6], [-8.2, 0.2, -5.4, 3.6], [8.4, 0.2, -5.6, 3.6], [SPILL.x, 0.8, SPILL.z + 1.6, 3.0], [0.4, 0.2, -6.8, 3.8], ...BRAZ.map(([x, z]) => [x, 1.4, z, 2.6])];
   const stepGlows = (t) => {
     GL.forEach(([x, y, z, s], i) => setP(glows, i, x, y, z, s * (1 + Math.sin(t * 0.8 + i) * 0.05), 1, 0.38, 0.08, look.glowA * (0.8 + 0.2 * Math.sin(t * 1.3 + i * 2))));
     flush(glows);
@@ -451,11 +308,10 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
   function applySky() {
     const w = phaseWeights(cur.d, cur.k), ws = [w.night, w.dawn, w.day, w.dusk], mx = (key) => mixTree(ORDER.map((n) => KEYS[n][key]), ws);
     const { cloud: cl, rain, snow, fog: fg, storm: st } = cur, fl = flashV;
-    openness = clamp01(w.day + 0.85 * w.twi);
+    const openness = clamp01(w.day + 0.85 * w.twi);
     // the cave opens: the middle of the wall sinks, the cone appears, stalactites and the lavafall retreat
-    placeColumns(); placeStal(1 - sstep(0.1, 0.75, openness));
+    openCaldera(openness, 1 - sstep(0.1, 0.75, openness));
     const fk = 1 - sstep(0.3, 0.85, openness); fallGrp.scale.y = Math.max(0.001, fk); fallGrp.visible = fk > 0.02;
-    mCone.opacity = clamp01(openness * 1.1) * (1 - 0.6 * fg); cone.visible = mCone.opacity > 0.02;
     // textures: the cave art at night, the crater art by day (cross-faded per pixel in the shader)
     U.uNight.value = clamp01(w.night + 0.4 * w.twi);
     const gr = mx('grade'), dark = 1 - 0.28 * cl - 0.12 * st; U.uGrade.value.set(gr[0] * dark, gr[1] * dark, gr[2] * dark);
@@ -545,7 +401,6 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
     setColorScheme,
     flash: strike,
     update(dt, t) {
-      cone.rotation.y = Math.atan2(camera.position.x - cone.position.x, camera.position.z - cone.position.z); // the far backdrop always faces the viewer
       dt = Math.max(0, Math.min(dt, 0.1)); t = Math.max(0, t); life += dt; // (the first frame's dt and t can be slightly negative)
       stepState(dt); stepLightning(dt);
       if (dirty) applySky();
@@ -553,7 +408,7 @@ export function createEnvironment({ THREE, renderer, scene, camera, colorScheme 
       clock = t;
       rainFx.u.uTime.value = snowFx.u.uTime.value = t;
       mLava.map.offset.x = (t * 0.07) % 1; mGlint.map.offset.set((t * 0.16) % 1, Math.sin(t * 0.3) * 0.02);
-      mChannel.map.offset.y = (t * 0.18) % 1; mFall.map.offset.y = (t * 0.55) % 1; mLip.map.offset.y = (t * 0.1) % 1;
+      mChannel.map.offset.y = (t * 0.18) % 1; mFall.map.offset.y = (t * 0.55) % 1;
       mRune.opacity = 0.65 + 0.35 * Math.sin(t * 1.7);
       for (const p of pts) p.intensity = p.userData.base * (1 + 0.1 * Math.sin(t * 5.1 + p.userData.ph) + 0.06 * Math.sin(t * 11.3 + p.userData.ph * 2));
       stepEmbers(dt); stepSmoke(dt); stepGlows(t); stepFlames(t); stepAsh(dt, t); if (hazeAmt > 0.01) stepHaze(t);

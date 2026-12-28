@@ -235,12 +235,12 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
 
   // ---------- environment ----------
   function loadEnvironment(theme) {
-    if (env) { trimGuestPlinths(3); scene.remove(env.root); env.dispose(); }
+    if (env) { scene.remove(env.root); env.dispose(); }
     scene.fog = null; scene.background = null;
     env = createEnvironment(theme, { THREE, renderer, scene, camera, colorScheme: scheme, sky, reducedMotion, quality: 'high' });
     envSkyKey = '';
     envTheme = theme;
-    stage = { ...env.stage, players: [], plinths: [...env.stage.plinths] };
+    stage = { ...env.stage, players: [] };
     scene.add(env.root);
     if (env.background != null) scene.background = typeof env.background === 'number' ? new THREE.Color(env.background) : env.background;
     scene.fog = env.fog ?? null;
@@ -250,7 +250,7 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     controls.target.copy(targetVec(c.target));
     snapCamera(targetVec(c.target), c.distance, defaultPolar(), defaultAzimuth());
     focusTarget = null;
-    plinthAt.length = 0; ringKey = '';
+    ringKey = '';
     layoutPlayers(true);
     if (bossEnt) bossEnt.group.position.copy(targetVec(bossSpot()));
     focusFit = null;
@@ -331,36 +331,17 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
   // board's places). The env's spots (stage.players) are moved in place and its plinths (stage.plinths, three groups) follow; the heroes walk to
   // their spots and the plinths slide the same way (instantly under reduced motion). The cracks and the framing follow the spots.
   let ringKey = '', ring = null;
-  const plinthAt = []; // where each plinth group is now (it eases to stage.players[i])
-  // The environment owns the three decorated podium plinths; the scene owns the plain guest seats.
-  function trimGuestPlinths(count) {
-    while (stage.plinths.length > count) {
-      const g = stage.plinths.pop(); g.removeFromParent(); disposeTree(g);
-    }
-    plinthAt.length = Math.min(plinthAt.length, count);
-  }
-  function syncPlinths() {
-    stage.players = ring.players;
-    trimGuestPlinths(ring.players.length);
-    while (stage.plinths.length < ring.players.length) {
-      const { x, y, z } = ring.players[stage.plinths.length];
-      // the raid stands on the ground: an empty group keeps the plinth list in step with the spots
-      const g = new THREE.Group();
-      if (y > 0) { const pad = new THREE.Mesh(new THREE.BoxGeometry(PLINTH.w, y, PLINTH.d), new THREE.MeshStandardMaterial({ color: 0x656171 })); pad.position.y = y / 2; g.add(pad); }
-      g.position.set(x, 0, z);
-      env.root.add(g); stage.plinths.push(g);
-    }
-  }
+  // Only the podium moves. Everyone below third stands directly on the arena floor.
   function layoutPlayers(snap) {
     if (!stage) return;
     const places = {};
     for (const e of players.values()) places[e.id] = e.place;
     const b = stage.boss;
     ring = ringLayout(state.locations ?? {}, places, { x: b.x, z: b.z, boss: b.y, bossWidth: bossEnt ? bossEnt.width : undefined, raid: stage.raid });
-    syncPlinths();
-    stage.players.forEach((t, i) => {
-      plinthAt[i] ??= new THREE.Vector3(t.x, 0, t.z);
-      if (snap || reducedMotion) { plinthAt[i].set(t.x, 0, t.z); stage.plinths?.[i]?.position.set(t.x, 0, t.z); }
+    stage.players = ring.players;
+    if (snap || reducedMotion) stage.plinths.forEach((plinth, i) => {
+      const { x, z } = stage.players[i];
+      plinth.position.set(x, 0, z);
     });
     for (const [i, plinth] of ring.plinths.entries()) {
       if (plinth.id == null) continue;
@@ -916,11 +897,10 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
     const mode = combatMode(bossEnt);
     ambientTick(dt, mode);
     updateClash(dt, mode);
-    stage.players.forEach((t, i) => {
-      const cur = plinthAt[i];
-      if (!cur || (cur.x === t.x && cur.z === t.z)) return;
+    stage.plinths.forEach(({ position: cur }, i) => {
+      const t = stage.players[i];
+      if (cur.x === t.x && cur.z === t.z) return;
       if (reducedMotion || Math.hypot(t.x - cur.x, t.z - cur.z) < 1e-3) cur.set(t.x, 0, t.z); else cur.x += (t.x - cur.x) * ease, cur.z += (t.z - cur.z) * ease;
-      stage.plinths?.[i]?.position.set(cur.x, 0, cur.z);
     });
     for (const e of players.values()) {
       if (!reducedMotion && !e.driven && e.pos.distanceToSquared(e.spot) > 1e-6) e.pos.lerp(e.spot, ease);
@@ -1060,7 +1040,7 @@ export function createScene(canvas, { reducedMotion = false } = {}) {
       for (const e of players.values()) disposePlayer(e);
       players.clear();
       if (bossEnt) disposeBoss(bossEnt);
-      if (env) { trimGuestPlinths(3); scene.remove(env.root); env.dispose(); }
+      if (env) { scene.remove(env.root); env.dispose(); }
       markerTex.dispose();
       controls.dispose();
       renderer.dispose();

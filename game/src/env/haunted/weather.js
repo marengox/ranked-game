@@ -139,9 +139,9 @@ export function createWeather(THREE, { root, renderer, camera, gradient, reduced
   const lumps = [], cones = []; // [x, y, z, sx, sy, sz, ry, tilt]
   const lump = (x, y, z, sx, sy, sz, ry = 0) => lumps.push([x, y, z, sx, sy, sz, ry]);
   const cone = (x, y, z, sx, sy, sz) => cones.push([x, y, z, sx, sy, sz, 0]);
-  // graves (kind, x, z, scale) must match the graves in index.js: caps on arches, cross arms and plinths
+  // graves (kind, x, z, scale) must match the graves in relics.js: caps on arches, cross arms and plinths
   const addGrave = (kind, x, z, s) => {
-    if (kind === 'tomb') lump(x, 0.8 * s, z, 0.62 * s, 0.17 * s, 0.38 * s);
+    if (kind === 'tomb') lump(x, 0.86 * s, z, 0.62 * s, 0.17 * s, 0.38 * s);
     else if (kind === 'cross') { lump(x, 1.68 * s, z, 0.3 * s, 0.1 * s, 0.3 * s); lump(x, 1.3 * s, z, 0.95 * s, 0.1 * s, 0.29 * s); lump(x, 0.26 * s, z, 0.8 * s, 0.08 * s, 0.6 * s); }
     else if (kind === 'obelisk') { cone(x, 2.0 * s, z, 0.24 * s, 0.34 * s, 0.24 * s); lump(x, 0.3 * s, z, 0.9 * s, 0.08 * s, 0.9 * s); }
   };
@@ -157,8 +157,6 @@ export function createWeather(THREE, { root, renderer, camera, gradient, reduced
   const patchMat = new THREE.MeshToonMaterial({ gradientMap: gradient, map: patchTex, transparent: true, alphaTest: 0.45, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }); mats.push(patchMat);
   const patchG = new THREE.CircleGeometry(11.5, 40); patchG.rotateX(-Math.PI / 2); patchG.translate(0, 0.035, -1.5);
   mesh(patchG, patchMat, 2);
-  const ringTier = (r0, r1, y) => { const g = new THREE.RingGeometry(r0, r1, 48); g.rotateX(-Math.PI / 2); g.translate(0, y, -4.6); const uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, g.attributes.position.getX(k) / 3, g.attributes.position.getZ(k) / 3); const o = mesh(g, patchMat, 3); return o; };
-  ringTier(3.0, 3.5, 0.46); ringTier(2.5, 3.0, 0.86);
 
   const col = new THREE.Color();
   let flash = 0, nextStrike = 2.2, strikeAt = -1, boltI = 0, boltT = 99, sr2 = rng(4242);

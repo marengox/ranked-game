@@ -3,18 +3,19 @@
 // bats; a warm dawn; a pale hazy day; a cool dusk) by daylight (look.js), then draws the weather its own way: slanted
 // rain with ripples and puddle glints, snow settling on the graves, a thicker purple mist, lightning in the tower window
 // (weather.js). setColorScheme('dark'|'light') stays as the fallback: night / day.
-// Stylised low-poly toon geometry with hand-drawn pixel textures (paint.js), see docs/ranked-game.md "Environment module".
+// Solid voxel masonry and inlay (scenery.js); only the sky and effects use painted sprites.
 import { createTextures } from './textures.js';
 import { rng } from './kit.js';
-import { merge, place, texBox, texCyl, wallRing } from './geo.js';
+import { buildCourt } from './scenery.js';
+import { graves, lanternSpots } from './relics.js';
 import { timeLook, weatherLook, weatherTargets, hex, clamp, ease, WEATHERS as WEATHER_KINDS } from './look.js';
 import * as SP from './skypaint.js';
 import { createWeather } from './weather.js';
 import { toCanvas } from '../../pixel/engine.js';
-import { combatLayout, PLINTH } from '../combat.js';
+import { combatLayout } from '../combat.js';
 
 // textures whose night and day paintings differ: blended in the shader by the daylight (setSky), not swapped
-const DUAL = new Set(['brick', 'graveBlocks', 'floor', 'front1', 'front2', 'front3', 'top1', 'top2', 'top3', 'daisTop', 'runeGlow', 'daisSide', 'horizon', 'windowArt', 'door', 'batA', 'batB']);
+const DUAL = new Set(['horizon', 'batA', 'batB']);
 const MAP_FRAG = `#ifdef USE_MAP
   vec4 sampledDiffuseColor = mix( texture2D( map, vMapUv ), texture2D( tMap2, vMapUv ), uMix );
   diffuseColor *= sampledDiffuseColor;
@@ -23,19 +24,14 @@ const C0 = { x: 0, y: 4, z: 14 }; // the default camera: sun and moon are placed
 const dirFromCamera = (az, el, dist = 58) => [C0.x + Math.sin(az) * Math.cos(el) * dist, C0.y + Math.sin(el) * dist, C0.z - Math.cos(az) * Math.cos(el) * dist];
 
 // ---- layout (world units, ground y = 0) ----
-const CZ = -1.5, WR = 9.5;                 // centre z and radius of the tower's curved back wall
+const CZ = -1.5, WR = 9.5;                 // centre z and inscribed radius of the old curtain
 // Combat stage (src/env/combat.js): the boss stands on the dais at the middle of the crypt floor, in front of the window, and the heroes' plinths
 // stand on a ring round it (the scene moves them, stage.plinths, to where each player is). Nothing else stands inside RING.r + 1.2 of the dais.
-const LAYOUT = combatLayout({ x: 0, z: -1.0, boss: 0.7 });
-const DAIS = { x: LAYOUT.boss.x, z: LAYOUT.boss.z, r1: 2.2, h1: 0.2, r2: 1.95, h2: 0.45, r3: 1.7, h3: 0.7 };
-const PODIUMS = LAYOUT.plinths.map((p) => ({ ...p, w: PLINTH.w })); // 1st, 2nd, 3rd: top height, width (the plinths are groups at the origin of each: stage.plinths)
-const POD_D = PLINTH.d;
-
-const snap = (v) => Math.round(v * 2) / 2; // wall tops follow the brick rows (half a unit)
-
 export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark', reducedMotion = false, quality = 'high' }) {
   const root = new THREE.Group();
   root.name = 'haunted';
+  const layout = combatLayout({ x: 0, z: -1.0, boss: 0.7 });
+  const dais = { ...layout.boss, radius: 2.2 };
   const tex = createTextures(THREE);
   const lowQ = quality === 'low';
   const geos = [], mats = [], swaps = []; // swaps: [material, prop, textureName]; DUAL textures also carry their daylight painting (see addDual)
@@ -47,7 +43,6 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
   gradient.magFilter = gradient.minFilter = THREE.NearestFilter; gradient.generateMipmaps = false;
 
   const track = (m) => { mats.push(m); return m; };
-  const toon = (name, o = {}) => { const m = track(new THREE.MeshToonMaterial({ gradientMap: gradient, ...o })); if (name) swaps.push([m, 'map', name]); return m; };
   const basic = (name, o = {}) => { const m = track(new THREE.MeshBasicMaterial(o)); if (name) swaps.push([m, 'map', name]); return m; };
   const mesh = (g, m, parent = root) => { geos.push(g); const o = new THREE.Mesh(g, m); parent.add(o); return o; };
 
@@ -68,193 +63,39 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
   // weather layers: clouds, stars, rain, snow, ripples, puddles, lightning, snow on the stone
   const weather = createWeather(THREE, { root, renderer, gradient, reducedMotion, lowQ, geos, mats });
 
-  // ================= floor =================
-  const floorG = new THREE.CircleGeometry(13, 64); floorG.rotateX(-Math.PI / 2);
-  const floorMat = toon('floor'), floor = mesh(floorG, floorMat); floor.position.set(0, 0, CZ);
-
-  // a huge plane in the fog colour: the ground melts into the haze, no visible world edge
+  // Far below the stepped edge of the courtyard the void melts into mist.
   const skirtMat = basic(null, { color: 0x2a2062, fog: false });
-  const skirtG = new THREE.CircleGeometry(65, 32); skirtG.rotateX(-Math.PI / 2);
-  const skirt = mesh(skirtG, skirtMat); skirt.position.y = -0.06;
+  const skirt = mesh(new THREE.PlaneGeometry(115, 115).rotateX(-Math.PI / 2), skirtMat);
+  skirt.position.y = -1.5;
 
   // distant skyline: misty hills, dead trees and ruined spires all around
   const horizonMat = basic('horizon', { transparent: true, alphaTest: 0.5, fog: false, side: THREE.BackSide });
   const horizon = mesh(new THREE.CylinderGeometry(46, 46, 30, 64, 1, true), horizonMat); horizon.position.set(0, 11, CZ); horizon.renderOrder = -50;
 
-  // ================= tower wall =================
-  const hash = (i) => { const r = rng(i * 7919 + 11); return r(); };
-  const wallH = (a, i) => {
-    const ab = Math.abs(a), j = hash(i);
-    let h = 10 + (j < 0.2 ? -0.5 : 0);
-    if (ab > 1.0) h = a > 0 ? 5 - (ab - 1.25) * 3 + j * 1.2 : 10 - (ab - 1.0) * 8 - j * 1.5;
-    if (ab > 1.7) h = 1 + j * 1.2;
-    if (a > 0.2 && a < 1.25) h = Math.min(h, snap(2 + (a < 0.27 ? 3 : 0) + j * 1.2));
-    return snap(h);
-  };
-  const wallGeo = wallRing(THREE, { cx: 0, cz: CZ, r: WR, thick: 0.9, a0: -2.6, a1: 2.6, segs: 104, height: wallH, tile: 2 });
-  const wallMat = toon('brick'); mesh(wallGeo, wallMat);
-  // pillars, window sill, ledge, rubble: one stonework mesh
-  const stone = [];
-  const at = (a, rad) => [rad * Math.sin(a), 0, CZ - rad * Math.cos(a)];
-  for (const a of [-0.3, -0.8, 0.8, -1.2, 1.3, -1.45, 1.5]) {
-    const hgt = wallH(a, Math.round((a + 2.6) / 0.05)) + 0.5, [px, , pz] = at(a, WR - 0.3);
-    stone.push(place(THREE, texBox(THREE, 1.0, hgt, 0.9, 2), px, hgt / 2, pz, -a));
-    stone.push(place(THREE, texBox(THREE, 1.3, 0.35, 1.2, 2), px, hgt + 0.1, pz, -a)); // cap
-    weather.lump(px, hgt + 0.27, pz, 1.2, 0.14, 1.1, -a);
-    stone.push(place(THREE, texBox(THREE, 1.3, 0.5, 1.2, 2), px, 0.25, pz, -a));        // plinth
-  }
-  { const [px, , pz] = at(0, WR - 0.25); stone.push(place(THREE, texBox(THREE, 4.3, 0.35, 0.9, 2), px, 0.85, pz + 0.1, 0)); } // window sill
-  { // low ledge skirting along the wall foot
-    stone.push(wallRing(THREE, { cx: 0, cz: CZ, r: WR - 0.55, thick: 0.55, a0: -1.5, a1: 1.5, segs: 30, height: (a, i) => 0.5 + (hash(i + 99) < 0.2 ? 0.5 : 0), tile: 2 }));
-  }
-  mesh(merge(THREE, stone), wallMat);
-
-  // window: stained glass in front of the wall, a dark recess behind it
-  const winMat = basic('windowArt', { transparent: true, alphaTest: 0.3, fog: false });
-  const win = mesh(new THREE.PlaneGeometry(3.5, 6.5), winMat); win.position.set(0, 1.0 + 3.25, CZ - WR + 0.55);
-  const recess = mesh(new THREE.PlaneGeometry(3.7, 6.7), basic(null, { color: 0x05030c })); recess.position.set(0, 1.0 + 3.25, CZ - WR + 0.5);
+  const { plinths, lamps, trees, candles: candleSpots, wallMat, floorMat, treeMat, ironMat, winMat, runeMat } =
+    buildCourt(THREE, { root, geos, track, weather, layout, glow: tex.get('glow') });
   // soft dark backdrop behind the boss so a purple or ghostly boss reads against the glass
   const shadeMat = track(new THREE.SpriteMaterial({ color: 0x000000, transparent: true, depthWrite: false, fog: false, opacity: 0.6 })); swaps.push([shadeMat, 'map', 'glow']);
-  const shade = new THREE.Sprite(shadeMat); shade.position.set(LAYOUT.boss.x * 0.8, 2.8, CZ - WR + 0.8); shade.scale.set(7.5, 8, 1); shade.renderOrder = 2; root.add(shade);
-  // crypt door in the wall on the left
-  { const a = -0.55, [dx, , dz] = at(a, WR - 0.38); const d = mesh(new THREE.PlaneGeometry(1.75, 2.75), basic('door', { transparent: true, alphaTest: 0.3 })); d.position.set(dx, 1.375, dz); d.rotation.y = -a; }
-
-  // ================= dais (boss): three stepped tiers, the rune slab on top =================
-  const daisSide = toon('daisSide');
-  const tierMesh = (r, hLow, hHigh, topName) => {
-    const g = texCyl(THREE, r, r + 0.06, hHigh - hLow, 48, 1, (hHigh - hLow) * 2, 2);
-    const m = mesh(g, [daisSide, toon(topName), toon(null, { color: 0x000000 })]); m.position.set(DAIS.x, (hLow + hHigh) / 2, DAIS.z); return m;
-  };
-  tierMesh(DAIS.r1, 0, DAIS.h1, 'graveBlocks'); tierMesh(DAIS.r2, DAIS.h1, DAIS.h2, 'graveBlocks');
-  { const g = texCyl(THREE, DAIS.r3, DAIS.r3 + 0.05, DAIS.h3 - DAIS.h2, 48, 1, (DAIS.h3 - DAIS.h2) * 2); const m = mesh(g, [daisSide, toon('daisTop'), toon(null, { color: 0x000000 })]); m.position.set(DAIS.x, (DAIS.h2 + DAIS.h3) / 2, DAIS.z); }
-  const runeMat = basic('runeGlow', { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0.9, color: 0xffffff, fog: false });
-  const runeG = new THREE.CircleGeometry(DAIS.r3, 48); runeG.rotateX(-Math.PI / 2);
-  const rune = mesh(runeG, runeMat); rune.position.set(DAIS.x, DAIS.h3 + 0.01, DAIS.z); rune.renderOrder = 3;
-
-  // ================= podiums: plinth, numbered body, two-step cap stone =================
-  const plinths = PODIUMS.map((pd) => { const g = new THREE.Group(); g.position.set(pd.x, 0, pd.z); root.add(g); return g; });
-  PODIUMS.forEach((pd, i) => {
-    const box = (w, h, d, y, mats) => {
-      const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, sz = [[d, h], [d, h], null, [w, d], null, [w, h]];
-      for (const f of [0, 1, 3, 5]) for (let k = 0; k < 4; k++) uv.setXY(f * 4 + k, uv.getX(f * 4 + k) * sz[f][0], uv.getY(f * 4 + k) * sz[f][1]);
-      const m = mesh(g, mats, plinths[i]); m.position.set(0, y, 0); return m;
-    };
-    const side = toon('graveBlocks'), bodyH = pd.h - 0.24;
-    box(pd.w, bodyH, POD_D, 0.1 + bodyH / 2, [side, side, side, side, toon('front' + (i + 1)), side]);
-    box(pd.w + 0.18, 0.07, POD_D + 0.18, pd.h - 0.105, [side, side, side, side, side, side]);
-    box(pd.w + 0.3, 0.07, POD_D + 0.3, pd.h - 0.035, [side, side, toon('top' + (i + 1)), side, side, side]);
-    { const g = new THREE.BoxGeometry(pd.w + 0.3, 0.1, POD_D + 0.3).translate(0, 0.05, 0), uv = g.attributes.uv; for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * 2.3, uv.getY(k) * 0.3); mesh(g, toon('graveBlocks'), plinths[i]); }
+  const shade = new THREE.Sprite(shadeMat); shade.position.set(layout.boss.x * 0.8, 2.8, CZ - WR + 0.8); shade.scale.set(7.5, 8, 1); shade.renderOrder = 2; root.add(shade);
+  const lights = lamps.map(([x, , z]) => {
+    const light = new THREE.PointLight(0xffa83a, 14, 10, 1.6);
+    light.position.set(x, 2.1, z + 0.2);
+    root.add(light);
+    return light;
   });
 
-  // ================= props: graves, trees, fence, lanterns =================
-  const gr = rng(21), graveParts = [], shadows = [];
-  const blob = (x, z, rx, rz) => { const g = new THREE.CircleGeometry(1, 20); g.rotateX(-Math.PI / 2); g.scale(rx, 1, rz); g.translate(x, 0.02, z); shadows.push(g); };
-  const tomb = () => [texBox(THREE, 0.8, 0.9, 0.3, 1), place(THREE, texCyl(THREE, 0.4, 0.4, 0.3, 14, 1), 0, 0.45, 0, 0, Math.PI / 2), texBox(THREE, 1.0, 0.18, 0.55, 1).translate(0, -0.36, 0)];
-  const cross = () => [texBox(THREE, 0.24, 1.7, 0.24, 1).translate(0, 0.85, 0), texBox(THREE, 0.95, 0.24, 0.24, 1).translate(0, 1.2, 0), texBox(THREE, 0.8, 0.28, 0.6, 1).translate(0, 0.14, 0)];
-  const obelisk = () => [place(THREE, texCyl(THREE, 0.17, 0.34, 1.6, 4, 1), 0, 1.12, 0, Math.PI / 4), place(THREE, texCyl(THREE, 0.01, 0.17, 0.3, 4, 1), 0, 2.07, 0, Math.PI / 4), texBox(THREE, 0.9, 0.32, 0.9, 1).translate(0, 0.16, 0)];
-  const column = () => [texBox(THREE, 0.7, 0.35, 0.7, 1).translate(0, 0.17, 0), place(THREE, texCyl(THREE, 0.28, 0.32, 0.8, 8, 1), 0, 0.72, 0), place(THREE, texBox(THREE, 0.52, 0.25, 0.5, 1), 0.06, 1.2, 0, 0.4, 0, 0.35)];
-  const KINDS = { tomb, cross, obelisk, column };
-  const graves = [ // kind, x, z, rotation, scale: a small deliberate group each side, two far ones by the wall
-    ['obelisk', -7.6, -3.0, 0.1, 1.1], ['tomb', -7.2, -0.3, -0.15, 0.95], ['cross', -8.1, 1.4, 0.2, 1.0],
-    ['cross', 5.9, -2.6, -0.15, 1.05], ['tomb', 6.6, 0.0, 0.2, 1.0], ['tomb', 7.5, 2.0, -0.3, 0.85],
-    ['tomb', -3.1, -7.2, 0.1, 0.9], ['cross', 3.3, -7.3, -0.1, 0.95],
-  ];
-  for (const [kind, x, z, ry, s] of graves) {
-    for (const g of KINDS[kind]()) { g.scale(s, s, s); place(THREE, g, x, 0, z, ry, (gr() - 0.5) * 0.06, (gr() - 0.5) * 0.08); graveParts.push(g); }
-    blob(x, z, 0.8 * s, 0.6 * s);
-  }
-  mesh(merge(THREE, graveParts), toon('graveBlocks'));
-
-  // dead trees: recursive tapered branches, one flat-colour mesh
-  const treeMat = toon(null, { color: 0x241f3c });
-  const treeParts = [], tr = rng(5), up = new THREE.Vector3(0, 1, 0);
-  const branch = (p, dir, len, rad, depth) => {
-    const g = new THREE.CylinderGeometry(rad * 0.62, rad, len, 5, 1, true), q = new THREE.Quaternion().setFromUnitVectors(up, dir.clone().normalize());
-    g.applyMatrix4(new THREE.Matrix4().compose(p.clone().addScaledVector(dir, len / 2), q, new THREE.Vector3(1, 1, 1)));
-    treeParts.push(g);
-    if (depth <= 0) return;
-    const end = p.clone().addScaledVector(dir, len), n = depth > 2 ? 2 : 2 + ((tr() * 2) | 0);
-    for (let k = 0; k < n; k++) {
-      const d = dir.clone().applyAxisAngle(new THREE.Vector3(tr() - 0.5, 0, tr() - 0.5).normalize(), (k % 2 ? -1 : 1) * (0.35 + tr() * 0.5)); d.y += 0.15;
-      branch(end, d, len * (0.66 + tr() * 0.12), rad * 0.62, depth - 1);
-    }
-  };
-  for (const [x, z, h, lean] of [[-8.6, -3.0, 3.4, 0.12], [8.8, -5.0, 3.0, -0.14], [-6.4, -8.0, 2.4, 0.08]]) {
-    const before = treeParts.length;
-    branch(new THREE.Vector3(x, 0, z), new THREE.Vector3(lean, 1, 0.05), h, 0.26, 4);
-    void before;
-    blob(x, z, 0.9, 0.7);
-  }
-  mesh(merge(THREE, treeParts), treeMat);
-
-  // iron fence along the open sides
-  const fenceParts = [];
-  for (const side of [-1, 1]) {
-    const pts = [];
-    for (let a = 1.05; a <= 1.95; a += 0.07) pts.push([side * 8.6 * Math.sin(a), CZ - 8.6 * Math.cos(a)]);
-    pts.forEach(([x, z], i) => {
-      fenceParts.push(new THREE.BoxGeometry(0.07, 1.5, 0.07).translate(x, 0.75, z));
-      fenceParts.push(new THREE.ConeGeometry(0.07, 0.2, 4).translate(x, 1.6, z));
-      if (i) { const [x0, z0] = pts[i - 1], len = Math.hypot(x - x0, z - z0), ang = Math.atan2(x - x0, z - z0); for (const y of [0.35, 1.15]) fenceParts.push(place(THREE, new THREE.BoxGeometry(0.05, 0.06, len), (x + x0) / 2, y, (z + z0) / 2, ang)); }
-    });
-  }
-  const ironMat = toon(null, { color: 0x1a1628 });
-  mesh(merge(THREE, fenceParts), ironMat);
-
-  // lanterns on iron posts; glowing glass, a halo and a flickering light each
-  const lanternSpots = [[-6.6, -5.0], [6.6, -5.0], [-4.3, -8.0], [4.3, -8.0]]; // all of them outside the ring of plinths (about 5.2 from the dais)
-  const postParts = [], lanternMat = basic('lantern', { fog: false });
-  const lampGeo = new THREE.BoxGeometry(0.4, 0.5, 0.4), lanternMeshes = [], lights = [];
-  for (const [x, z] of lanternSpots) {
-    postParts.push(new THREE.CylinderGeometry(0.05, 0.08, 2.6, 6).translate(x, 1.3, z), new THREE.BoxGeometry(0.28, 0.2, 0.28).translate(x, 0.1, z));
-    postParts.push(new THREE.BoxGeometry(0.5, 0.05, 0.05).translate(x + (x > 0 ? -0.22 : 0.22), 2.55, z));
-    postParts.push(new THREE.ConeGeometry(0.34, 0.26, 4).rotateY(Math.PI / 4).translate(x + (x > 0 ? -0.42 : 0.42), 2.2 + 0.4, z));
-    const lm = new THREE.Mesh(lampGeo, lanternMat); lm.position.set(x + (x > 0 ? -0.42 : 0.42), 2.2, z); root.add(lm); lanternMeshes.push(lm);
-    weather.cone(lm.position.x, 2.5, z, 0.56, 0.3, 0.56);
-    blob(x, z, 0.5, 0.5);
-    const L = new THREE.PointLight(0xffa83a, 14, 10, 1.6); L.position.set(lm.position.x, 2.1, z + 0.2); root.add(L); lights.push(L);
-  }
-  mesh(merge(THREE, postParts), ironMat);
-  geos.push(lampGeo);
-
-  // soft ground shadows (one mesh)
-  blob(DAIS.x, DAIS.z, DAIS.r1 + 0.4, DAIS.r1 + 0.35);
-  const shadowMat = basic('glow', { color: 0x000000, transparent: true, opacity: 0.5, depthWrite: false });
-  const shadowMesh = mesh(merge(THREE, shadows), shadowMat); shadowMesh.renderOrder = 1;
-  PODIUMS.forEach((pd, i) => { const g = new THREE.CircleGeometry(1, 20); g.rotateX(-Math.PI / 2); g.scale(pd.w / 2 + 0.35, 1, POD_D / 2 + 0.3); g.translate(0, 0.02, 0.1); const m = mesh(g, shadowMat, plinths[i]); m.renderOrder = 1; });
-
-  // ================= candles + flames =================
-  const candleSpots = [];
-  const cluster = (x, y, z, n = 2) => { for (let i = 0; i < n; i++) candleSpots.push([x + (i ? 0.13 * (i % 2 ? 1 : -1) : 0), y, z + i * 0.09, 0.16 + ((i * 7 + candleSpots.length) % 3) * 0.07]); };
-  // round the dais: on its lowest step, all the way round (the plinths stand further out)
-  for (let k = 0; k < 14; k++) { const f = (k / 14) * Math.PI * 2 + 0.2, r = (DAIS.r1 + DAIS.r2) / 2; cluster(DAIS.x + r * Math.sin(f), DAIS.h1, DAIS.z + r * Math.cos(f), k % 2 ? 2 : 3); }
-  const candleGeo = new THREE.CylinderGeometry(0.045, 0.055, 1, 6), candles = new THREE.InstancedMesh(candleGeo, toon(null, { color: 0xe6dcc0 }), candleSpots.length);
-  geos.push(candleGeo); root.add(candles);
-  candleSpots.forEach(([x, y, z, h], i) => { candles.setMatrixAt(i, new THREE.Matrix4().compose(new THREE.Vector3(x, y + h / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, h, 1))); });
+  // ================= flames + lamplight =================
   const flameMat = track(new THREE.PointsMaterial({ size: 0.34, transparent: true, alphaTest: 0.4, depthWrite: false, sizeAttenuation: true })); swaps.push([flameMat, 'map', 'flame0']);
   const flameG = new THREE.BufferGeometry(); geos.push(flameG);
   flameG.setAttribute('position', new THREE.Float32BufferAttribute(candleSpots.flatMap(([x, y, z, h]) => [x, y + h + 0.1, z]), 3));
   const flames = new THREE.Points(flameG, flameMat); flames.frustumCulled = false; root.add(flames);
   const haloMat = track(new THREE.PointsMaterial({ size: 1.3, color: 0xffa83a, transparent: true, opacity: 0.4, depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true, fog: false })); swaps.push([haloMat, 'map', 'glow']);
   const haloG = new THREE.BufferGeometry(); geos.push(haloG);
-  haloG.setAttribute('position', new THREE.Float32BufferAttribute([...candleSpots.flatMap(([x, y, z, h]) => [x, y + h + 0.15, z]), ...lanternMeshes.flatMap((l) => [l.position.x, l.position.y, l.position.z])], 3));
+  haloG.setAttribute('position', new THREE.Float32BufferAttribute([...candleSpots.flatMap(([x, y, z, h]) => [x, y + h + 0.15, z]), ...lamps.flat()], 3));
   const halos = new THREE.Points(haloG, haloMat); halos.frustumCulled = false; root.add(halos);
-  // every plinth carries its own candles (two on its top, a few on the ground in front), so they travel with it when the scene moves it
-  PODIUMS.forEach((pd, i) => {
-    const spots = [], add = (x, y, z, n) => { for (let k = 0; k < n; k++) spots.push([x + (k ? 0.13 * (k % 2 ? 1 : -1) : 0), y, z + k * 0.09, 0.16 + ((k * 7 + spots.length + i) % 3) * 0.07]); };
-    add(-0.72, pd.h, 0.5, 2); add(0.72, pd.h, 0.5, 2); add(i === 1 ? -0.5 : 0.4, 0, 1.3, i === 2 ? 2 : 3);
-    const inst = new THREE.InstancedMesh(candleGeo, candles.material, spots.length);
-    spots.forEach(([x, y, z, h], k) => inst.setMatrixAt(k, new THREE.Matrix4().compose(new THREE.Vector3(x, y + h / 2, z), new THREE.Quaternion(), new THREE.Vector3(1, h, 1))));
-    inst.frustumCulled = false; plinths[i].add(inst);
-    const fg = new THREE.BufferGeometry(), hg = new THREE.BufferGeometry(); geos.push(fg, hg);
-    fg.setAttribute('position', new THREE.Float32BufferAttribute(spots.flatMap(([x, y, z, h]) => [x, y + h + 0.1, z]), 3));
-    hg.setAttribute('position', new THREE.Float32BufferAttribute(spots.flatMap(([x, y, z, h]) => [x, y + h + 0.15, z]), 3));
-    const fl = new THREE.Points(fg, flameMat), ha = new THREE.Points(hg, haloMat); fl.frustumCulled = ha.frustumCulled = false; plinths[i].add(fl, ha);
-  });
-
   // ================= wisps (ghost fire) rising among the graves =================
   const nWisp = lowQ ? 10 : 22, wr = rng(77), wisp = [];
-  for (let i = 0; i < nWisp; i++) { const g = i % 2 === 1 ? ['', Math.sin(i) * 4.4, DAIS.z + 1 + Math.cos(i * 1.7) * 3] : graves[i % graves.length]; wisp.push({ x: g[1] + (wr() - 0.5) * 2, z: g[2] + (wr() - 0.5) * 2, ph: wr() * 10, sp: 0.18 + wr() * 0.18, sw: 0.2 + wr() * 0.4 }); }
+  for (let i = 0; i < nWisp; i++) { const g = i % 2 === 1 ? ['', Math.sin(i) * 4.4, dais.z + 1 + Math.cos(i * 1.7) * 3] : graves[i % graves.length]; wisp.push({ x: g[1] + (wr() - 0.5) * 2, z: g[2] + (wr() - 0.5) * 2, ph: wr() * 10, sp: 0.18 + wr() * 0.18, sw: 0.2 + wr() * 0.4 }); }
   const wispG = new THREE.BufferGeometry(); geos.push(wispG);
   const wispPos = new Float32Array(nWisp * 3), wispCol = new Float32Array(nWisp * 3);
   wispG.setAttribute('position', new THREE.BufferAttribute(wispPos, 3)); wispG.setAttribute('color', new THREE.BufferAttribute(wispCol, 3));
@@ -288,7 +129,7 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
   const beamMats = [];
   for (const [xt, xb, wt, col] of [[-0.9, -2.6, 1.0, 0x6af0b0], [0.2, 0.4, 1.8, 0xb08cff], [1.1, 2.9, 1.1, 0x9a70ff]]) {
     const m = track(new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.2, side: THREE.DoubleSide, color: col, fog: false })); swaps.push([m, 'map', 'beam']); beamMats.push(m);
-    const zt = CZ - WR + 0.9, zb = DAIS.z + 2.4, yt = 6.0, yb = 0.2, wb = wt * 2.2, g = new THREE.BufferGeometry();
+    const zt = CZ - WR + 0.9, zb = dais.z + 2.4, yt = 6.0, yb = 0.2, wb = wt * 2.2, g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([xt - wt, yt, zt, xt + wt, yt, zt, xb + wb, yb, zb, xt - wt, yt, zt, xb + wb, yb, zb, xb - wb, yb, zb], 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2));
     g.computeVertexNormals(); mesh(g, m).renderOrder = 6;
@@ -302,7 +143,7 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
   const rim = new THREE.DirectionalLight(0xffffff, 1); rim.position.set(7, 6, -10); root.add(rim);
   const winLight = new THREE.PointLight(0x9a70ff, 30, 16, 1.5); winLight.position.set(0, 4.2, CZ - WR + 2); root.add(winLight);
   const stageLight = new THREE.PointLight(0xffc890, 34, 13, 1.3); stageLight.position.set(-1.5, 4.2, 3.2); root.add(stageLight);
-  const daisLight = new THREE.PointLight(0x58f0a4, 8, 7, 1.6); daisLight.position.set(DAIS.x, 1.6, DAIS.z + 1); root.add(daisLight);
+  const daisLight = new THREE.PointLight(0x58f0a4, 8, 7, 1.6); daisLight.position.set(dais.x, 1.6, dais.z + 1); root.add(daisLight);
 
   const fog = new THREE.FogExp2(0x2a2062, 0.028);
   const prevFog = scene?.fog ?? null;
@@ -331,6 +172,7 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     return d < 0.35 ? [lowAz, -0.2 + 0.14 * k] : [lowAz + (0.2 - lowAz) * k, -0.06 + 0.165 * k];
   };
 
+  const white = new THREE.Color(0xffffff);
   const applyLook = (fl) => {
     const l = look;
     mixU.value = clamp((st.d - 0.2) / 0.7);
@@ -347,7 +189,7 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     wallMat.color.setHex(hex(l.wall)); shadeMat.opacity = l.shade; shadeMat.color.setHex(hex(l.shadeCol));
     winMat.color.setScalar(l.glass + fl * 1.5); haloWin.material.opacity = l.halo + fl * 0.6; haloWin.visible = haloWin.material.opacity > 0.005;
     for (const m of beamMats) { m.opacity = l.beams + fl * 0.12; m.visible = m.opacity > 0.004; }
-    treeMat.color.setHex(hex(l.tree)); ironMat.color.setHex(hex(l.iron));
+    treeMat.color.setHex(hex(l.tree)).lerp(white, 0.48); ironMat.color.setHex(hex(l.iron)).lerp(white, 0.58);
     wisps.visible = l.wisp > 0.02; wispMat.opacity = l.wisp;
     moteMat.color.setHex(hex(l.mote)); moteMat.opacity = l.moteOp;
     lights.forEach((lt) => { lt.userData.base = l.lantern; });
@@ -379,15 +221,20 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     root, fog,
     get background() { return look ? hex(look.fog) : 0x2a2062; },
     stage: {
-      players: LAYOUT.players, plinths,  // the scene mutates players[i] and moves plinths[i] (a Group at the plinth's centre on the ground) when it knows where each player is
-      boss: LAYOUT.boss, pad: DAIS.r1 + 0.05,
+      players: layout.players, plinths,  // the scene mutates players[i] and moves plinths[i] (a Group at the plinth's centre on the ground) when it knows where each player is
+      boss: layout.boss, pad: dais.radius + 0.05,
       // the raid (combat.js raidSeats): off the dais, inside the wall's ledge, round the graves
       raid: {
-        min: DAIS.r1 + 0.8, max: WR + 1.5,
+        min: dais.radius + 0.8, max: WR + 1.5,
         fits: (x, z) => Math.hypot(x, z - CZ) <= WR - 1.35, // inside the wall and its foot ledge
-        obstacles: [...graves.map(([, x, z, , s]) => ({ x, z, r: 0.95 * s })), ...lanternSpots.map(([x, z]) => ({ x, z, r: 0.7 }))],
+        obstacles: [
+          ...graves.map(([, x, z, , s]) => ({ x, z, r: 0.95 * s })),
+          // Allow 0.35 units beyond the overhangs at head height.
+          ...lanternSpots.map(([x, z]) => ({ x, z, r: 1.1 })),
+          ...trees.map(([x, , z, , s]) => ({ x, z, r: 1.7 * s + 0.35 })),
+        ],
       },
-      camera: { target: { x: 0, y: 1.9, z: LAYOUT.boss.z }, distance: 15, minDistance: 8, maxDistance: 21, minPolar: 0.7, maxPolar: 1.44, minAzimuth: -1.15, maxAzimuth: 1.15, polar: 1.0 },
+      camera: { target: { x: 0, y: 1.9, z: layout.boss.z }, distance: 15, minDistance: 8, maxDistance: 21, minPolar: 0.7, maxPolar: 1.44, minAzimuth: -1.15, maxAzimuth: 1.15, polar: 1.0 },
     },
     // sky = { phase, daylight, weather, intensity } (docs/ranked-game.md "Sky"); the first call snaps, later ones blend
     setSky(sky) { setSkyState(sky, !skyGiven); skyGiven = true; },
@@ -397,9 +244,9 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     flash() { return weather.flash(); }, // dev: the current lightning flash level 0..1 // dev: trigger a lightning flash now
     update(dt, t) { lastT = t; step(dt, t); },
     dispose() {
-      root.traverse((o) => { o.geometry?.dispose?.(); });
-      for (const g of geos) g.dispose();
-      for (const m of mats) m.dispose();
+      root.traverse(o => { if (o.isInstancedMesh) o.dispose(); });
+      for (const g of new Set(geos)) g.dispose();
+      for (const m of new Set(mats)) m.dispose();
       for (const f of fogLayers) f.t.dispose();
       weather.dispose(); skyTex.dispose(); sunTex.dispose(); gradient.dispose(); tex.dispose();
       if (scene && scene.fog === fog) scene.fog = prevFog;
@@ -425,7 +272,7 @@ export function createEnvironment({ THREE, renderer, scene, colorScheme = 'dark'
     lights.forEach((l, i) => { const b = l.userData.base ?? look.lantern; l.intensity = b * (1 + (reducedMotion ? 0 : 0.12 * Math.sin(t * 9 + i * 2) + 0.07 * Math.sin(t * 23 + i))); });
     haloMat.opacity = 0.4 + (reducedMotion ? 0 : 0.06 * Math.sin(t * 7));
     // rune pulse and window shimmer
-    runeMat.opacity = reducedMotion ? 0.85 : 0.7 + 0.25 * Math.sin(t * 1.6);
+    runeMat.color.setScalar(reducedMotion ? 0.85 : 0.7 + 0.25 * Math.sin(t * 1.6));
     winLight.intensity = reducedMotion ? winBase : winBase * (0.92 + 0.08 * Math.sin(t * 1.3));
     if (!reducedMotion) for (const f of fogLayers) { f.t.offset.x = (t * f.vx) % 1; f.t.offset.y = (t * f.vz) % 1; }
     // wisps
