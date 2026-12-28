@@ -3,18 +3,14 @@
 import { toCanvas } from '../../pixel/engine.js';
 import * as P from './paint.js';
 
-const REPEAT = new Set(['brick', 'stoneBlocks', 'graveBlocks', 'daisSide', 'fog1', 'fog2', 'fog3']);
+const REPEAT = new Set(['fog1', 'fog2', 'fog3']);
 
 // name -> (isLight) => baked sprite. Names ending in a digit/letter variant are independent textures.
 const PAINT = {
-  brick: P.brick, stoneBlocks: (L) => P.stoneBlocks(L, true), graveBlocks: (L) => P.stoneBlocks(L, false), floor: P.floor,
-  front1: (L) => P.podiumFront(L, 1, 24), front2: (L) => P.podiumFront(L, 2, 20), front3: (L) => P.podiumFront(L, 3, 15),
-  top1: (L) => P.podiumTop(L, 1), top2: (L) => P.podiumTop(L, 2), top3: (L) => P.podiumTop(L, 3),
-  daisTop: (L) => P.dais(L).base, runeGlow: (L) => P.dais(L).glow,
-  daisSide: P.daisSide, horizon: P.horizon, windowArt: P.windowArt, door: P.door, moon: P.moon, sky: P.sky,
+  horizon: P.horizon, moon: P.moon,
   fog1: () => P.fogTile(1), fog2: () => P.fogTile(2), fog3: () => P.fogTile(3), beam: () => P.beam(), glow: () => P.glow(),
   flame0: () => P.flames(false)[0], flame1: () => P.flames(false)[1], wispA: () => P.wisps()[0], wispB: () => P.wisps()[1],
-  batA: (L) => P.bats(L)[0], batB: (L) => P.bats(L)[1], lantern: () => P.lanternGlass(),
+  batA: (L) => P.bats(L)[0], batB: (L) => P.bats(L)[1],
 };
 
 export function createTextures(THREE) {

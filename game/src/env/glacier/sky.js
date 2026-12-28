@@ -59,14 +59,14 @@ export function createSky(THREE, { camera, tex, reducedMotion }) {
     return m;
   };
   root.updateMatrixWorld(true);
-  const moon = sprite(tex.dark.moon, 14.4, -0.18, 0.11);
-  const sun = sprite(tex.light.sun, 19.2, -0.18, 0.11);
-  const glare = sprite(tex.light.glare, 26, -0.18, 0.11, SPHERE - 0.5);
+  const moon = sprite(tex.moon, 14.4, -0.18, 0.11);
+  const sun = sprite(tex.sun, 19.2, -0.18, 0.11);
+  const glare = sprite(tex.glare, 26, -0.18, 0.11, SPHERE - 0.5);
   glare.material.blending = THREE.AdditiveBlending;
   follow.add(moon, sun, glare);
 
   // clouds (day): five drifting pixel clouds
-  const clouds = tex.light.clouds.map((t, i) => {
+  const clouds = tex.clouds.map((t, i) => {
     const w = t.image.width * 0.38, h = t.image.height * 0.38, rr = rng(900 + i);
     const m = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, h)), keep(new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, fog: false })));
     m.renderOrder = -85; m.frustumCulled = false;
