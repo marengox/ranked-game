@@ -42,6 +42,14 @@ _Avoid_: calibration, warm-up
 A medium through which a player talks with someone outside the company, such as email or LinkedIn messages.
 _Avoid_: source, provider (when meaning the medium)
 
+**Mailbox**:
+One email account a player reads outreach from. A player can have several mailboxes, but they all belong to the same email channel.
+_Avoid_: player, channel (when meaning one email account)
+
+**Primary Google account**:
+The Google account a player uses for Calendar, Meet and Drive as well as Gmail. Additional Google accounts contribute only their mail.
+_Avoid_: sign-in account
+
 **Conversation**:
 An exchange between a player and outside parties on one channel.
 _Avoid_: thread (when channel-neutral), message

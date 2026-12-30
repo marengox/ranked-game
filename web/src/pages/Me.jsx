@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useSession } from '../session.jsx';
 import { Badge, Card, useResource } from '../ui.jsx';
+import { ConnectionBadge, connectionRows } from './ConnectedAccounts.jsx';
 import MemberLayout from './MemberLayout.jsx';
 import MyEvents from './MyEvents.jsx';
 
@@ -8,15 +9,19 @@ import MyEvents from './MyEvents.jsx';
 function ConnectionsSummary() {
   const { data } = useResource('/api/me/connections');
   if (!data) return null;
-  const all = data.connections;
-  const done = all.filter((c) => c.connection && c.connection.status !== 'error');
+  const all = connectionRows(data.connections);
+  const done = all.filter(({ conn }) => conn && conn.status !== 'error');
   const todo = all.length - done.length;
   return (
     <Card title="Connections" description={all.length ? `${done.length} of ${all.length} connected` : 'Nothing to connect yet.'}
       actions={<Link className={`btn ${todo ? 'btn-primary' : 'btn-secondary'} btn-sm`} to="/me/connections">{todo ? 'Connect accounts' : 'Manage'}</Link>}>
       {all.length > 0 && (
         <div className="row wrap">
-          {all.map((c) => <span key={c.id}>{c.label} {c.connection ? (c.connection.status === 'error' ? <Badge tone="warn">Needs attention</Badge> : <Badge tone="accent">Connected</Badge>) : <Badge>Not connected</Badge>}</span>)}
+          {all.map(({ target, label, email, conn }) => (
+            <span key={target} style={{ overflowWrap: 'anywhere' }}>
+              {label}{email && <> · {email}</>} <ConnectionBadge conn={conn} />
+            </span>
+          ))}
         </div>
       )}
       {todo > 0 && <p className="muted small" style={{ marginTop: 12 }}>Work from an account that is not connected does not count for you.</p>}

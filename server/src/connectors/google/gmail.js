@@ -202,8 +202,10 @@ export const isSignedNoticeMessage = (message) => {
 };
 
 // What the mailbox cache keeps of a thread: its conversation, when it is an exchange, and any signed-document notices.
-export function extractThreadEvidence(thread, owner) {
+export function extractThreadEvidence(thread, owner, player) {
   const conversation = exchangeOf(thread, owner);
+  // The grant can be removed without erasing evidence of who read this thread.
+  if (conversation && player) conversation.player = player;
   const signed = mailIn(thread, owner).filter(isSignedNoticeMessage).map(signedNotice);
   return { conversations: conversation ? [conversation] : [], signed };
 }

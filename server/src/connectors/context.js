@@ -51,8 +51,8 @@ export async function buildContext({ connector, db, keys, fetch = globalThis.fet
       return map;
     },
     connections: () => listConnections(db, id),
-    async connection(userId) {
-      const conn = await readConnection(db, keys, id, userId);
+    async connection(userId, connectionId) {
+      const conn = await readConnection(db, keys, id, userId, connectionId);
       if (!conn) return null;
       let tokens = conn.tokens;
       if (tokens?.expires_at && tokens.expires_at - REFRESH_MARGIN_MS <= +now()) {
@@ -60,15 +60,15 @@ export async function buildContext({ connector, db, keys, fetch = globalThis.fet
           const client = await oauthClient(connector, ctx);
           if (!client) throw new Error('The OAuth client is not configured');
           tokens = await refreshTokens(connector.user, client, tokens, fetch, +now());
-          await updateTokens(db, keys, id, userId, tokens);
+          await updateTokens(db, keys, conn, tokens);
         } catch (error) {
-          if (!error.transient) await markConnection(db, id, userId, { error: error.message });
+          if (!error.transient) await markConnection(db, id, userId, { error: error.message }, conn.id);
           throw error;
         }
       }
       return { ...conn, tokens, accessToken: tokens?.access_token ?? null };
     },
-    markConnection: (userId, result = {}) => markConnection(db, id, userId, result),
+    markConnection: (userId, result = {}, connectionId) => markConnection(db, id, userId, result, connectionId),
     // New awards landed: the engine publishes the LP update now rather than on its next poll.
     wake,
     async request(key, payload = {}, options = {}) {

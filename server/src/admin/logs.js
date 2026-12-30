@@ -22,7 +22,7 @@ import { Store, isExchange } from '../engine/store.js';
 import { readCareer } from '../engine/view.js';
 import { historyStart, closeInstant } from '../engine/weeks.js';
 import { conversationStages, stagesOf } from '../engine/outreach-pipeline.js';
-import { conversationRef, conversationRefSql } from '../engine/conversation.js';
+import { conversationRef, conversationRefSql, withTeammates } from '../engine/conversation.js';
 import { isOwnAddress } from '../engine/counterparty-intake.js';
 import { isMachineAddress } from '../connectors/google/gmail.js';
 import { outreachLedgerRef } from '../engine/event-index.js';
@@ -140,7 +140,8 @@ async function heldStages(store, conversations) {
 const HELD = 'Reached before the last upgrade, and never offered for scoring by the version that read it. Held back until an admin decides.';
 // Every held stage, whatever its date (cli.js held-outreach).
 export async function heldOutreach(db) {
-  return (await heldStages(new Store(db), await storedConversations(db))).map(({ event }) => event);
+  const store = new Store(db);
+  return (await heldStages(store, await storedConversations(store))).map(({ event }) => event);
 }
 
 // Why a stored conversation gave no stage on or after the history start (stagesOf, as offer() reads it).
@@ -180,15 +181,16 @@ async function storedConversations(db) {
   // Players' LinkedIn ids (connectors/unipile/messages.js teamOf): a chat stored before a teammate was known has them as a party.
   const team = new Set((await db.query(`SELECT lower(t.value) AS id FROM sync_state s CROSS JOIN LATERAL jsonb_each_text(s.value::jsonb) AS t WHERE s.key = 'unipile_team'
     UNION SELECT lower(value) FROM sync_state WHERE key LIKE 'unipile\\_member:%'`)).rows.map((r) => r.id));
-  const asTeam = (c) => (c?.participants?.some((p) => p.role === 'party' && team.has(p.identity))
-    ? { ...c, participants: c.participants.map((p) => (p.role === 'party' && team.has(p.identity) ? { ...p, role: 'player' } : p)) } : c);
   for (const u of unipile) {
     const state = json((await db.query('SELECT value FROM sync_state WHERE key = $1', [`unipile_chats:${u.external_id}`])).rows[0]?.value ?? '{}') ?? {};
-    for (const c of Object.values(state.conversations ?? {})) out.push({ channel: 'linkedin', player: u.player, store: u.external_id, conversation: asTeam(c) });
+    for (const c of Object.values(state.conversations ?? {})) out.push({ channel: 'linkedin', player: u.player, store: u.external_id, conversation: withTeammates(c, team) });
   }
-  const owners = new Map((await db.query('SELECT p.id, lower(u.email) AS email FROM players p JOIN users u ON u.id = p.user_id')).rows.map((r) => [r.email, r.id]));
-  const gmail = await db.query("SELECT owner, ref, payload FROM gmail_evidence WHERE kind = 'conversations'").catch(() => ({ rows: [] }));
-  for (const g of gmail.rows) out.push({ channel: 'email', player: owners.get(String(g.owner).toLowerCase()) ?? g.owner, store: g.owner, conversation: g.payload });
+  const owners = await db.gmailOwners();
+  const gmail = await db.query("SELECT owner, payload FROM gmail_evidence WHERE kind = 'conversations'");
+  for (const { owner, payload } of gmail.rows) {
+    out.push({ channel: 'email', player: payload.player ?? owners.get(owner.toLowerCase()) ?? owner, store: owner, conversation: withTeammates(payload, owners) });
+  }
+
   return out;
 }
 
@@ -248,7 +250,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
   };
   const out = [];
 
-  const conversations = await storedConversations(db);
+  const conversations = await storedConversations(store);
   const threads = new Map(conversations.filter((s) => s.channel === 'email').map((s) => [`${s.store}\u0001${s.conversation.ref}`, s.conversation]));
   const cleanReaders = new Set(readers.rows.map((r) => r.owner));
   const paidFor = await exchangePlayers(store, candidates.rows.filter((c) => isExchange(c.stage)).map((c) => ({ party: c.entry_key, stage: c.stage })));
@@ -456,7 +458,7 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
   }
   if (type === 'r') {
     const [channel, owner, ref] = key;
-    const conv = (await storedConversations(db)).find((s) => s.channel === channel && String(s.store) === owner && String(s.conversation?.ref) === ref);
+    const conv = (await storedConversations(store)).find((s) => s.channel === channel && String(s.store) === owner && String(s.conversation?.ref) === ref);
     if (!conv) throw new HttpError(404, 'not_found', 'No such conversation');
     const since = historyStart(), newcomersSince = (await store.scoringSince()).thread_newcomers;
     return { type: 'read', channel, player: conv.player, historyStart: since, reason: noStageReason(conv.conversation, conv.player, { since, newcomersSince }),
@@ -464,7 +466,7 @@ export async function logEntry(db, id, { now = new Date() } = {}) {
   }
   if (type === 'h') {
     const [channel, account, ref, stageRef] = key;
-    const found = (await heldStages(store, (await storedConversations(db)).filter((s) => s.channel === channel && String(s.store) === account && String(s.conversation?.ref) === ref)))
+    const found = (await heldStages(store, (await storedConversations(store)).filter((s) => s.channel === channel && String(s.store) === account && String(s.conversation?.ref) === ref)))
       .find((h) => h.event.ref === stageRef);
     if (!found) throw new HttpError(404, 'not_found', 'This stage is no longer held');
     return { type: 'held', reason: HELD, event: found.event, conversation: found.conversation };

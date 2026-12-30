@@ -131,9 +131,9 @@ The framework builds one context per enabled connector (rebuilt when an admin ch
 | `store`, `judge` | the engine's Store, and its judge (null without AI keys or outside the engine loop) |
 | `players()` | active players `[{ id, name, email, lane, userId, identities }]` |
 | `identities(field)` | async: `Map` lowercase handle -> player id, from `players.identities[field]` and identity connections |
-| `connections()` | this connector's connections `[{ userId, playerId, externalId, label, email, profile, scopes, status, lastSyncAt, lastError }]` (no tokens) |
-| `connection(userId)` | the same row plus `{ accessToken, tokens }`, refreshed first when it expires within a minute; null when not connected. A failed refresh marks it `error` and throws |
-| `markConnection(userId, { error, syncedAt })` | record a per-user sync result (shown on the user's dashboard); no error clears the last one |
+| `connections()` | this connector's connections `[{ id, primary, userId, playerId, externalId, label, email, profile, scopes, status, lastSyncAt, lastError }]` (no tokens) |
+| `connection(userId, connectionId?)` | the selected account (default: primary) plus `{ accessToken, tokens }`, refreshed first when it expires within a minute; null when not connected. A failed refresh marks it `error` and throws |
+| `markConnection(userId, { error, syncedAt }, connectionId?)` | record the selected account’s sync result (default: primary) (shown on the user's dashboard); no error clears the last one |
 | `request(key, payload, { receipt })` | ask the engine to run a source (durable, coalesced; `receipt` dedupes webhook deliveries) |
 | `wake()` | new awards landed: the engine publishes the LP update now instead of on its next poll (the outreach pipeline calls it) |
 | `state.get(name)`, `state.set(name, value)` | small text state in the engine's `sync_state`, key `connector:<id>:<name>` |
@@ -149,9 +149,14 @@ subset) or null. The processing loop seeds it before the first score, calls `mat
 
 ## Per-user connections
 
-Table `connections` (migration 050): `user_id, connector, external_id, label, email, profile, tokens` (AES-256-GCM
-under APP_SECRET, associated data `connection:<connector>:<user_id>`; NULL for identity and hosted connections), `scopes, status ('connected' | 'error'),
-last_sync_at, last_error`. One row per user and connector; `external_id` is unique per connector.
+Table `connections` (migrations 050, 112) has one primary per user and connector; `external_id` is unique per connector.
+Google OAuth also permits extra Gmail-only rows. Pass the selected row's `id` for token reads, refresh and status.
+Tokens are encrypted under APP_SECRET with associated data `connection:<connector>:<user_id>` for primary rows
+and `connection:google:<user_id>:<external_id>` for extras. Hosted and identity rows have no tokens.
+
+For Google OAuth the personal list includes `accounts` and `canAdd`; `connection` remains the primary or null.
+Use `/connect/google?add=1` to add a mailbox and `?connection=<id>` on connect or disconnect to address a single grant.
+A signed OAuth state binds the selected row and role. Removing a primary does not promote a Gmail-only row.
 
 | Route | What it does |
 | --- | --- |

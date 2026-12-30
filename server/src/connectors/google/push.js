@@ -52,7 +52,11 @@ export function createOidcVerifier({ fetch = globalThis.fetch, now = Date.now } 
   };
 }
 
-// players: the connected mailboxes [{ id, email }].
+// Push and reconciliation must coalesce onto the same durable job. Delegation has one mailbox per player.
+export function gmailJob({ id: player, connectionId }) {
+  return connectionId == null ? [`gmail:${player}`, { player }] : [`gmail:account:${connectionId}`, { player, connectionId }];
+}
+
 export function gmailMessage(body, players) {
   try {
     const encoded = body.message?.data;
@@ -86,9 +90,9 @@ export function createPush({ config, store, enqueue, watches = null, attendance 
         let body;
         try { body = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : typeof raw === 'string' ? raw : JSON.stringify(raw ?? null)); } catch { throw fail(400, 'Invalid JSON'); }
         const data = gmailMessage(body, players);
-        const player = players.find((p) => p.email === data.emailAddress).id;
+        const box = players.find((p) => p.email === data.emailAddress);
         const delivery = body.message?.messageId;
-        await enqueue('gmail:' + player, { player }, { receipt: typeof delivery === 'string' ? 'gmail:' + delivery : null });
+        await enqueue(...gmailJob(box), { receipt: typeof delivery === 'string' ? 'gmail:' + delivery : null });
         // Best-effort high-water hint for sequential deliveries; consumption never relies on it.
         const key = 'gmail_history:' + data.emailAddress;
         const previous = JSON.parse(await store.getState(key) || '{}');
@@ -101,7 +105,7 @@ export function createPush({ config, store, enqueue, watches = null, attendance 
       const state = calendarNotification(req.headers, config, typeof id === 'string' && Boolean(await watches?.hasChannel(id)));
       if (state === 'exists') {
         const owner = await watches.playerOfChannel?.(id);
-        const targets = owner ? [owner] : players.map((p) => p.id);
+        const targets = players.filter((p) => p.primary !== false && (!owner || owner === p.id)).map((p) => p.id);
         const delivery = req.headers['x-goog-message-number'];
         for (const player of targets) await enqueue('calendar:' + player, { player },
           { receipt: typeof delivery === 'string' ? `calendar:${id}:${delivery}:${player}` : null });

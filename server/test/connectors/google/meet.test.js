@@ -203,6 +203,22 @@ test('filterAttendedMeetings queries connected organizer when owner lacks visibi
   assert.deepEqual(res.kept, []);
 });
 
+test('an extra mailbox is neither a calendar owner nor a fallback Meet organizer', async () => {
+  const { google, calls } = fakeMeetGoogle();
+  const calendars = [];
+  google.listEvents = async (email) => {
+    calendars.push(email);
+    return { items: [meetEvent({ organizer: { email: BEN } })] };
+  };
+  const extra = { id: 'ada', email: BEN, googleId: BEN_ID, primary: false };
+  const source = new OutreachSource({ google, players: [extra, { id: 'ada', email: ADA, googleId: ADA_ID }] });
+  const range = ['ada', '2026-12-10T12:00:00Z', new Date('2026-12-11T12:45:00Z')];
+  await source.meetings(...range);
+  await new OutreachSource({ google, players: [extra] }).meetings(...range);
+  assert.deepEqual(calendars, [ADA]);
+  assert.deepEqual(calls.map((call) => call.subject), [ADA]);
+});
+
 test('calendar handler awards only attended Meet calls and non-Meet meetings, rejecting no-shows', async (t) => {
   const now = new Date('2026-12-11T12:45:00Z');
   const { store } = await testStore(t, now.toISOString());

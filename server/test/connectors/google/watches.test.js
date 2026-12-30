@@ -44,6 +44,22 @@ test('Gmail and Calendar watches are created per player and stay idle until rene
   await watches.renew(); assert.equal(calls.filter((c) => c[0] === 'post').length, 4);
   watches.close();
 });
+test('a second mailbox gets a Gmail watch, never a Calendar channel or meeting timer', async () => {
+  const extra = { id: 'one', email: 'extra@example.com', connectionId: 17, primary: false };
+  const { watches, calls, google, state } = setup({ players: [extra, players[0]] });
+  state.set(`calendar_channel:${extra.email}`, JSON.stringify({ id: 'old' }));
+  const calendars = [];
+  google.listEvents = async (email) => { calendars.push(email); return { items: [] }; };
+  await watches.renew();
+  await watches.refreshTimers();
+  assert.ok(state.has(`gmail_watch:${extra.email}`));
+  assert.equal(calls.filter(([kind, email]) => kind === 'token' && email === extra.email).length, 1);
+  assert.equal(await watches.hasChannel('old'), false);
+  assert.equal(await watches.playerOfChannel('old'), null);
+  assert.deepEqual(calendars, [players[0].email]);
+  watches.close();
+});
+
 test('Calendar renewal creates and persists the new channel before stopping the old', async () => {
   const { watches, calls, state } = setup({ players: [players[0]], config: { ...config, gmailEnabled: false }, uuid: () => 'new' });
   state.set('calendar_channel:' + players[0].email, JSON.stringify({ id: 'old', resourceId: 'old-resource', expiration: String(now + DAY) }));

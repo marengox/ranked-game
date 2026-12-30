@@ -1,6 +1,6 @@
 // Google: Gmail outreach (outbound mail, outside replies, signed-document notices), Calendar meetings and standup
-// attendance (with Google Meet), and new customers in a Drive folder. Each player connects their own Google account
-// (per-user OAuth with the company's own OAuth client, read-only scopes) or, as an advanced option, a service account
+// attendance (with Google Meet), and new customers in a Drive folder. Players connect one primary Google account
+// and optionally more for Gmail only (per-user OAuth, read-only scopes). As an advanced option, a service account
 // with domain-wide delegation reads every player's mailbox. Push (Gmail via Pub/Sub, Calendar channels) is used only
 // when APP_URL is public and the admin configured a topic; otherwise every pass polls on the sync interval.
 // Setup guide: docs/connectors/google.md.
@@ -12,7 +12,7 @@ import { OutreachSource } from './outreach.js';
 import { createGoogleHandlers } from './sync.js';
 import { createAttendance } from './attendance.js';
 import { createWatches } from './watches.js';
-import { createPush, createOidcVerifier } from './push.js';
+import { createPush, createOidcVerifier, gmailJob } from './push.js';
 import { createExa, createEnricher } from './enrich.js';
 import { DEFAULT_IGNORE } from './deals.js';
 
@@ -36,8 +36,8 @@ export const publicUrl = (appUrl) => {
   try { const u = new URL(appUrl); return u.protocol === 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(u.hostname); } catch { return false; }
 };
 
-// The mailboxes this pass reads, [{ id, email, userId, googleId }]:
-// - OAuth: every active player with a Google connection (the connection's email, its OpenID subject);
+// A mailbox's id is the player who earns credit. Only OAuth mailboxes have a connectionId:
+// - OAuth: every active player's primary account and additional Gmail-only connections;
 // - service account: every active player with an email (identities.google overrides it; identities.googleUserId is
 //   the account id for attendance).
 export async function mailboxesOf(ctx) {
@@ -50,7 +50,8 @@ export async function mailboxesOf(ctx) {
   const rows = await ctx.connections();
   // A connection whose last pass failed stays in: its next pass retries (a refresh that cannot work throws there).
   return rows.filter((c) => byId.has(c.playerId))
-    .map((c) => ({ id: c.playerId, email: lower(c.email || byId.get(c.playerId).email), userId: c.userId, googleId: c.externalId ?? null }))
+    .map((c) => ({ id: c.playerId, connectionId: c.id, primary: c.primary !== false, userId: c.userId,
+      email: lower(c.email || (c.primary === false ? null : byId.get(c.playerId).email)), googleId: c.externalId ?? null }))
     .filter((m) => EMAIL.test(m.email));
 }
 
@@ -58,6 +59,7 @@ export async function mailboxesOf(ctx) {
 export async function runtime(ctx) {
   const settings = ctx.settings;
   const mailboxes = await mailboxesOf(ctx);
+  const primaries = mailboxes.filter((m) => m.primary !== false);
   let google;
   if (settings.auth === 'serviceAccount') {
     if (!ctx.secrets.serviceAccountKey) throw new Error('The service account key is not set');
@@ -66,40 +68,42 @@ export async function runtime(ctx) {
     const byEmail = new Map(mailboxes.map((m) => [m.email, m]));
     google = new GoogleClient({
       fetch: ctx.fetch, now: ctx.now,
-      tokenFor: async (subject) => {
+      tokenFor: async (subject, scope) => {
         const box = byEmail.get(lower(subject));
-        if (!box) throw Object.assign(new Error('No Google connection for this mailbox'), { status: 403, reason: 'authError' });
-        const connection = await ctx.connection(box.userId);
+        if (!box || (!box.primary && scope !== GMAIL_SCOPE)) throw Object.assign(new Error('No Google connection for this mailbox'), { status: 403, reason: 'authError' });
+        const connection = await ctx.connection(box.userId, box.connectionId);
         if (!connection?.accessToken) throw Object.assign(new Error('The Google connection has no access token: connect again'), { status: 401, reason: 'authError' });
         return connection.accessToken;
       },
       onUnauthorized: async (subject) => {
         const box = byEmail.get(lower(subject));
-        if (box) await ctx.markConnection(box.userId, { error: 'Google refused the access token: connect again' }).catch(() => {});
+        if (box) await ctx.markConnection(box.userId, { error: 'Google refused the access token: connect again' }, box.connectionId).catch(() => {});
       },
     });
   }
   const resolveSubject = (value) => {
     if (!value) return null;
-    if (EMAIL.test(value)) return lower(value);
-    return mailboxes.find((m) => m.id === value)?.email ?? null;
+    if (!EMAIL.test(value)) return primaries.find((m) => m.id === value)?.email ?? null;
+    const email = lower(value);
+    return settings.auth === 'serviceAccount' || primaries.some((m) => m.email === email) ? email : null;
   };
   const customers = settings.customersFolder ? {
     folderId: settings.customersFolder, layout: settings.customersLayout || 'folders',
     ignore: settings.customersIgnore?.length ? settings.customersIgnore : DEFAULT_IGNORE,
     dealOwner: settings.dealOwner || null,
   } : null;
-  // Drive is read as one account: the configured reader, else the deal owner's, else the first mailbox.
-  const driveSubject = customers ? resolveSubject(settings.driveReader) ?? resolveSubject(settings.dealOwner) ?? mailboxes[0]?.email ?? null : null;
+  // Drive is read as one account: the configured reader, else the deal owner's, else the first primary.
+  const driveSubject = customers ? resolveSubject(settings.driveReader) ?? resolveSubject(settings.dealOwner) ?? primaries[0]?.email ?? null : null;
   const drive = customers && driveSubject ? { get: (url) => google.get(driveSubject, DRIVE_SCOPE, url) } : null;
-  const attendance = settings.standupSeries && settings.standupCalendar ? createAttendance({
+  const organizer = resolveSubject(settings.standupCalendar);
+  const attendance = settings.standupSeries && organizer ? createAttendance({
     google,
-    series: [{ calendar: settings.standupCalendar, ...(isEventId(settings.standupSeries) ? { seriesId: settings.standupSeries } : { title: settings.standupSeries }) }],
-    userIds: Object.fromEntries(mailboxes.filter((m) => m.googleId).map((m) => [m.id, m.googleId])),
-    players: mailboxes.map((m) => ({ id: m.id, email: m.email })),
+    series: [{ calendar: organizer, ...(isEventId(settings.standupSeries) ? { seriesId: settings.standupSeries } : { title: settings.standupSeries }) }],
+    userIds: Object.fromEntries(primaries.filter((m) => m.googleId).map((m) => [m.id, m.googleId])),
+    players: primaries.map((m) => ({ id: m.id, email: m.email })),
     title: settings.standupSeries,
   }) : null;
-  return { google, mailboxes, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes }) };
+  return { google, mailboxes, primaries, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes }) };
 }
 
 // 'Contoso = contoso.example, Contoso Ltd' per line -> the engine's 'Contoso=contoso.example|Contoso Ltd;...'.
@@ -135,7 +139,7 @@ const verifierFor = (ctx) => { if (!verifiers.has(ctx)) verifiers.set(ctx, creat
 const watchCache = new WeakMap();
 async function watchesFor(ctx, rt) {
   const config = await pushConfig(ctx);
-  const tag = JSON.stringify([config, rt.mailboxes.map((m) => m.email)]);
+  const tag = JSON.stringify([config, rt.mailboxes]);
   const cached = watchCache.get(ctx);
   if (cached?.tag === tag) return cached.watches;
   cached?.watches.close();
@@ -146,16 +150,22 @@ async function watchesFor(ctx, rt) {
 }
 
 // Drives the source handlers of sync.js with a fresh runtime per run. 'gmail:scan' and 'calendar:scan' (the reconcile
-// pass) fan out to one durable job per connected mailbox.
+// pass) fan out to one durable job per Gmail mailbox or primary calendar.
 function sources(ctx) {
   const run = (prefix) => async (payload = {}, info) => {
     const rt = await runtime(ctx);
-    if ((prefix === 'gmail' || prefix === 'calendar') && !payload.player) {
-      for (const box of rt.mailboxes) await ctx.request(`${prefix}:${box.id}`, { player: box.id });
+    const { player, connectionId } = payload;
+    const targets = prefix === 'gmail' ? rt.mailboxes : rt.primaries;
+    if ((prefix === 'gmail' || prefix === 'calendar') && !player && connectionId == null) {
+      for (const box of targets) {
+        if (prefix === 'gmail') await ctx.request(...gmailJob(box));
+        else await ctx.request(`calendar:${box.id}`, { player: box.id });
+      }
       return {};
     }
-    // A job for a player who has since disconnected (or never connected) reads nothing.
-    if (payload.player && !rt.mailboxes.some((m) => m.id === payload.player)) return {};
+    // Legacy player-only jobs read the primary. Never redirect a disconnected grant's work to a sibling.
+    const box = targets.find((m) => m.id === player && (connectionId == null ? m.primary !== false : m.connectionId === connectionId));
+    if ((player || connectionId != null) && !box) return {};
     const handlers = createGoogleHandlers({
       store: ctx.store, judge: ctx.judge, createSource: rt.mailboxes.length ? rt.createSource : null, attendance: rt.attendance,
       configuredMailboxes: rt.mailboxes, drive: rt.drive, customers: rt.customers, aliases: aliasesOf(ctx.settings.customerAliases), now: ctx.now, log: ctx.log, wake: ctx.wake,
@@ -164,15 +174,13 @@ function sources(ctx) {
     const started = ctx.now();
     try {
       const result = await handlers[prefix](payload, info);
-      const box = payload.player && rt.mailboxes.find((m) => m.id === payload.player);
       // Gmail and Calendar return a retry on auth failure. Don't erase the connection error recorded during the read.
       if (!result.retryAt && box?.userId && ctx.settings.auth !== 'serviceAccount') {
-        await ctx.markConnection(box.userId, { syncedAt: started }).catch(() => {});
+        await ctx.markConnection(box.userId, { syncedAt: started }, box.connectionId).catch(() => {});
       }
       return result;
     } catch (error) {
-      const box = payload.player && rt.mailboxes.find((m) => m.id === payload.player);
-      if (box?.userId && ctx.settings.auth !== 'serviceAccount') await ctx.markConnection(box.userId, { error: error.message }).catch(() => {});
+      if (box?.userId && ctx.settings.auth !== 'serviceAccount') await ctx.markConnection(box.userId, { error: error.message }, box.connectionId).catch(() => {});
       throw error;
     }
   };
@@ -301,7 +309,7 @@ export default {
     for (const box of rt.mailboxes) {
       try {
         if (ctx.settings.gmail) await rt.google.get(box.email, GMAIL_SCOPE, 'https://gmail.googleapis.com/gmail/v1/users/me/profile');
-        if (ctx.settings.calendar) await rt.google.listEvents(box.email, { timeMin: new Date(+ctx.now() - 60_000).toISOString(), timeMax: new Date(+ctx.now()).toISOString() });
+        if (ctx.settings.calendar && box.primary !== false) await rt.google.listEvents(box.email, { timeMin: new Date(+ctx.now() - 60_000).toISOString(), timeMax: new Date(+ctx.now()).toISOString() });
       } catch (error) { problems.push(`${box.id}: ${error.message}`); }
     }
     if (rt.drive) {

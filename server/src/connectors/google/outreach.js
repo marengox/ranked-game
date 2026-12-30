@@ -1,6 +1,6 @@
 // Every connected player's outreach evidence (mail conversations, meetings, signed documents), read from
 // Google: each player's own OAuth grant (gmail.readonly, calendar.readonly), or a service account impersonating them.
-// A mailbox is { id: player id, email: the mailbox address }; the address decides which messages are the player's own.
+// A mailbox is { id: player id, email, connectionId?, primary? }; a non-primary grant can read Gmail only.
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
 import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
@@ -44,9 +44,9 @@ export function meetingsFromEvents(events, owner, now) {
 // One player's mailbox for one pass. Gmail is read through the durable MailboxCache, which keeps each exchange's
 // conversation and the signed-document notices; Calendar is read live.
 export class MailboxPass {
-  constructor({ google, player, owner, store = null, since, now = null, log = () => {}, active = true, ...options }) {
+  constructor({ google, player, owner, primary = true, store = null, since, now = null, log = () => {}, active = true, ...options }) {
     if (!owner) throw new Error('A mailbox needs an owner');
-    Object.assign(this, { google, player, owner, store, since, now, log, active, options });
+    Object.assign(this, { google, player, owner, primary, store, since, now, log, active, options });
     this.refreshing = null;
   }
   cache() {
@@ -58,7 +58,7 @@ export class MailboxPass {
       owner: this.owner,
       since: this.since,
       get: (url) => this.google.get(this.owner, GMAIL_SCOPE, url),
-      extract: (thread) => extractThreadEvidence(thread, this.owner),
+      extract: (thread) => extractThreadEvidence(thread, this.owner, this.player),
     });
   }
   // { conversations, signed, error }: what the cache holds in each window after a refresh (an inactive pass only reads).
@@ -89,6 +89,7 @@ export class MailboxPass {
     return ids;
   }
   async meetings(since, now, { verifyMeet = false, players = [], ownerGoogleId = null, onRetry = null } = {}) {
+    if (!this.primary) return []; // Claims still read this account's Gmail evidence.
     const events = []; let pageToken;
     do {
       const page = await this.google.listEvents(this.owner, { pageToken, timeMin: new Date(since).toISOString(), timeMax: new Date(now).toISOString() });
@@ -127,29 +128,35 @@ export class OutreachSource {
   constructor({ google, players = [] }) {
     this.google = google;
     this.players = players;
+    this.calendars = players.filter((p) => p.primary !== false);
   }
   pass(p, options = {}) {
-    return new MailboxPass({ google: this.google, player: p.id, owner: p.email.toLowerCase(), ...options });
+    return new MailboxPass({ google: this.google, player: p.id, owner: p.email.toLowerCase(), primary: p.primary, ...options });
   }
-  // Every player's mailbox, refreshed only for the scoped ones (mailboxes: player ids or addresses; null is everyone).
-  ingestPass({ store = null, since, now, log = () => {}, mailboxes = null } = {}) {
+  // Keep every mailbox's cached evidence, but refresh only the requested account. A player id alone means primary.
+  ingestPass({ store = null, since, now, log = () => {}, mailboxes = null, connectionId = null } = {}) {
     const scope = mailboxes && new Set(mailboxes);
+    const selected = (p) => {
+      if (connectionId != null) return p.connectionId === connectionId && (!scope || scope.has(p.id));
+      return !scope || (p.primary !== false && scope.has(p.id)) || scope.has(p.email.toLowerCase());
+    };
     const passes = this.players.map((p) => ({
-      player: p.id,
-      pass: this.pass(p, { store, since, now, log, active: !scope || scope.has(p.id) || scope.has(p.email.toLowerCase()) }),
+      player: p.id, connectionId: p.connectionId,
+      pass: this.pass(p, { store, since, now, log, active: selected(p) }),
     }));
     const tag = (player, rows) => rows.map((row) => ({ ...row, player }));
     const unread = { pending: true, bootstrapPending: true, nextPage: false, retryAt: null, consumed: null };
-    const status = async () => Promise.all(passes.map(async ({ player, pass }) => ({ player, ...(pass.store ? await pass.cache().status() : unread) })));
+    const status = async ({ activeOnly = false } = {}) => Promise.all(passes.filter(({ pass }) => !activeOnly || pass.active)
+      .map(async ({ player, connectionId, pass }) => ({ player, connectionId, ...(pass.store ? await pass.cache().status() : unread) })));
     return { passes, tag, status };
   }
   // One player's ended meetings in a window, as calendar items. Events with a Google Meet link are verified
   // against Meet conference records so no-shows do not score.
   async meetings(player, since, now, { store = null, log = () => {}, verifyMeet = true, onRetry = null } = {}) {
-    const p = this.players.find((x) => x.id === player);
+    const p = this.calendars.find((x) => x.id === player);
     if (!p) return [];
     return this.pass(p, { store, since, log }).meetings(since, now, {
-      verifyMeet, players: this.players, ownerGoogleId: p.googleId ?? null, onRetry,
+      verifyMeet, players: this.calendars, ownerGoogleId: p.googleId ?? null, onRetry,
     });
   }
   // A claim's evidence across every mailbox. With a store, mailbox reads share the ingestion lease and cooldown.

@@ -394,6 +394,18 @@ export class Store {
       WHERE o.stage='qualified' AND (o.status IN ('counted','pending') OR o.reason='Excluded')
       ORDER BY o.occurred_at, o.entry_key`)).rows;
   }
+  // Mailbox addresses stay internal while cached evidence exists, even after disconnect.
+  // Legacy evidence without a player can use a sign-in, delegated or verified OAuth address.
+  async gmailOwners() {
+    const { rows } = await this.query(`SELECT p.id, u.email, p.identities->>'google' AS delegated, c.email AS connected
+      FROM players p LEFT JOIN users u ON u.id = p.user_id
+      LEFT JOIN connections c ON c.user_id = p.user_id AND c.connector = 'google'`);
+    const owners = new Map((await this.query('SELECT owner FROM gmail_mailboxes')).rows.map((r) => [r.owner.toLowerCase(), null]));
+    for (const field of ['email', 'delegated', 'connected']) {
+      for (const r of rows) if (r[field]) owners.set(r[field].toLowerCase(), r.id);
+    }
+    return owners;
+  }
   async gmailAttributionEvidence(configuredMailboxes = []) {
     const [signals, outreachRows, mailboxes] = await Promise.all([
       this.query("SELECT ref, source, occurred_at, sender, subject, counterparty, evidence, player FROM signals WHERE source <> 'drive' AND source <> 'bank'"),
