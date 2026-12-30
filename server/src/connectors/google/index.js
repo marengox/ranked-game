@@ -96,14 +96,15 @@ export async function runtime(ctx) {
   const driveSubject = customers ? resolveSubject(settings.driveReader) ?? resolveSubject(settings.dealOwner) ?? primaries[0]?.email ?? null : null;
   const drive = customers && driveSubject ? { get: (url) => google.get(driveSubject, DRIVE_SCOPE, url) } : null;
   const organizer = resolveSubject(settings.standupCalendar);
+  const standup = { calendar: organizer, ...(isEventId(settings.standupSeries) ? { seriesId: settings.standupSeries } : { title: settings.standupSeries }) };
   const attendance = settings.standupSeries && organizer ? createAttendance({
     google,
-    series: [{ calendar: organizer, ...(isEventId(settings.standupSeries) ? { seriesId: settings.standupSeries } : { title: settings.standupSeries }) }],
+    series: [standup],
     userIds: Object.fromEntries(primaries.filter((m) => m.googleId).map((m) => [m.id, m.googleId])),
     players: primaries.map((m) => ({ id: m.id, email: m.email })),
     title: settings.standupSeries,
   }) : null;
-  return { google, mailboxes, primaries, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes }) };
+  return { google, mailboxes, primaries, customers, drive, attendance, createSource: () => new OutreachSource({ google, players: mailboxes, standup }) };
 }
 
 // 'Contoso = contoso.example, Contoso Ltd' per line -> the engine's 'Contoso=contoso.example|Contoso Ltd;...'.
@@ -220,7 +221,7 @@ export default {
       ] }),
       clientId: field.text({ label: 'OAuth client ID', placeholder: '1234-abc.apps.googleusercontent.com', help: 'Your own Google Cloud OAuth client (Web application). Empty: the Google sign-in client.' }),
       gmail: field.boolean({ label: 'Gmail: outreach, replies and signed documents', default: true }),
-      calendar: field.boolean({ label: 'Calendar: meetings with outside people', default: true }),
+      calendar: field.boolean({ label: 'Calendar: external and internal meetings (except daily standups)', default: true }),
       push: field.boolean({ label: 'Push notifications (needs a public https APP_URL)', default: false, help: 'Off: every mailbox and calendar is polled on the sync interval.' }),
       pushTopic: field.text({ label: 'Gmail Pub/Sub topic', placeholder: 'projects/northwind-ranked/topics/gmail', pattern: /^projects\/[a-z][a-z0-9-]{4,28}[a-z0-9]\/topics\/[A-Za-z][\w.~+%-]{2,254}$/, patternHelp: 'must be projects/<project>/topics/<topic>' }),
       pushServiceAccount: field.text({ label: 'Pub/Sub push service account', placeholder: 'ranked-push@northwind-ranked.iam.gserviceaccount.com', pattern: EMAIL, patternHelp: 'must be an email' }),

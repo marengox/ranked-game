@@ -5,38 +5,54 @@ import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
 import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
 import { isAutomatedAddress, conversationOf, extractThreadEvidence } from './gmail.js';
-import { filterAttendedMeetings, meetingCode } from './meet.js';
+import { standupMatcher } from './attendance.js';
+import { filterAttendedMeetings, isNotetakerBot, meetingCode } from './meet.js';
 
 export { GMAIL_SCOPE };
 const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users';
 
-// A meeting counts once it has ended, was not cancelled, and the calendar owner and an outside person both attended or
-// at least didn't decline. It is offered as a calendar item with the stage the channel states: the outside attendees
-// are its parties, and the pipeline decides which organisation it goes to. attendance: 'accepted' when there is no Google
-// Meet link and the owner accepted; with a link, only Meet can tell (MailboxPass.meetings).
-export function meetingsFromEvents(events, owner, now) {
+// Mixed meetings still need an outside party. With only colleagues on the invitation, require evidence for
+// the owner and a second person. A company account need not belong to a player. Don't send internal agendas,
+// addresses or descriptions to the outreach judge or store them as prospect evidence.
+export function meetingsFromEvents(events, owner, now, { players = [], isStandup = () => false, internalSince } = {}) {
+  const accounts = new Map(players.map((p) => [p.email.toLowerCase(), p.id]));
   const found = [];
   for (const event of events) {
-    if (event.status === 'cancelled') continue;
+    if (event.status === 'cancelled' || isStandup(event)) continue;
     const end = event.end?.dateTime ?? (event.end?.date ? `${event.end.date}T00:00:00Z` : null);
     if (!end || new Date(end) > new Date(now)) continue;
-    const attendees = event.attendees ?? [];
+    const attendees = (event.attendees ?? []).map((a) => {
+      const address = a.email?.toLowerCase();
+      return address && (isAutomatedAddress(address) || isNotetakerBot(a.displayName)) ? { ...a, automated: true } : a;
+    });
     const me = attendees.find((a) => a.email?.toLowerCase() === owner);
     if (!me || me.responseStatus === 'declined') continue;
-    const parties = attendees
-      .filter((a) => !a.resource && a.responseStatus !== 'declined')
-      .map((a) => ({ identity: a.email?.toLowerCase() ?? '', name: a.displayName }))
-      .filter(({ identity }) => identity.includes('@') && !isOwnAddress(identity) && !identity.endsWith('calendar.google.com'))
-      .map(({ identity, name }) => ({ role: 'party', identity, ...(name ? { name } : {}), ...(isAutomatedAddress(identity) ? { automated: true } : {}) }));
-    if (!parties.length) continue;
-    // Machines on the invite (booking tools, group calendars) are marked, so the engine never takes them for a party.
-    const marked = attendees.map((a) => (a.email && isAutomatedAddress(String(a.email).toLowerCase()) ? { ...a, automated: true } : a));
-    found.push({
-      channel: 'calendar', ref: event.id, stage: 'meeting', at: new Date(end).toISOString(),
-      participants: [{ role: 'player', identity: owner }, ...parties],
-      title: event.summary ?? '', description: event.description ?? '', organizer: event.organizer ?? null, attendees: marked,
-      ...(!meetingCode(event) && me.responseStatus === 'accepted' ? { attendance: 'accepted' } : {}),
-    });
+    const parties = [], colleagues = [];
+    for (const a of attendees) {
+      const identity = a.email?.toLowerCase();
+      if (!identity?.includes('@') || a.resource || a.responseStatus === 'declined' || identity === owner) continue;
+      if (accounts.has(owner) && accounts.get(identity) === accounts.get(owner)) continue;
+      if (isOwnAddress(identity) || accounts.has(identity)) {
+        if (!a.automated) colleagues.push(a);
+      } else if (!identity.endsWith('calendar.google.com')) {
+        parties.push({ role: 'party', identity, ...(a.displayName ? { name: a.displayName } : {}), ...(a.automated ? { automated: true } : {}) });
+      }
+    }
+    if (!colleagues.length && !parties.length) continue;
+    const meet = meetingCode(event);
+    const item = {
+      channel: 'calendar', ref: event.id, stage: 'meeting', at: new Date(end).toISOString(), title: event.summary ?? '',
+      ...(!meet && me.responseStatus === 'accepted' ? { attendance: 'accepted' } : {}),
+    };
+    if (colleagues.length && !parties.some((p) => !p.automated)) {
+      if (!event.end?.dateTime || event.attendeesOmitted || (internalSince && item.at < internalSince)) continue;
+      if (!meet && (!item.attendance || !colleagues.some((a) => a.responseStatus === 'accepted'))) continue;
+      found.push({ ...item, internal: true });
+    } else {
+      // Preserve machine markers for external evidence. The pipeline ignores a list made up only of bots.
+      found.push({ ...item, participants: [{ role: 'player', identity: owner }, ...parties],
+        description: event.description ?? '', organizer: event.organizer ?? null, attendees });
+    }
   }
   return found;
 }
@@ -88,7 +104,7 @@ export class MailboxPass {
     } while (pageToken && ids.length < limit);
     return ids;
   }
-  async meetings(since, now, { verifyMeet = false, players = [], ownerGoogleId = null, onRetry = null } = {}) {
+  async meetings(since, now, { verifyMeet = false, players = [], ownerGoogleId = null, standup, onRetry = null } = {}) {
     if (!this.primary) return []; // Claims still read this account's Gmail evidence.
     const events = []; let pageToken;
     do {
@@ -96,12 +112,14 @@ export class MailboxPass {
       events.push(...(page.items ?? []));
       pageToken = page.nextPageToken;
     } while (pageToken);
-    const items = meetingsFromEvents(events, this.owner, now);
+    const [isStandup, rules] = await Promise.all([standupMatcher(this.store, standup), this.store?.scoringSince?.()]);
+    const items = meetingsFromEvents(events, this.owner, now, { players, isStandup, internalSince: rules?.internal_meetings });
     if (!verifyMeet || !items.length) return items;
     const byId = new Map(events.map((e) => [e.id, e]));
     const candidates = items.map((item) => byId.get(item.ref)).filter(Boolean);
     const { kept, verified, retry } = await filterAttendedMeetings({
       google: this.google, events: candidates, owner: this.owner, ownerGoogleId, players, store: this.store, now, log: this.log,
+      internalIds: new Set(items.filter((item) => item.internal).map((item) => item.ref)),
     });
     if (retry) onRetry?.();
     const allowed = new Set(kept.map((e) => e.id)), seen = new Set(verified);
@@ -117,7 +135,7 @@ export class MailboxPass {
       conversations.push(conversationOf(await this.get(`${GMAIL}/me/threads/${id}?format=full`), this.owner));
     }
     const meetings = (await this.meetings(since, now))
-      .filter((m) => m.participants.some((p) => p.role === 'party' && prospectOf(p.identity) === prospect))
+      .filter((m) => m.participants?.some((p) => p.role === 'party' && prospectOf(p.identity) === prospect))
       .map((m) => `${m.at.slice(0, 10)}: ${m.title}`);
     return { conversations, meetings };
   }
@@ -125,7 +143,8 @@ export class MailboxPass {
 
 // Everyone's Gmail and Calendar: fresh per-pass MailboxPass objects, so concurrent or scoped passes never share state.
 export class OutreachSource {
-  constructor({ google, players = [] }) {
+  constructor({ google, players = [], standup }) {
+    this.standup = standup;
     this.google = google;
     this.players = players;
     this.calendars = players.filter((p) => p.primary !== false);
@@ -157,7 +176,7 @@ export class OutreachSource {
     const p = this.calendars.find((x) => x.id === player);
     if (!p) return [];
     return this.pass(p, { store, since, log }).meetings(since, now, {
-      verifyMeet, players: this.players, ownerGoogleId: p.googleId ?? null, onRetry,
+      verifyMeet, players: this.players, standup: this.standup, ownerGoogleId: p.googleId ?? null, onRetry,
     });
   }
   // A claim's evidence across every mailbox. With a store, mailbox reads share the ingestion lease and cooldown.

@@ -5,16 +5,30 @@ Brings Gmail, Google Calendar, Google Meet and Google Drive into Ranked:
 | What | Becomes | Needs |
 | --- | --- | --- |
 | Outbound mail to an outside address, and an outside person's reply | `outreach` events (stages `outreach`, `reply`), once per party (one outside address) for each player | Gmail read |
-| A meeting that ended, which the player and an outside person attended (verified via Google Meet when the event has a Meet link; otherwise Calendar RSVP) | an `outreach` event (stage `meeting`) | Calendar read (+ Meet read for Google Meet calls) |
+| An attended internal or external meeting after it ends (except daily standups) | an `outreach` event (stage `meeting`) | Calendar read (+ Meet read for Google Meet calls) |
 | A signed-document notice (DocuSign, PandaDoc, Dropbox Sign, ...) | `qualified` once per counterparty or `deal` once per signed document, as classified by the judge | Gmail read |
 | A new item in the customers folder | a `qualified` signal, never a deal | Drive metadata read, a folder id |
 | A standup occurrence a player accepted and then joined late or missed | a negative `attendance` award (`RULES.attendance`) | Calendar + Meet read on the organizer's account |
 
-The judge only classifies each event (does it count, and which stage); its points come from the fixed points table
+The judge classifies external outreach (does it count, and which stage); points come from the fixed points table
 in **Admin > Rules**, and LinkedIn messages ([Unipile](unipile.md)) go through the same pipeline.
 The connector only reads: it never sends mail, edits events or writes to Drive.
 
 Turn it on in **Admin > Connectors > Google**.
+
+### Which meetings count
+
+Each player who attended gets the full meeting value once per event. An external meeting still needs an outside
+person and a positive outreach verdict. **Internal meetings** count on attendance alone, including hiring calls,
+onboarding, working sessions and catch-ups. A colleague on a company domain need not have a Ranked account.
+
+- With Google Meet, the player's account must overlap with another person on the call. The player's other
+  accounts and notetaker bots do not count. An internal Meet call without verifiable attendance earns nothing.
+- Without a Meet link, the player and at least one other person must both accept the internal invitation.
+  Solo blocks, rooms and all-day entries do not count.
+- Daily standups earn no meeting points. Ranked skips the configured standup title or recurring series (including
+  renamed occurrences of a known series) and common titles such as “Standup” and “Daily stand-up”. Standup
+  attendance penalties remain separate.
 
 ### Which mail counts
 
@@ -95,7 +109,7 @@ anything; it is also how Ranked's original deployment ran.
 3. In the connector form choose **Service account with domain-wide delegation** and paste the JSON key.
 
 Every active player with an email is read as themselves. A player whose Google mailbox differs from their Ranked
-email sets `identities.google` (Admin > Players); for standup attendance set `identities.googleUserId` to their
+email sets `identities.google` (Admin > Players); for internal Meet credit and standup attendance set `identities.googleUserId` to their
 numeric Google account id.
 
 ## Polling and push
@@ -179,7 +193,9 @@ A failed lookup never blocks judging.
 ## Privacy
 
 - Ranked stores, per thread, the headers and the player's own new text of each message (quoted history removed) as
-  evidence for the judge; meeting titles, descriptions and attendees; signed-notice subjects and bodies.
+  evidence for the judge; external meeting titles, descriptions and attendees; signed-notice subjects and bodies.
+- Internal meetings use the calendar title in Admin > Logs and “Internal meeting” on the board and in the feed.
+  Their descriptions and guest lists are not stored as outreach evidence or sent to the judge.
 - Tokens are encrypted with `APP_SECRET`; disconnecting deletes them. Revoke access at
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 - Error messages never include Google's free-form text (it may quote mail): only the status, endpoint and reason.

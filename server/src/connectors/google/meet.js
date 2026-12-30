@@ -1,11 +1,9 @@
 // Google Meet attendance verification for Calendar outreach meetings.
 // Shared helpers (meetingCode, googleUserId) are also used by standup attendance (attendance.js).
 //
-// When a Calendar event carries a Google Meet link, we verify through Google Meet REST API v2
-// (meetings.space.readonly) that the player AND at least one non-teammate human participant
-// actually overlapped in a conference for that event. Automated notetaker bots (e.g. "Marengo
-// Notetaker", Fireflies, Otter, Read.ai, Fathom) never count as the outside participant.
-// Events without a Meet link (in-person, Zoom, Teams, phone) are unaffected and pass through.
+// When a Calendar event carries a Google Meet link, we verify that the player and another human
+// overlapped in one conference. On a mixed call the second person must be an outsider. Automated
+// notetakers never count. Without a Meet link (in-person, Zoom, Teams, phone), Calendar decides.
 import { MEET_SCOPE } from './client.js';
 
 const MEET = 'https://meet.googleapis.com/v2';
@@ -165,15 +163,16 @@ function eventBounds(event) {
   return { start: Date.parse(startRaw ?? ''), end: Date.parse(endRaw ?? '') };
 }
 
-// Verify Google Meet attendance for a batch of candidate Calendar events on one player's calendar.
-// Returns { kept, verified, retry }: kept is the subset of events that passed verification (including non-Meet
-// events and events beyond Meet's 28-day retention window); verified the ids of those where Meet saw this very player
-// with someone outside (kept can mean only that Meet could not be asked, or that the player's Google id is unknown); retry is true if any Meet call failed
-// transiently so the caller can retry the calendar pass.
-export async function filterAttendedMeetings({ google, events, owner, ownerGoogleId = null, players = [], store = null, now = new Date(), log = () => {} }) {
+// Verify Google Meet attendance on one player's calendar. For an internal Meet call we need positive
+// evidence for that player. Outside meetings retain their Calendar fallback when Meet is unavailable,
+// out of retention or can't identify the player (kept, but not verified). Retry transient errors.
+export async function filterAttendedMeetings({ google, events, owner, ownerGoogleId = null, players = [], internalIds = new Set(), store = null, now = new Date(), log = () => {} }) {
   const nowMs = +new Date(now);
   const ownerEmail = email(owner);
   const teamGoogleIds = players.map((p) => p.googleId).filter(Boolean);
+  // For an internal call, another player counts, but the owner's other accounts still don't.
+  const ownerPlayer = players.find((p) => email(p.email) === ownerEmail);
+  const ownIds = players.filter((p) => p.id === ownerPlayer?.id).map((p) => p.googleId).filter(Boolean);
   // All known subjects are teammates, but only a primary can query Meet as organizer.
   const connectedEmails = new Set(players.filter((p) => p.primary !== false).map((p) => email(p.email)).filter(Boolean));
   const cacheKey = `meet_attendance:${ownerEmail}`;
@@ -185,11 +184,18 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
   for (const event of events) {
     const code = meetingCode(event);
     if (!code) { kept.push(event); continue; }
+    const internal = internalIds.has(event.id);
+    if (internal && !googleUserId(ownerGoogleId)) continue;
     const { start, end } = eventBounds(event);
-    if (!Number.isFinite(end) || nowMs - end > MEET_RETENTION_MS) { kept.push(event); continue; }
+    if (!Number.isFinite(end) || nowMs - end > MEET_RETENTION_MS) {
+      if (!internal) kept.push(event);
+      continue;
+    }
     const winStart = (Number.isFinite(start) ? start : end) - WINDOW_BUFFER_MS;
     const winEnd = end + WINDOW_BUFFER_MS;
-    const entryKey = `${event.id}:${Number.isFinite(start) ? start : ''}:${end}:${code}`;
+    // A guest added to the invitation must not inherit a teammate-only verification (or vice versa).
+    const prefix = internal ? `internal:${ownerGoogleId}:` : '';
+    const entryKey = `${prefix}${event.id}:${Number.isFinite(start) ? start : ''}:${end}:${code}`;
     const cached = cache[entryKey];
     if (cached?.attended === true) {
       kept.push(event);
@@ -225,7 +231,7 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
           conferences.push({ record, participants });
         }
         sawSuccess = true;
-        if (bothSidesAttended(conferences, { ownerGoogleId, teamGoogleIds, now: nowMs })) {
+        if (bothSidesAttended(conferences, { ownerGoogleId, teamGoogleIds: internal ? ownIds : teamGoogleIds, now: nowMs })) {
           attended = true;
           break;
         }
@@ -255,8 +261,8 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
       }
       log('ranked_meeting_no_show', { owner: ownerEmail, event: event.id, code });
     } else if (unavailable && !failed) {
-      // Meet scope or API is not enabled for this account: fall back to Calendar-only so sync does not break.
-      kept.push(event);
+      // Keep the existing Calendar fallback only for outside meetings.
+      if (!internal) kept.push(event);
     } else {
       // Transient Meet error: do not score an unverified meeting; retry on the next pass.
       retry = true;

@@ -213,7 +213,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
           WHERE c.source = 'email' AND (m->>'at')::timestamptz = (c.payload->>'at')::timestamptz AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.payload->'conversation'->'participants') AS p
             WHERE p->>'identity' = m->>'sender' AND p->>'role' = 'player') LIMIT 1) AS mail, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
         t.seen_at, t.classified_at, t.awarded_at, t.applied_at, o.status AS o_status,
-        v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
+        v.relevant, v.category, COALESCE(v.rationale, o.reason) AS rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM outreach_candidates c
       LEFT JOIN outreach_timings t ON t.source = c.source AND t.ref = c.ref
       LEFT JOIN outreach o ON o.source = c.source AND o.ref = c.ref AND o.stage = c.stage

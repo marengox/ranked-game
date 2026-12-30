@@ -1,11 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { meetingCode, isNotetakerBot, bothSidesAttended, filterAttendedMeetings } from '../../../src/connectors/google/meet.js';
 import { OutreachSource } from '../../../src/connectors/google/outreach.js';
 import { createGoogleHandlers } from '../../../src/connectors/google/sync.js';
 import { scopesFor } from '../../../src/connectors/google/index.js';
 import { CALENDAR_SCOPE, GMAIL_SCOPE, MEET_SCOPE } from '../../../src/connectors/google/client.js';
-import { testStore } from '../../engine/helpers.js';
+import { DEFAULT_RULES } from '../../../src/engine/rules.js';
+import { listLogs } from '../../../src/admin/logs.js';
+import { readBoard } from '../../../src/engine/view.js';
+import { detect } from '../../../src/connectors/slack/detect.js';
+import { testStore, scriptedJudge } from '../../engine/helpers.js';
 
 const ADA = 'ada@northwind.example';
 const BEN = 'ben@northwind.example';
@@ -320,4 +325,118 @@ test('without a Meet link the first teammate is credited, and others when they a
   assert.deepEqual(await credited({ ben: 'tentative' }, ['ada', 'ben']), ['ada']);
   assert.deepEqual(await credited({ ada: 'needsAction' }, ['ada', 'ben']), ['ada', 'ben']);
   assert.deepEqual(await credited({ ben: 'declined' }, ['ben', 'ada']), ['ada']);
+});
+
+const teammates = [{ id: 'ada', email: ADA, googleId: ADA_ID }, { id: 'ben', email: BEN, googleId: BEN_ID }];
+const accepted = (email) => ({ email, responseStatus: 'accepted' });
+const internal = (overrides = {}) => meetEvent({ summary: 'Team catch-up', attendees: [accepted(ADA), accepted(BEN)], ...overrides });
+const clockAt = '2026-12-11T12:45:00Z';
+const joined = (id, displayName) => ({
+  signedinUser: { user: 'users/' + id, displayName },
+  earliestStartTime: '2026-12-11T12:00:00Z', latestEndTime: '2026-12-11T12:21:00Z',
+});
+function teamCalendar(events, participants, options = {}) {
+  const { google, calls } = fakeMeetGoogle({
+    recordsByCode: { 'aua-xfiq-zyw': [{ name: 'conferenceRecords/team', startTime: '2026-12-11T11:59:00Z', endTime: '2026-12-11T12:22:00Z' }] },
+    participantsByRecord: { 'conferenceRecords/team': participants }, ...options,
+  });
+  google.listEvents = async () => ({ items: events });
+  return { google, calls };
+}
+
+test('internal Meet: a colleague without a player account attended an offer call; an invited player did not', async (t) => {
+  const { store, db } = await testStore(t, clockAt, { settings: { 'rules.scoring': DEFAULT_RULES } });
+  const event = internal({ summary: 'Offer catch-up', description: 'Private offer details', attendees: [
+    accepted(ADA), accepted(BEN), { email: 'candidate@northwind.example', responseStatus: 'needsAction' },
+    { email: 'notes@northwind.example', displayName: 'Northwind Notetaker' },
+  ] });
+  const participants = [joined(ADA_ID, 'Ada'), joined(PROSPECT_ID, 'Candidate'), joined('777', 'Northwind Notetaker')];
+  const { google } = teamCalendar([event], participants);
+  let asked = 0;
+  const { calendar } = createGoogleHandlers({ store, judge: scriptedJudge(() => { asked++; return { relevant: false }; }),
+    createSource: () => new OutreachSource({ google, players: teammates }), now: () => new Date(clockAt) });
+  for (const player of ['ben', 'ada', 'ada', 'ben']) assert.deepEqual(await calendar({ player }), {});
+  assert.deepEqual((await store.ledgerRows()).map((r) => [r.player, r.points, r.ref]), [['ada', 8, 'internal#ev-1:meeting']]);
+  assert.equal(asked, 0, 'an internal meeting is not an external prospect for the judge');
+  const logs = await listLogs(db, { days: 1, now: new Date(clockAt) });
+  const entry = logs.players.find((p) => p.id === 'ada').entries.find((e) => e.stage === 'meeting');
+  assert.deepEqual([entry.title, entry.outcome, entry.points], ['Offer catch-up', 'scored', 8]);
+  assert.match(entry.why, /internal meeting/i);
+  const payload = (await db.query("SELECT payload FROM outreach_candidates WHERE ref='ev-1'")).rows[0].payload;
+  assert.doesNotMatch(JSON.stringify(payload), /Private offer details|candidate@/);
+  const feed = detect(await readBoard(store, new Date(clockAt)), { now: new Date(clockAt) }).filter((i) => i.type === 'event');
+  assert.deepEqual(feed.map((i) => i.event.title), ['Internal meeting']);
+});
+
+test('two players alone in Meet earn their configured points once each; a real outside guest must still attend a mixed call', async (t) => {
+  const { store } = await testStore(t, clockAt);
+  const mixed = internal({ id: 'mixed', attendees: [accepted(ADA), accepted(BEN), accepted(PROSPECT)] });
+  const team = internal({ attendees: [accepted(ADA), accepted(BEN), accepted('notetaker@bot.example')] });
+  const botOnly = internal({ id: 'bot-only', hangoutLink: undefined, attendees: [accepted(ADA), accepted('notetaker@bot.example')] });
+  const { google } = teamCalendar([team, mixed, botOnly], [joined(ADA_ID), joined(BEN_ID)]);
+  const { calendar } = createGoogleHandlers({ store, createSource: () => new OutreachSource({ google, players: teammates }), now: () => new Date(clockAt) });
+  for (const player of ['ben', 'ada', 'ada', 'ben']) await calendar({ player });
+  assert.deepEqual((await store.ledgerRows()).map((r) => [r.player, r.points, r.ref]),
+    [['ben', 5, 'internal#ev-1:meeting'], ['ada', 5, 'internal#ev-1:meeting@ada']]);
+});
+
+test('internal calls need two different people overlapping, including the identified player, even on a cached read', async () => {
+  const alias = { id: 'ada', email: 'alt@northwind.example', googleId: '555', primary: false };
+  const team = [...teammates, alias];
+  const participants = [joined(ADA_ID), joined('555'), joined('777', 'Notetaker'),
+    { ...joined(BEN_ID), earliestStartTime: '2026-12-11T12:21:01Z', latestEndTime: '2026-12-11T12:22:00Z' }];
+  const { google } = teamCalendar([internal()], participants);
+  const store = memory();
+  const read = (players = team) => new OutreachSource({ google, players }).meetings('ada', '2026-12-10T12:00:00Z', new Date(clockAt), { store });
+  assert.deepEqual(await read(), []);
+  participants.push(joined(BEN_ID));
+  assert.equal((await read()).length, 1);
+  assert.deepEqual(await read([{ ...team[0], googleId: null }, team[1]]), []);
+  google.listEvents = async () => ({ items: [meetEvent()] }); // Same event, now a mixed call.
+  assert.deepEqual(await read(), [], 'the internal verification cannot stand in for an outside guest');
+});
+
+test('internal Meet never falls back to a calendar acceptance when verification is unavailable', async () => {
+  const { google } = teamCalendar([internal()], [], {
+    errorFor: () => Object.assign(new Error('No access'), { status: 403, reason: 'insufficientPermissions' }),
+  });
+  const source = new OutreachSource({ google, players: teammates });
+  for (const now of [clockAt, '2027-01-12T12:45:00Z']) {
+    assert.deepEqual(await source.meetings('ada', '2026-12-10T12:00:00Z', new Date(now)), []);
+  }
+});
+
+test('internal calendar excludes daily standups, solitary blocks and machines; in person both people must accept', async () => {
+  const call = (id, props = {}) => internal({ id, hangoutLink: undefined, ...props });
+  const events = [
+    call('work', { summary: 'Working session' }), call('solo', { attendees: [accepted(ADA)] }),
+    call('bot', { attendees: [accepted(ADA), { ...accepted('notes@northwind.example'), displayName: 'AI Notetaker' }] }),
+    call('room', { attendees: [accepted(ADA), { ...accepted(BEN), resource: true }] }),
+    call('pending', { attendees: [accepted(ADA), { email: BEN, responseStatus: 'needsAction' }] }),
+    call('unanswered', { attendees: [{ email: ADA }, accepted(BEN)] }),
+    call('all-day', { start: { date: '2026-12-10' }, end: { date: '2026-12-11' } }),
+    call('daily', { summary: 'Daily stand-up' }), call('standup', { summary: 'Standup' }),
+    call('configured', { summary: 'Morning roll call' }), call('renamed', { recurringEventId: 'seriesA', summary: 'Moved today' }),
+    call('discussion', { summary: 'Redesign the standup process' }),
+  ];
+  const store = memory();
+  await store.setState('ranked_attendance:title:ada%40northwind.example:morning%20roll%20call', '["seriesA"]');
+  const { google } = teamCalendar(events, []);
+  const read = (standup) => new OutreachSource({ google, players: teammates, standup })
+    .meetings('ada', '2026-12-10T00:00:00Z', new Date(clockAt), { store });
+  const calls = await read({ title: 'Morning roll call', calendar: ADA });
+  assert.deepEqual(calls.map((c) => [c.ref, c.attendance]), [['work', 'accepted'], ['discussion', 'accepted']]);
+  assert.equal((await read({ seriesId: 'seriesA' })).some((c) => c.ref === 'renamed'), false);
+});
+
+test('the upgrade does not backpay old internal meetings or stop a new internal meeting', async (t) => {
+  const { store, db } = await testStore(t, clockAt);
+  await store.award({ player: 'ben', kind: 'pr', ref: 'sample#1', points: 2, eventAt: '2026-12-11T10:00:00Z' });
+  await db.exec(readFileSync(new URL('../../../migrations/113_internal_meetings.sql', import.meta.url), 'utf8'));
+  await db.query("UPDATE scoring_since SET since='2026-12-11T12:31Z' WHERE rule='internal_meetings'");
+  const { google } = teamCalendar([internal(), internal({ id: 'later', hangoutLink: undefined, end: { dateTime: '2026-12-11T12:40:00Z' } })], [joined(ADA_ID), joined(BEN_ID)]);
+  const { calendar } = createGoogleHandlers({ store, createSource: () => new OutreachSource({ google, players: teammates }), now: () => new Date(clockAt) });
+  await calendar({ player: 'ada' });
+  await calendar({ player: 'ada' });
+  assert.deepEqual((await store.ledgerRows()).map((r) => r.ref), ['sample#1', 'internal#later:meeting']);
 });

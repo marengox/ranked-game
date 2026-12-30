@@ -25,11 +25,14 @@ gets `{{query}}`.
 
 Judge context says who people are. What counts is in the prompts (**Admin > Prompts**), stated once each:
 
-- **Email, LinkedIn messages and meetings:** the outreach rule in `relevance-gate`. The judge also files each one under
+- **Email, LinkedIn messages and external meetings:** the outreach rule in `relevance-gate`. The judge also files each one under
   a category: customer, investor, partner, hire, supplier (anyone who helps run the company) or network (other business
   contacts). The category is shown in the logs and does not change the points. Signed documents and customer folders are
   never filed as supplier or network.
 - **Pull requests and commits:** `relevance-gate-work`. Work a teammate opens is theirs, whatever AI tools helped.
+
+[Internal meetings](connectors/google.md#which-meetings-count) use attendance instead of a judge verdict.
+Daily standups never earn meeting points. Internal mail and chat still do not count.
 
 It helps to list suppliers, advisors and teammates' personal addresses in the brief or a document: the judge treats
 mail with a teammate as internal whatever address they write from, but it has to be able to tell who they are.
