@@ -206,14 +206,14 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     store.ledgerRows(),
     lpLines(store, to),
     db.query(`SELECT c.source, c.ref, c.prospect, c.entry_key, c.stage, c.occurred_at, c.state, c.settled, c.delayed, c.updated_at,
-        c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
+        c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'adminTitle', c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
         c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, c.reopened_at, c.award_ref,
         -- The message of ours the stage was read from, when it was one of ours.
         (SELECT jsonb_build_object('sender', m->>'sender', 'at', m->>'at') FROM jsonb_array_elements(c.payload->'conversation'->'messages') AS m
           WHERE c.source = 'email' AND (m->>'at')::timestamptz = (c.payload->>'at')::timestamptz AND EXISTS (SELECT 1 FROM jsonb_array_elements(c.payload->'conversation'->'participants') AS p
             WHERE p->>'identity' = m->>'sender' AND p->>'role' = 'player') LIMIT 1) AS mail, jsonb_array_length(COALESCE(v.evidence->'judgeContext'->'lookups', '[]'::jsonb)) AS lookups,
         t.seen_at, t.classified_at, t.awarded_at, t.applied_at, o.status AS o_status,
-        v.relevant, v.category, v.rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
+        v.relevant, v.category, COALESCE(v.rationale, o.reason) AS rationale, v.gate_answers, v.gate_model, v.score_model, v.tier, v.points AS v_points, v.decided_at, v.score_pending
       FROM outreach_candidates c
       LEFT JOIN outreach_timings t ON t.source = c.source AND t.ref = c.ref
       LEFT JOIN outreach o ON o.source = c.source AND o.ref = c.ref AND o.stage = c.stage

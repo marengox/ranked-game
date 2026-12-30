@@ -13,6 +13,30 @@ const userId = (value) => typeof value === 'string' && /^(users\/)?[0-9]+$/.test
 const expected = new Set(['accepted', 'tentative', 'needsAction']);
 const encode = (parts) => parts.map(encodeURIComponent).join(':');
 
+const parseKnownTitles = (raw) => {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.filter((id) => typeof id === 'string' && id);
+  } catch { /* legacy single seriesId string */ }
+  return typeof raw === 'string' && raw.trim() ? [raw.trim()] : [];
+};
+
+const titleKey = (calendar, title) => 'ranked_attendance:title:' + encode([email(calendar), title.toLowerCase()]);
+
+// Calendar scoring excludes standups even when attendance penalties are off. A renamed occurrence of a
+// configured series is still a standup: share the series ids the attendance pass already resolved.
+export async function standupMatcher(store, { calendar, title, seriesId } = {}) {
+  const ids = title && calendar && store ? parseKnownTitles(await store.getState(titleKey(calendar, title))) : [];
+  if (seriesId) ids.push(seriesId);
+  const wanted = title?.trim().toLowerCase();
+  return (event) => {
+    const name = String(event.summary ?? '').trim().toLowerCase();
+    return ids.includes(event.recurringEventId) || (wanted && name === wanted)
+      || /^(?:team\s+)?stand[\s-]?up$|\bdaily\s+(?:stand[\s-]?up|scrum)\b/.test(name);
+  };
+}
+
 function json(value, name) {
   try { return JSON.parse(value); } catch { throw new Error(name + ' must be valid JSON'); }
 }
@@ -139,15 +163,6 @@ export function createAttendance({ google, series: configured = [], userIds = {}
     return { firstJoins, conferences: conferences.map(({ name, space, startTime, endTime }) => ({ name, space, startTime, endTime })), sessions };
   }
 
-  const parseKnownTitles = (raw) => {
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed.filter((id) => typeof id === 'string' && id);
-    } catch { /* legacy single seriesId string */ }
-    return typeof raw === 'string' && raw.trim() ? [raw.trim()] : [];
-  };
-
   async function hasUnresolved(store, calendar, seriesId) {
     const raw = await store.getState('ranked_attendance:v1:' + encode([calendar, seriesId]));
     if (!raw) return false;
@@ -160,7 +175,7 @@ export function createAttendance({ google, series: configured = [], userIds = {}
   // A title names every active recurring series whose instances in the past or coming week carry that exact title,
   // plus any previously tracked series that still has an unresolved occurrence.
   async function resolveTitles(store, { calendar, title: wanted }, at) {
-    const key = 'ranked_attendance:title:' + encode([calendar, wanted.toLowerCase()]);
+    const key = titleKey(calendar, wanted);
     const previous = parseKnownTitles(await store.getState(key));
     const events = await list(calendar, calendarScope, 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(calendar) + '/events', 'items', {
       singleEvents: 'true', maxResults: '250', q: wanted, timeMin: iso(at - 7 * DAY), timeMax: iso(at + 7 * DAY),

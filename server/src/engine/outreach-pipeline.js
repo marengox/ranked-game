@@ -12,6 +12,7 @@
 //
 //   { channel: 'calendar', ref, player, stage: 'meeting', at: when it ended, participants, title, attendees, ...,
 //     attendance?: 'verified' (Google Meet saw this player in it) | 'accepted' (no Meet link, and they accepted) }
+//   { channel: 'calendar', ref, player, stage: 'meeting', at, title, internal: true, attendance: 'verified' | 'accepted' }
 //   { channel: 'email', ref, player, stage: 'deal', document: signed-document id, at, sender, subject, snippet, body }
 //   { channel: 'drive', ref, player, stage: 'qualified', counterparty, at, subject, reason }
 //
@@ -48,7 +49,7 @@ const core = ({ channel, ref, participants = [], messages = [] }) => ({ channel,
 function keyOf(event) {
   if (event.stage === 'qualified') return qualificationKey(event.prospect);
   if (event.stage === 'deal') return `${event.prospect}#${event.document ?? event.ref}`;
-  if (event.stage === 'meeting') return `${event.party}#${event.ref}`;
+  if (event.stage === 'meeting') return `${event.party ?? event.prospect}#${event.ref}`;
   return event.party;
 }
 const keyed = (event) => ({ ...event, key: keyOf(event) });
@@ -242,6 +243,13 @@ export async function conversationStages(store, items, { since = historyStart(),
 // A meeting goes to the outside organisation most of its outside attendees belong to, and counts for one party of
 // it: the first of its people by address, so the same group meeting again is the same party.
 function meetingOf(item) {
+  if (item.internal) {
+    // There is no outside party to classify. Even the first player must have attendance evidence.
+    if (item.channel !== 'calendar' || !item.at || !['verified', 'accepted'].includes(item.attendance)) return null;
+    const { ref, at, title, stage, player, fullReadAt } = item;
+    // Pending activity is already visible to players, before settlement writes the shared label.
+    return { source: 'calendar', ref, at: iso(at), title: 'Internal meeting', adminTitle: title, stage, player, fullReadAt, internal: true, prospect: 'internal' };
+  }
   const people = new Map();
   for (const p of item.participants ?? []) {
     if (p.role !== 'party' || p.automated || !p.identity) continue;
@@ -267,6 +275,7 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
   aliases = '', dealOwner = null, configuredMailboxes = [] } = {}) {
 
   async function evaluate({ joined, ...event }, team) {
+    if (event.source === 'calendar' && event.stage === 'meeting' && event.internal) return event;
     // A candidate stored before one of our own domains was known: never credited.
     if (isOwnAddress(event.party) || team.has(event.party)) return null;
     if (!asJudge(judge)?.evaluateEvent) return { ...event, ...(joined ? { joined } : {}) };

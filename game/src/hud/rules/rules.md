@@ -57,13 +57,13 @@ The app picks up every pull request merged in the company's GitHub organisation 
 
 Outreach comes from the email, calendar and LinkedIn messages of whoever does it. Link LinkedIn from your dashboard to have your direct messages count; the dashboard also shows if it needs reconnecting. Email and LinkedIn go through the same stages, points and rules.
 
-It counts when you're dealing with someone outside the company for the company's benefit: winning or doing work, running the company, or building its network. The same test applies to email, LinkedIn messages and meetings.
+Email, LinkedIn messages and outside meetings count when you're dealing with someone outside the company for the company's benefit: winning or doing work, running the company, or building its network.
 
 - **Winning and doing work:** customers and prospects, investors, candidates, and anyone helping us deliver projects, such as contractors, specialist firms and suppliers of data or tools.
 - **Running the company:** payroll, benefits, legal, visas, accounting, banking, office services and software. Any dealing with them counts: quotes, questions, support, invoices, refunds, contracts and filings.
 - **Building the network:** founders, operators, investors, accelerator staff and other business contacts. Introductions count, whether you make or receive them, and so do sharing another company's raise, swapping advice and arranging to meet.
 - **Never counts:** personal life, purely social plans, group events (meetups, dinners, group office hours), mail with no person behind it, and a cold sales pitch you only turn down.
-- **Team is not outreach:** work with our own team doesn't count, whatever address they write from.
+- **Team messages** don't count, whatever address a teammate writes from. Internal meetings follow a separate rule below.
 - **Short messages and forwards:** a message with almost no text is judged by who you sent it to. Forwarding an old thread counts only with the person you send it to.
 
 The judge only decides whether a conversation counts and which stage it reached. The points are fixed:
@@ -72,7 +72,7 @@ The judge only decides whether a conversation counts and which stage it reached.
 | --- | --- | --- |
 | Outreach | 1 | A conversation you start with someone outside, by email or LinkedIn message, about work that counts |
 | Reply | 4 | A real two-way exchange with them, whoever wrote first: booking a call counts, and so does delivery mail with a customer |
-| Meeting | 8 | A real outside meeting took place |
+| Meeting | 8 | You attended a qualifying outside meeting or an internal meeting other than a daily standup |
 | Qualified | 10 | A customer, investor or partner signs an NDA, or a new customer folder appears on Google Drive |
 | Deal | 50 | A signed investment, contract, order form or LOI |
 
@@ -90,9 +90,11 @@ When the admins change these points, the change applies to work scored after it;
 
 **Each player's own exchange.** You earn outreach and reply with a party in your own exchange with them, also when a teammate already has. Each is judged on its own, so a "no" for a teammate takes nothing from you, and points never move from one player to another. One exception: a follow-up on a conversation from before the game, with someone a teammate had already written to there, counts only for whoever reached them first.
 
-**Joint meetings.** Every teammate who was in the meeting gets the full meeting points. On Google Meet, that means Meet shows you were in the call. Without a Meet link, the first teammate counts, and others count if they accepted the invitation. If Meet couldn't see you, for example because you shared a computer, an admin can add you.
+**Internal meetings.** Hiring, onboarding, working sessions and catch-ups all count. Daily standups earn no meeting points. On Google Meet, you must be on the call at the same time as another person. A notetaker bot doesn't count. Without a Meet link, you and at least one other person must accept the invite. Your colleague doesn't need a Ranked account.
 
-**A "no" can change.** If a conversation was turned down and someone writes in it again, it is judged again with the full conversation. A yes is never taken back this way, and an admin's decision stands. Meetings and signed documents are judged once.
+**Joint meetings.** Every teammate who attended gets the full meeting points once. On Google Meet, that means Meet shows you were in the call. For outside meetings without a Meet link, the first teammate counts, and others count if they accepted the invitation. If Meet couldn't see you, for example because you shared a computer, an admin can add you.
+
+**A "no" can change.** If a conversation was turned down and someone writes in it again, it is judged again with the full conversation. A yes is never taken back this way, and an admin's decision stands. Outside meetings and signed documents are judged once.
 
 **Once per counterparty.** A counterparty qualifies once, whether an NDA is signed or a customer folder appears on Google Drive first. Another NDA, notice or folder for the same counterparty adds nothing. A folder counts as qualified, never as a deal. An NDA or contract with a supplier, a contractor or a network contact is neither.
 

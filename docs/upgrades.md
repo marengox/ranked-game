@@ -119,6 +119,12 @@ judge turned this copy down. **Counted for a teammate** marks an older stage a c
 from a draft that never went out says **Never sent**, when the stored thread shows it, and a "no" from before the current
 rule says so.
 
+## Upgrading to internal meeting credit (migration 113)
+
+On installations with existing awards or outreach candidates, the `internal_meetings` row in `scoring_since` records the
+upgrade time. Only [internal meetings](connectors/google.md#which-meetings-count) ending from then on count,
+even if a calendar is read again in full. A fresh installation has no such cutoff.
+
 ## Roll back
 
 Stop the new app first (`docker compose stop app`). If the database remains compatible and no migration changed

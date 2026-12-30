@@ -384,7 +384,7 @@ export class Store {
   // Known prospects and email signals/threads used for counterparty deduplication and Gmail attribution.
   async knownProspects() {
     const { rows } = await this.query(
-      "SELECT prospect FROM outreach WHERE status = 'counted' ORDER BY occurred_at, entry_key",
+      "SELECT prospect FROM outreach WHERE status = 'counted' AND NOT (stage = 'meeting' AND prospect = 'internal') ORDER BY occurred_at, entry_key",
     );
     return [...new Set(rows.map((r) => r.prospect).filter(Boolean))];
   }
@@ -482,10 +482,12 @@ export class Store {
   // co-recipient within minutes) credits that teammate too, at the original time. A later notice about the document,
   // a reminder or a re-send, adds nothing. fullReadAt: the start of the full read that first saw the candidate, if one
   // did; a stage from before it is history and counts on its own day (weeks.js readAsHistory).
-  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null, fullReadAt = null, joined = false }) {
+  async recordAutomatic({ prospect, stage, at, source, ref, title, key = null, document = null, player = outreachOwner(), players = null, points = RULES.outreach[stage], label = null, party = null, conversation = null, fullReadAt = null, joined = false, internal = false }) {
     const history = readAsHistory(at, fullReadAt);
     // A candidate offered before labels were written still carries its conversation, so its label is worked out here.
-    const shown = label ?? partyLabel({ source, party, conversation });
+    // Only the admin candidate log needs the calendar title. Shared views and feeds get a neutral label.
+    const shown = internal ? 'Internal meeting' : label ?? partyLabel({ source, party, conversation });
+    const reason = internal ? 'Attended an internal meeting with another person. Daily standups are excluded.' : null;
     const recipients = Array.isArray(players) && players.length ? [...new Set(players)] : [player];
     // Keep the winning document in the ledger ref for co-recipient matching. Qualification itself is unique
     // per counterparty, even for a pending candidate carrying an old per-document key.
@@ -496,8 +498,8 @@ export class Store {
       if ((await db.query('SELECT 1 FROM excluded_prospects WHERE prospect=$1',[prospect])).rows.length) return false;
       if (isExchange(stage)) return db.recordExchange({ key: entryKey, prospect, stage, at, source, ref, title, label: shown, party, player: recipients[0], points, joined, history });
       const { rows } = await db.query(
-        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label) VALUES ($1, $2, $3, $4, 'counted', $5, $6, $7, $8, $9)
-         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, dedupKey, prospect, stage, at, source, ref, title, shown]);
+        `INSERT INTO outreach (entry_key, dedup_key, prospect, stage, status, occurred_at, source, ref, title, label, reason) VALUES ($1, $2, $3, $4, 'counted', $5, $6, $7, $8, $9, $10)
+         ON CONFLICT DO NOTHING RETURNING entry_key`, [entryKey, dedupKey, prospect, stage, at, source, ref, internal ? null : title, shown, reason]);
       if (!rows.length) {
         if (source !== 'signed') return false;
         const counted = (await db.query("SELECT entry_key, occurred_at FROM outreach WHERE dedup_key = $1 AND stage = $2 AND status = 'counted' AND source = 'signed'", [dedupKey, stage])).rows[0];
