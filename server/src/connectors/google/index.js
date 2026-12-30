@@ -46,12 +46,12 @@ export async function mailboxesOf(ctx) {
     return players.map((p) => ({ id: p.id, email: lower(p.identities?.google || p.email), userId: p.userId ?? null, googleId: p.identities?.googleUserId ?? null }))
       .filter((m) => EMAIL.test(m.email));
   }
-  const byId = new Map(players.map((p) => [p.id, p]));
+  const active = new Set(players.map((p) => p.id));
   const rows = await ctx.connections();
   // A connection whose last pass failed stays in: its next pass retries (a refresh that cannot work throws there).
-  return rows.filter((c) => byId.has(c.playerId))
+  return rows.filter((c) => active.has(c.playerId))
     .map((c) => ({ id: c.playerId, connectionId: c.id, primary: c.primary !== false, userId: c.userId,
-      email: lower(c.email || (c.primary === false ? null : byId.get(c.playerId).email)), googleId: c.externalId ?? null }))
+      email: lower(c.email), googleId: c.externalId ?? null }))
     .filter((m) => EMAIL.test(m.email));
 }
 

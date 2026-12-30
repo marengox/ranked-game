@@ -44,9 +44,9 @@ export function meetingsFromEvents(events, owner, now) {
 // One player's mailbox for one pass. Gmail is read through the durable MailboxCache, which keeps each exchange's
 // conversation and the signed-document notices; Calendar is read live.
 export class MailboxPass {
-  constructor({ google, player, owner, primary = true, store = null, since, now = null, log = () => {}, active = true, ...options }) {
+  constructor({ google, player, owner, primary = true, siblings = [], store = null, since, now = null, log = () => {}, active = true, ...options }) {
     if (!owner) throw new Error('A mailbox needs an owner');
-    Object.assign(this, { google, player, owner, primary, store, since, now, log, active, options });
+    Object.assign(this, { google, player, owner, primary, siblings, store, since, now, log, active, options });
     this.refreshing = null;
   }
   cache() {
@@ -58,7 +58,7 @@ export class MailboxPass {
       owner: this.owner,
       since: this.since,
       get: (url) => this.google.get(this.owner, GMAIL_SCOPE, url),
-      extract: (thread) => extractThreadEvidence(thread, this.owner, this.player),
+      extract: (thread) => extractThreadEvidence(thread, this.owner, this.player, this.siblings),
     });
   }
   // { conversations, signed, error }: what the cache holds in each window after a refresh (an inactive pass only reads).
@@ -131,7 +131,8 @@ export class OutreachSource {
     this.calendars = players.filter((p) => p.primary !== false);
   }
   pass(p, options = {}) {
-    return new MailboxPass({ google: this.google, player: p.id, owner: p.email.toLowerCase(), primary: p.primary, ...options });
+    const siblings = this.players.filter((box) => box.id === p.id && box !== p).map((box) => box.email.toLowerCase());
+    return new MailboxPass({ google: this.google, player: p.id, owner: p.email.toLowerCase(), primary: p.primary, siblings, ...options });
   }
   // Keep every mailbox's cached evidence, but refresh only the requested account. A player id alone means primary.
   ingestPass({ store = null, since, now, log = () => {}, mailboxes = null, connectionId = null } = {}) {
@@ -156,7 +157,7 @@ export class OutreachSource {
     const p = this.calendars.find((x) => x.id === player);
     if (!p) return [];
     return this.pass(p, { store, since, log }).meetings(since, now, {
-      verifyMeet, players: this.calendars, ownerGoogleId: p.googleId ?? null, onRetry,
+      verifyMeet, players: this.players, ownerGoogleId: p.googleId ?? null, onRetry,
     });
   }
   // A claim's evidence across every mailbox. With a store, mailbox reads share the ingestion lease and cooldown.

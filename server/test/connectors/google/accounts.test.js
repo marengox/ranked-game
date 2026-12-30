@@ -5,7 +5,7 @@ import { issueSetupToken } from '../../../src/core/setup.js';
 import { engineFor } from '../../../src/engine/service.js';
 import { readConnection, googleWarnings, markConnection, saveConnection, userConnections } from '../../../src/connectors/connections.js';
 import { GMAIL_SCOPE, CALENDAR_SCOPE } from '../../../src/connectors/google/client.js';
-import google from '../../../src/connectors/google/index.js';
+import google, { mailboxesOf } from '../../../src/connectors/google/index.js';
 import { buildContext } from '../../../src/connectors/context.js';
 import { createProcessing } from '../../../src/engine/processing.js';
 import { Store } from '../../../src/engine/store.js';
@@ -60,6 +60,13 @@ test('Google OAuth adds a Gmail-only mailbox, binds reconnect and disconnect to 
   await consent(ada, `?connection=${b.id}`, 'one', 'error=wrong_account&connector=google');
   await markConnection(db, 'google', users.ada, { error: 'reauthorize' }, b.id);
   assert.deepEqual((await list(ada)).accounts.map((c) => c.status), ['connected', 'error']);
+  const toggleGmail = (gmail) => ada.patch('/api/admin/connectors/google', { settings: { gmail } });
+  assert.equal((await toggleGmail(false)).status, 200);
+  assert.equal((await list(ada)).canAdd, false);
+  assert.match((await ada.get(`/connect/google?connection=${b.id}`)).location, /error=connection_changed/);
+  assert.equal((await googleWarnings(db)).length, 0, 'do not prompt to reconnect a disabled Gmail-only grant');
+  assert.equal((await toggleGmail(true)).status, 200);
+  assert.equal((await googleWarnings(db)).length, 1);
   await markConnection(db, 'google', users.ada, { error: 'expired' }, a.id);
   assert.equal((await googleWarnings(db)).length, 1);
   const reconnect = await consent(ada, `?connection=${b.id}`, 'two');
@@ -101,6 +108,24 @@ test('the migration keeps the old encrypted primary and offer window; a new acco
     [{ key: `outreach_synced_at:google:${a.id}`, value: '2026-11-17T12:00:00Z' }]);
 });
 
+test('a reassigned legacy address keeps both grants but routes neither until Google verifies it again', async (t) => {
+  const { db, keys, users, ada } = await fixture(t);
+  await db.exec(`DROP INDEX connections_google_mailbox; DROP INDEX connections_primary;
+    ALTER TABLE connections DROP COLUMN is_primary, ADD UNIQUE (user_id, connector);`);
+  for (const [user, sub, address] of [[users.ada, '100', A], [users.ben, '300', A.toUpperCase()]]) {
+    await db.query(`INSERT INTO connections(user_id,connector,external_id,email,tokens)
+      VALUES ($1,'google',$2,$3,$4)`, [user, sub, address, keys.encrypt(JSON.stringify({ access_token: sub }), 'connection:google:' + user)]);
+  }
+  await db.exec(await readFile(new URL('../../../migrations/112_google_mailboxes.sql', import.meta.url), 'utf8'));
+  const ctx = await buildContext({ connector: google, db, keys });
+  const accounts = await ctx.connections();
+  assert.deepEqual(accounts.map((c) => c.status), ['error', 'error']);
+  for (const c of accounts) assert.equal((await ctx.connection(c.userId, c.id)).accessToken, c.externalId);
+  assert.deepEqual(await mailboxesOf(ctx), []);
+  await consent(ada, `?connection=${accounts[0].id}`, 'one');
+  assert.deepEqual((await mailboxesOf(ctx)).map((box) => [box.id, box.email]), [['ada', A]]);
+});
+
 test('two mailboxes earn one outreach and reply per party; sibling addresses stay internal, other addresses at their domain count', async (t) => {
   const { db, keys, ada } = await fixture(t);
   await consent(ada, '', 'one');
@@ -118,13 +143,16 @@ test('two mailboxes earn one outreach and reply per party; sibling addresses sta
   const threads = {
     first: [mail('a1', A, `${pat}, ${B}`, true, '07'), mail('a2', pat, A, false, '08')],
     second: [mail('b1', B, pat, true, '09'), mail('b2', pat, B, false, '10')],
+    proposal: [mail('a4', A, 'lee@outside.example', true, '13')],
+    copied: [mail('a4', A, 'lee@outside.example', false, '13'), mail('b5', 'lee@outside.example', B, false, '14')],
+    colleague: [mail('c1', 'ben@personal.example', 'jo@outside.example', false, '15'), mail('c2', 'jo@outside.example', B, false, '16')],
     internal: [mail('a3', A, B, true, '11')],
     other: [mail('b3', B, 'kim@other.example', true, '11')],
     teammates: [mail('b4', B, 'ben@personal.example', true, '12')],
   };
   const fetch = async (url, init) => {
     const path = new URL(url).pathname;
-    const ids = { 'Bearer one': ['first', 'internal'], 'Bearer two': ['second', 'other', 'teammates'], 'Bearer ben': [] }[init.headers.Authorization];
+    const ids = { 'Bearer one': ['first', 'internal', 'proposal'], 'Bearer two': ['second', 'other', 'teammates', 'copied', 'colleague'], 'Bearer ben': [] }[init.headers.Authorization];
     if (path.endsWith('/profile')) return Response.json({ historyId: '100' });
     if (path.endsWith('/messages')) return Response.json({ messages: ids.map((threadId) => ({ threadId })) });
     if (path.endsWith('/history')) return Response.json({ historyId: '101' });
@@ -154,7 +182,8 @@ test('two mailboxes earn one outreach and reply per party; sibling addresses sta
   queue.close();
 
   const entries = (await store.ledgerRows()).filter((r) => r.kind === 'outreach');
-  assert.deepEqual(entries.map((r) => [r.player, r.ref]), [['ada', `${pat}:outreach`], ['ada', `${pat}:reply`], ['ada', 'kim@other.example:outreach']]);
+  assert.deepEqual(entries.map((r) => [r.player, r.ref]), [['ada', `${pat}:outreach`], ['ada', `${pat}:reply`], ['ada', 'kim@other.example:outreach'],
+    ['ada', 'lee@outside.example:outreach'], ['ada', 'lee@outside.example:reply']]);
   assert.ok(entries.every((r) => r.history));
   const log = await listLogs(db, { days: 3, now: at });
   const mine = log.players.find((p) => p.id === 'ada').entries;

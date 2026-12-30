@@ -110,7 +110,7 @@ const mailOf = (message) => {
   };
 };
 
-function buildConversation(ref, mails, owner) {
+function buildConversation(ref, mails, owner, siblings = []) {
   const participants = new Map();
   // An address outside our domains that the owner sends from is still the owner.
   const aliases = new Set(mails.filter((mail) => mail.sent).map((mail) => mailboxesOf(mail.from)[0]?.address).filter((address) => address && !isOwnAddress(address)));
@@ -129,7 +129,10 @@ function buildConversation(ref, mails, owner) {
     // What left from this mailbox is the owner's, also under another of our addresses. Except what one of those sends only
     // to itself: that is a website form handing in an enquiry (contact@ to contact@), not the owner writing to anyone.
     const form = from && isOwnAddress(from.address) && recipients.length > 0 && recipients.every(({ address }) => address === from.address);
-    const sender = from ? meet(mail.sent && !form ? owner : from.address, from.name) : null;
+    // The player's other verified mailbox may have copied this one and directed replies here.
+    // Normalize its author like a sent alias, but keep the receiving mailbox for history and holds.
+    const authored = from && !form && (mail.sent || siblings.includes(from.address));
+    const sender = from ? meet(authored ? owner : from.address, from.name) : null;
     const to = [...new Set(recipients.map(({ name, address }) => meet(address, name)))];
     if (!sender) continue;
     // List mail in the owner's name that they didn't send themselves is a newsletter.
@@ -144,9 +147,9 @@ const byTime = (thread, owner) => mailIn(thread, owner).sort((a, b) => Number(a.
 
 // The conversation of a Gmail thread, read from the mailbox of `owner` (a player): the owner and teammates are
 // players, everyone else is a party; messages in time order, each with only its sender's own words. Drafts are left out.
-export function conversationOf(thread, owner, { limit = Infinity } = {}) {
+export function conversationOf(thread, owner, { limit = Infinity, siblings } = {}) {
   const address = String(owner ?? '').toLowerCase();
-  return buildConversation(thread.id, byTime(thread, address).slice(0, limit).map(mailOf), address);
+  return buildConversation(thread.id, byTime(thread, address).slice(0, limit).map(mailOf), address, siblings);
 }
 
 // Evidence rows stored before conversations carried Gmail-shaped messages ({ from, to, cc, date, subject, text }).
@@ -163,8 +166,8 @@ export function withConversation(row, owner) {
 
 // A thread the outreach pipeline reads: the owner wrote in it and a real outside person is on it. Whether that is
 // outreach or a reply is the pipeline's call (engine/outreach-pipeline.js), made from the conversation.
-export function exchangeOf(thread, owner) {
-  const conversation = conversationOf(thread, owner);
+export function exchangeOf(thread, owner, siblings) {
+  const conversation = conversationOf(thread, owner, { siblings });
   const wrote = conversation.messages.some((m) => m.sender === owner && !m.automated);
   const outside = conversation.participants.some((p) => p.role === 'party' && !p.automated);
   if (!wrote || !outside) return null;
@@ -202,8 +205,8 @@ export const isSignedNoticeMessage = (message) => {
 };
 
 // What the mailbox cache keeps of a thread: its conversation, when it is an exchange, and any signed-document notices.
-export function extractThreadEvidence(thread, owner, player) {
-  const conversation = exchangeOf(thread, owner);
+export function extractThreadEvidence(thread, owner, player, siblings) {
+  const conversation = exchangeOf(thread, owner, siblings);
   // The grant can be removed without erasing evidence of who read this thread.
   if (conversation && player) conversation.player = player;
   const signed = mailIn(thread, owner).filter(isSignedNoticeMessage).map(signedNotice);

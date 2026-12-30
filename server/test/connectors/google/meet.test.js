@@ -219,6 +219,20 @@ test('an extra mailbox is neither a calendar owner nor a fallback Meet organizer
   assert.deepEqual(calls.map((call) => call.subject), [ADA]);
 });
 
+test('a teammate joining with a Gmail-only identity does not stand in for an absent guest', async () => {
+  const times = { earliestStartTime: '2026-12-11T12:00:00Z', latestEndTime: '2026-12-11T12:30:00Z' };
+  const { google, calls } = fakeMeetGoogle({
+    recordsByCode: { 'aua-xfiq-zyw': [{ name: 'conferenceRecords/team', startTime: times.earliestStartTime, endTime: times.latestEndTime }] },
+    participantsByRecord: { 'conferenceRecords/team': [ADA_ID, BEN_ID].map((id) => ({ ...times, signedinUser: { user: 'users/' + id } })) },
+  });
+  google.listEvents = async () => ({ items: [meetEvent({ organizer: { email: BEN } })] });
+  const source = new OutreachSource({ google, players: [
+    { id: 'ada', email: ADA, googleId: ADA_ID }, { id: 'ben', email: BEN, googleId: BEN_ID, primary: false },
+  ] });
+  assert.deepEqual(await source.meetings('ada', '2026-12-10T12:00:00Z', new Date('2026-12-11T12:45:00Z')), []);
+  assert.deepEqual([...new Set(calls.map((c) => c.subject))], [ADA]);
+});
+
 test('calendar handler awards only attended Meet calls and non-Meet meetings, rejecting no-shows', async (t) => {
   const now = new Date('2026-12-11T12:45:00Z');
   const { store } = await testStore(t, now.toISOString());

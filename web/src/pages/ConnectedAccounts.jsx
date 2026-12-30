@@ -127,6 +127,7 @@ export default function ConnectedAccounts({ productName }) {
           {connectionRows(data.connections).map((row) => {
             const { c, conn, label, email, target } = row;
             const primaryRow = c.accounts && (!conn || conn.primary);
+            const gmailOff = c.accounts && conn && !conn.primary && !c.canAdd;
             const lastSync = when(conn?.lastSyncAt);
             return (
               <li key={target} className={c.accounts ? 'list-row google-account' : 'list-row'}>
@@ -147,7 +148,8 @@ export default function ConnectedAccounts({ productName }) {
                   {c.accounts && conn?.scopes?.length > 0 && (
                     <details className="muted small"><summary>Access</summary>{conn.scopes.join(', ')}</details>
                   )}
-                  {c.id === 'google' && conn?.status === 'error'
+                  {gmailOff ? <div className="muted small">Gmail sync is turned off by your admin.</div>
+                    : c.id === 'google' && conn?.status === 'error'
                     ? <div className="field-error" role="alert">Reconnect {email || 'Google'} so {productName} can sync your activity and award points.</div>
                     : conn?.lastError && <div className="field-error">{conn.lastError}</div>}
                   {!conn && c.kind === 'identity' && <IdentityForm c={c} onDone={set} />}
@@ -164,7 +166,7 @@ export default function ConnectedAccounts({ productName }) {
                     <Button kind="ghost" busy={busy === target} disabled={busy !== null}
                       aria-label={email ? `Disconnect ${email}` : undefined} onClick={() => disconnect(row)}>Disconnect</Button>
                   )}
-                  {CONNECTS.includes(c.kind) && (c.accounts || !conn || conn.status === 'error') && (
+                  {!gmailOff && CONNECTS.includes(c.kind) && (c.accounts || !conn || conn.status === 'error') && (
                     <ConnectLink ready={c.ready} target={target} label={email ? `Reconnect ${email}` : primaryRow ? 'Connect primary Google account' : undefined}>
                       {conn ? 'Reconnect' : 'Connect'}
                     </ConnectLink>

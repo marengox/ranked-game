@@ -5,6 +5,13 @@ ALTER TABLE connections
   ADD CONSTRAINT connections_extra_google CHECK (is_primary OR (connector = 'google' AND external_id IS NOT NULL AND email IS NOT NULL)),
   DROP CONSTRAINT connections_user_id_connector_key;
 CREATE UNIQUE INDEX connections_primary ON connections (user_id, connector) WHERE is_primary;
+-- A Workspace address could have been reassigned to another subject. Keep both grants
+-- and display the old label, but route neither until Google verifies its current address.
+UPDATE connections SET label = email, email = NULL, status = 'error',
+  last_error = 'Google address shared by multiple accounts. Reconnect to verify the current address.'
+WHERE connector = 'google' AND lower(email) IN (
+  SELECT lower(email) FROM connections WHERE connector = 'google' GROUP BY lower(email) HAVING count(*) > 1
+);
 CREATE UNIQUE INDEX connections_google_mailbox ON connections (lower(email)) WHERE connector = 'google';
 
 -- Carry over only the current primary's offer window. New accounts must read their own history.

@@ -30,6 +30,7 @@ export async function googleWarnings(db, userId = null) {
     JOIN players p ON p.user_id = c.user_id AND p.active
     JOIN settings s ON s.key = 'connectors.google.enabled' AND s.value = 'true'::jsonb
     WHERE c.connector = 'google' AND c.status = 'error' AND ($1::integer IS NULL OR c.user_id = $1)
+      AND (c.is_primary OR NOT EXISTS (SELECT 1 FROM settings WHERE key = 'connectors.google.gmail' AND value = 'false'::jsonb))
       AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'connectors.google.auth' AND value = '"serviceAccount"'::jsonb)
     ORDER BY p.name, p.id`, [userId]);
   return rows;
