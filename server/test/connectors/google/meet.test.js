@@ -8,6 +8,7 @@ import { scopesFor } from '../../../src/connectors/google/index.js';
 import { CALENDAR_SCOPE, GMAIL_SCOPE, MEET_SCOPE } from '../../../src/connectors/google/client.js';
 import { DEFAULT_RULES } from '../../../src/engine/rules.js';
 import { listLogs } from '../../../src/admin/logs.js';
+import { readActivity } from '../../../src/engine/processing.js';
 import { readBoard } from '../../../src/engine/view.js';
 import { detect } from '../../../src/connectors/slack/detect.js';
 import { testStore, scriptedJudge } from '../../engine/helpers.js';
@@ -56,7 +57,12 @@ function fakeMeetGoogle({ recordsByCode = {}, participantsByRecord = {}, errorFo
         return { conferenceRecords: recordsByCode[code] ?? [] };
       }
       const pMatch = /^\/v2\/(conferenceRecords\/[^/]+)\/participants$/.exec(url.pathname);
-      if (pMatch) return { participants: participantsByRecord[pMatch[1]] ?? [] };
+      if (pMatch) return { participants: (participantsByRecord[pMatch[1]] ?? []).map((p, i) => ({ name: pMatch[1] + '/participants/' + i, ...p })) };
+      const sessions = /^\/v2\/(conferenceRecords\/[^/]+)\/participants\/(\d+)\/participantSessions$/.exec(url.pathname);
+      if (sessions) {
+        const p = participantsByRecord[sessions[1]][sessions[2]];
+        return { participantSessions: p.sessions ?? [{ startTime: p.earliestStartTime, endTime: p.latestEndTime }] };
+      }
       throw new Error(`Unexpected Meet request: ${raw}`);
     },
   };
@@ -366,6 +372,10 @@ test('internal Meet: a colleague without a player account attended an offer call
   assert.doesNotMatch(JSON.stringify(payload), /Private offer details|candidate@/);
   const feed = detect(await readBoard(store, new Date(clockAt)), { now: new Date(clockAt) }).filter((i) => i.type === 'event');
   assert.deepEqual(feed.map((i) => i.event.title), ['Internal meeting']);
+  await db.query("UPDATE outreach_candidates SET settled=false WHERE ref='ev-1'");
+  const activity = await readActivity(store, { now: () => new Date(clockAt) });
+  assert.equal(activity.items.find((i) => i.id === 'outreach:calendar:ev-1').title, 'Internal meeting');
+  assert.doesNotMatch(JSON.stringify(activity), /Offer catch-up/);
 });
 
 test('two players alone in Meet earn their configured points once each; a real outside guest must still attend a mixed call', async (t) => {
@@ -394,6 +404,20 @@ test('internal calls need two different people overlapping, including the identi
   assert.deepEqual(await read([{ ...team[0], googleId: null }, team[1]]), []);
   google.listEvents = async () => ({ items: [meetEvent()] }); // Same event, now a mixed call.
   assert.deepEqual(await read(), [], 'the internal verification cannot stand in for an outside guest');
+});
+
+test('a pasted Meet link needs actual session overlap, even when both invitees accepted', async () => {
+  const event = internal({ hangoutLink: undefined, location: 'https://meet.google.com/aua-xfiq-zyw?authuser=0' });
+  const session = (a, b) => ({ startTime: '2026-12-11T12:' + a + ':00Z', endTime: '2026-12-11T12:' + b + ':00Z' });
+  const ada = { ...joined(ADA_ID), sessions: [session('00', '03'), session('15', '21')] };
+  const ben = { ...joined(BEN_ID), sessions: [session('03', '15')] };
+  const { google } = teamCalendar([event], [ada, ben]);
+  const source = new OutreachSource({ google, players: teammates });
+  const read = (player) => source.meetings(player, '2026-12-10T12:00:00Z', new Date(clockAt));
+  for (const player of ['ada', 'ben']) assert.deepEqual(await read(player), [], 'one joined only during a reconnect gap');
+  ben.sessions.push(session('16', '17'));
+  event.attendees[0].responseStatus = 'declined';
+  for (const player of ['ada', 'ben']) assert.equal((await read(player))[0]?.attendance, 'verified', 'attendance overrides a declined RSVP');
 });
 
 test('internal Meet never falls back to a calendar acceptance when verification is unavailable', async () => {

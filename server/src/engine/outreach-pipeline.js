@@ -247,7 +247,8 @@ function meetingOf(item) {
     // There is no outside party to classify. Even the first player must have attendance evidence.
     if (item.channel !== 'calendar' || !item.at || !['verified', 'accepted'].includes(item.attendance)) return null;
     const { ref, at, title, stage, player, fullReadAt } = item;
-    return { source: 'calendar', ref, at: iso(at), title, stage, player, fullReadAt, internal: true, prospect: 'internal' };
+    // Pending activity is already visible to players, before settlement writes the shared label.
+    return { source: 'calendar', ref, at: iso(at), title: 'Internal meeting', adminTitle: title, stage, player, fullReadAt, internal: true, prospect: 'internal' };
   }
   const people = new Map();
   for (const p of item.participants ?? []) {

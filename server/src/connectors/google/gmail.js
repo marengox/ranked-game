@@ -26,10 +26,12 @@ export const isSignPlatform = (addr) => SIGN_SENDERS.some((d) => addr.endsWith(`
 
 export const isBankAlertSender = (addr) => BANK_ALERT_DOMAINS.some((d) => addr.endsWith(`@${d}`) || addr.endsWith(`.${d}`));
 
+export const isGoogleCalendarAddress = (addr) => addr.endsWith('@calendar.google.com') || addr.endsWith('.calendar.google.com');
+
 // A machine, not a person: booking and calendar tools, signing platforms, bank alerts and no-reply addresses. In mail a
 // shared desk (support@, billing@) is not one: the address alone doesn't hide the person who answers there.
 export const isMachineAddress = (addr) => MACHINE_SENDER.test(addr.split('@')[0])
-  || addr.endsWith('calendar.google.com')
+  || isGoogleCalendarAddress(addr)
   || addr.endsWith('.luma-mail.com') || addr === 'luma-mail.com'
   || isSignPlatform(addr)
   || isBankAlertSender(addr);

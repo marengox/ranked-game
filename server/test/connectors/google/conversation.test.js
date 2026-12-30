@@ -194,6 +194,14 @@ test('a claim is checked against the conversations found in the mailbox, read wi
   assert.doesNotMatch(asked[0], /On Mon, Ada wrote/);
 });
 
+test('only the Calendar domain and its subdomains are Google Calendar resources', () => {
+  const guest = 'pat@mycalendar.google.com';
+  const attendees = [owner, 'room@calendar.google.com', 'list@group.calendar.google.com', guest]
+    .map((email) => ({ email, responseStatus: 'accepted' }));
+  const [meeting] = meetingsFromEvents([{ id: 'e1', end: { dateTime: '2026-11-10T10:00:00Z' }, attendees }], owner, '2026-11-12T00:00:00Z');
+  assert.deepEqual(meeting.participants.filter((p) => p.role === 'party'), [{ role: 'party', identity: guest }]);
+});
+
 test('machines on a calendar invite are marked, so they are never taken for a party', () => {
   const [meeting] = meetingsFromEvents([{ id: 'e1', summary: 'Intro', end: { dateTime: '2026-11-10T10:00:00Z' }, organizer: { email: 'pat@acme.com' }, attendees: [
     { email: owner, self: true, responseStatus: 'accepted' }, { email: 'pat@acme.com', displayName: 'Pat', responseStatus: 'accepted' },

@@ -22,8 +22,10 @@ Each player who attended gets the full meeting value once per event. An external
 person and a positive outreach verdict. **Internal meetings** count on attendance alone, including hiring calls,
 onboarding, working sessions and catch-ups. A colleague on a company domain need not have a Ranked account.
 
-- With Google Meet, the player's account must overlap with another person on the call. The player's other
-  accounts and notetaker bots do not count. An internal Meet call without verifiable attendance earns nothing.
+- For internal Google Meet calls, including Meet links in Calendar's location field, the player's individual
+  sessions must overlap with another person on the call. Actual attendance overrides a declined RSVP.
+  Reconnect gaps, the player's other accounts and notetaker bots do not count. Without verifiable attendance
+  the call earns nothing.
 - Without a Meet link, the player and at least one other person must both accept the internal invitation.
   Solo blocks, rooms and all-day entries do not count.
 - Daily standups earn no meeting points. Ranked skips the configured standup title or recurring series (including

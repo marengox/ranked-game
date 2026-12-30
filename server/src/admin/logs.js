@@ -206,7 +206,7 @@ export async function listLogs(db, { days = 3, player = null, now = new Date() }
     store.ledgerRows(),
     lpLines(store, to),
     db.query(`SELECT c.source, c.ref, c.prospect, c.entry_key, c.stage, c.occurred_at, c.state, c.settled, c.delayed, c.updated_at,
-        c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
+        c.payload->>'player' AS player, c.payload->'players' AS players, COALESCE(c.payload->>'adminTitle', c.payload->>'label', c.payload->>'title') AS title, c.payload->>'party' AS party,
         c.payload->>'fullReadAt' AS full_read_at, c.payload->>'continued' AS continued, c.reopened_at, c.award_ref,
         -- The message of ours the stage was read from, when it was one of ours.
         (SELECT jsonb_build_object('sender', m->>'sender', 'at', m->>'at') FROM jsonb_array_elements(c.payload->'conversation'->'messages') AS m

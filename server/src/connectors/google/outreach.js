@@ -4,7 +4,7 @@
 import { CALENDAR_SCOPE, GMAIL_SCOPE } from './client.js';
 import { MailboxCache } from './mailbox.js';
 import { prospectOf, isOwnAddress } from '../../engine/counterparty-intake.js';
-import { isAutomatedAddress, conversationOf, extractThreadEvidence } from './gmail.js';
+import { isAutomatedAddress, isGoogleCalendarAddress, conversationOf, extractThreadEvidence } from './gmail.js';
 import { standupMatcher } from './attendance.js';
 import { filterAttendedMeetings, isNotetakerBot, meetingCode } from './meet.js';
 
@@ -26,20 +26,21 @@ export function meetingsFromEvents(events, owner, now, { players = [], isStandup
       return address && (isAutomatedAddress(address) || isNotetakerBot(a.displayName)) ? { ...a, automated: true } : a;
     });
     const me = attendees.find((a) => a.email?.toLowerCase() === owner);
-    if (!me || me.responseStatus === 'declined') continue;
+    if (!me) continue;
+    const meet = meetingCode(event);
     const parties = [], colleagues = [];
     for (const a of attendees) {
       const identity = a.email?.toLowerCase();
-      if (!identity?.includes('@') || a.resource || a.responseStatus === 'declined' || identity === owner) continue;
+      if (!identity?.includes('@') || a.resource || identity === owner) continue;
       if (accounts.has(owner) && accounts.get(identity) === accounts.get(owner)) continue;
       if (isOwnAddress(identity) || accounts.has(identity)) {
-        if (!a.automated) colleagues.push(a);
-      } else if (!identity.endsWith('calendar.google.com')) {
+        // A colleague who declined can still join a Meet call. RSVP alone never earns Meet credit.
+        if (!a.automated && (meet || a.responseStatus !== 'declined')) colleagues.push(a);
+      } else if (a.responseStatus !== 'declined' && !isGoogleCalendarAddress(identity)) {
         parties.push({ role: 'party', identity, ...(a.displayName ? { name: a.displayName } : {}), ...(a.automated ? { automated: true } : {}) });
       }
     }
     if (!colleagues.length && !parties.length) continue;
-    const meet = meetingCode(event);
     const item = {
       channel: 'calendar', ref: event.id, stage: 'meeting', at: new Date(end).toISOString(), title: event.summary ?? '',
       ...(!meet && me.responseStatus === 'accepted' ? { attendance: 'accepted' } : {}),
@@ -49,6 +50,7 @@ export function meetingsFromEvents(events, owner, now, { players = [], isStandup
       if (!meet && (!item.attendance || !colleagues.some((a) => a.responseStatus === 'accepted'))) continue;
       found.push({ ...item, internal: true });
     } else {
+      if (me.responseStatus === 'declined') continue;
       // Preserve machine markers for external evidence. The pipeline ignores a list made up only of bots.
       found.push({ ...item, participants: [{ role: 'player', identity: owner }, ...parties],
         description: event.description ?? '', organizer: event.organizer ?? null, attendees });
