@@ -8,9 +8,10 @@ LinkedIn posts are a separate connector: [LinkedIn](linkedin.md).
 
 > **Unipile holds your players' LinkedIn sessions.** Unipile is a paid third-party service. When a player links
 > LinkedIn, Unipile signs in as that player and keeps the session to read (and could send) their LinkedIn messages.
-> Ranked stores only the Unipile account id and the player's name. Before turning this on, check that your company is
-> comfortable with that, tell your players, and review Unipile's terms and data processing agreement. A player who
-> disconnects is removed from Unipile at once.
+> Ranked stores account identifiers and caches conversations for scoring. An admin can grant a trusted integration
+> [meeting context](../api.md#post-apiv1meeting-context) access to excerpts of one-to-one messages with external guests,
+> matched by full name. Tell players before enabling these features and review Unipile's terms and data processing
+> agreement. Disconnecting stops meeting-context access to the account but does not erase cached messages.
 
 ## Set up (admin)
 

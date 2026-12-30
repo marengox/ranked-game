@@ -1,7 +1,7 @@
 # Read API (`/api/v1`)
 
 A read-only JSON API for bots, chat agents and scripts: the weekly standings, pull requests with the judge's ruling,
-the whole board, and scored events. Every request needs a named API token; session cookies do not open it.
+the whole board, scored events and, with a separate permission, private meeting context. Every request needs a named API token; session cookies do not open it.
 
 ## Tokens and the header
 
@@ -24,6 +24,7 @@ variables: `APP_URL`, the app's public origin (or its address on a private netwo
 | `prs` | `GET /api/v1/prs` |
 | `board` | `GET /api/v1/board` |
 | `events` | `GET /api/v1/events` |
+| `meeting-context` | `POST /api/v1/meeting-context` (private message excerpts) |
 
 ## Errors
 
@@ -31,7 +32,7 @@ Errors are JSON, `{"error": {"code", "message", ...}}`:
 
 | Status | `error.code` | When |
 | --- | --- | --- |
-| 400 | `invalid` | A malformed question; `error.fields.query` says what was wrong (for example `Give exactly one of post, pr, search or player`) |
+| 400 | `invalid` | A malformed question; `error.fields` says what was wrong (for example `Give exactly one of post, pr, search or player`) |
 | 401 | `token_required` | No `Authorization: Bearer rk_...` header, a malformed one, or more than one |
 | 401 | `token_invalid` | The token is unknown or revoked |
 | 403 | `scope_missing` | The token lacks the endpoint's scope |
@@ -116,6 +117,43 @@ curl -fsS -H "Authorization: Bearer $RANKED_TOKEN" "$APP_URL/api/v1/events?week=
 
 Answer: `{ "events": [{ kind, ref, player, title, url, at, week, points, tier, rationale }], "nextOffset" }`
 (`nextOffset` is `null` on the last page).
+
+## `POST /api/v1/meeting-context`
+
+**Private, installation-wide access.** A token with `meeting-context` can request excerpts for any active player.
+Ranked does not check a calendar booking. Only grant this permission to a trusted server that takes owner and guests
+from the meeting, never from an arbitrary user query. Tell players before enabling it. Keep the token, request and
+response out of logs and shared meeting notes. Revoke the token to stop access; this does not erase copies already sent.
+
+In **Admin → System → API tokens**, create a dedicated token with only `meeting-context` checked (uncheck `standings`).
+Existing tokens, including `board`, do not grant this permission. Send JSON in the body, not in the URL:
+
+```sh
+curl -fsS -H "Authorization: Bearer $RANKED_TOKEN" -H 'Content-Type: application/json' \
+  --data '{"owner":"ada@northwind.example","guests":[{"email":"pat@acme.example","name":"Pat Lee"}],"before":"2026-12-04T12:00:00Z"}' \
+  "$APP_URL/api/v1/meeting-context"
+```
+
+```json
+{"messages":[{"channel":"linkedin","guest":"pat@acme.example","at":"2026-12-01T10:00:00.000Z","from":"owner","text":"Could we discuss your launch plans?"}]}
+```
+
+- `owner` must uniquely identify an active player by verified sign-in or connected Google email. Only enabled
+  connectors and the owner's own accounts are considered. Gmail requires the exact mailbox, connected with Gmail
+  read permission or currently assigned to the player by domain-wide delegation. LinkedIn requires a connected
+  Unipile account with a known member ID.
+- Only published, cached exchanges with one visible outside guest are read. No live provider request, group chats,
+  flagged automation, attachments or scoring records. Gmail matches the exact guest address, not its domain, and
+  excludes known teammate addresses, including verified aliases. It checks From, To and Cc and skips the whole
+  thread if a Bcc header was recorded. Older cached threads lack that flag, and incoming mail usually hides Bcc:
+  two visible participants do not guarantee nobody else received a copy.
+- LinkedIn has no verified email link. It requires a unique full `name` on both sides, ignoring case, spacing and
+  common trailing credentials such as `P.E.`. Namesakes outside the cache can still be mistaken for each other.
+  Omit the name to request email only.
+- `before` is an exclusive ISO timestamp with a time zone. Up to 12 excerpts, each up to 500 characters, are
+  returned oldest first, prioritizing the latest messages and openers. Lines with common credential labels are
+  dropped before clipping, but the remaining text may still be sensitive. `channel` is `linkedin` or `email`;
+  `from` is `owner` or `guest`. Missing or ambiguous matches contribute nothing. No matches: `{"messages":[]}`.
 
 ## Moving from the original app
 

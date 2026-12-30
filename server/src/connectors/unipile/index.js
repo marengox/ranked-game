@@ -82,7 +82,7 @@ export default {
     kind: 'hosted',
     provider: 'Unipile',
     label: 'LinkedIn',
-    privacy: 'Unipile, a third-party service your company uses, keeps your LinkedIn session to read your direct messages. Disconnecting removes your account from Unipile.',
+    privacy: 'Unipile, a third-party service your company uses, keeps your LinkedIn session to read your direct messages. An admin can grant a meeting integration access to excerpts of one-to-one messages with outside guests. Disconnecting removes your account from Unipile.',
     ready: configured,
     // Unipile's hosted auth wizard, LinkedIn only. An existing connection (usually one in error) is reconnected, which
     // keeps its Unipile account id. `name` is only a label in Unipile: the signed notify URL says who connected.
