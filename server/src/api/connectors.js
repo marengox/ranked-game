@@ -12,6 +12,7 @@ import { engineFor } from '../engine/service.js';
 import { loadConnectors, getConnector, settingKey, enabledKey } from '../connectors/registry.js';
 import { readStatus, recordHealth, recordError } from '../connectors/status.js';
 import { userConnections, saveConnection, readConnection, linkIdentity, disconnect } from '../connectors/connections.js';
+import { canAddMailbox, googleAuthorization, googleConsent } from '../connectors/google/accounts.js';
 import { hostedReady, hostedLink, hostedUser, completeHosted, releaseHosted } from '../connectors/hosted.js';
 import { oauthClient, oauthScopes, authorizeUrl, exchangeCode, grantedScopes, ConnectError } from '../connectors/oauth.js';
 import { randomToken } from '../core/crypto.js';
@@ -47,7 +48,7 @@ async function adminView(ctx) {
   const secrets = new Map((await listSecrets(ctx.db)).map((s) => [s.name, s]));
   const status = await readStatus(ctx.db, connectors.map((c) => c.id));
   const appUrl = ctx.config.appUrl;
-  const counts = Object.fromEntries((await ctx.db.query('SELECT connector, count(*)::int AS n FROM connections GROUP BY connector')).rows.map((r) => [r.connector, r.n]));
+  const counts = Object.fromEntries((await ctx.db.query('SELECT connector, count(DISTINCT user_id)::int AS n FROM connections GROUP BY connector')).rows.map((r) => [r.connector, r.n]));
   return {
     connectors: connectors.map((c) => ({
       id: c.id, label: c.label, description: c.description ?? '', docsUrl: c.docsUrl ?? `docs/connectors/${c.id}.md`, emits: c.emits ?? [],
@@ -112,7 +113,7 @@ async function currentUser(ctx) {
 const meView = async (ctx) => {
   const connectors = (await loadConnectors()).filter((c) => c.user);
   const settings = await readSettings(ctx.db);
-  const mine = new Map((await userConnections(ctx.db, ctx.user.id)).map((c) => [c.connector, c]));
+  const mine = await userConnections(ctx.db, ctx.user.id);
   const signIns = new Set((await ctx.db.query('SELECT provider FROM identities WHERE user_id = $1', [ctx.user.id])).rows.map((r) => r.provider));
   const host = engineOf(ctx).connectors;
   const out = [];
@@ -120,7 +121,9 @@ const meView = async (ctx) => {
     if (settings[enabledKey(c.id)] !== true) continue;
     const u = c.user;
     const cctx = await host.contextFor(c);
-    const conn = mine.get(c.id) ?? null;
+    const accounts = mine.filter((a) => a.connector === c.id).map(({ id, primary, externalId, label, email, scopes, status, lastSyncAt, lastError, connectedAt }) =>
+      ({ id, primary, externalId, label, email, scopes, status, lastSyncAt, lastError, connectedAt }));
+    const google = c.id === 'google' && cctx.settings.auth !== 'serviceAccount';
     out.push({
       id: c.id, label: c.label, description: c.description ?? '', kind: u.kind,
       provider: u.provider ?? c.label, field: u.field ?? null, fieldLabel: u.label ?? null, placeholder: u.placeholder ?? '',
@@ -133,7 +136,8 @@ const meView = async (ctx) => {
       scopes: u.kind === 'oauth' ? await oauthScopes(c, cctx) : [],
       ready: u.kind === 'oauth' ? Boolean(await oauthClient(c, cctx)) : u.kind === 'hosted' ? await hostedReady(c, cctx) : true,
       privacy: u.privacy ?? null,
-      connection: conn && { externalId: conn.externalId, label: conn.label, email: conn.email, scopes: conn.scopes, status: conn.status, lastSyncAt: conn.lastSyncAt, lastError: conn.lastError, connectedAt: conn.connectedAt },
+      connection: accounts.find((a) => a.primary) ?? null,
+      ...(google ? { accounts, canAdd: canAddMailbox(cctx.settings) } : {}),
     });
   }
   return { connections: out };
@@ -262,11 +266,17 @@ export const connectorRoutes = [
     method: 'DELETE', path: '/api/me/connections/:id', auth: 'user',
     async handler(ctx) {
       const connector = await known(ctx.params.id);
+      const selected = ctx.url.searchParams.get('connection');
+      if (selected !== null && (connector.id !== 'google' || !/^[1-9]\d{0,9}$/.test(selected) || Number(selected) > 2147483647)) {
+        throw new ValidationError({ connection: 'Choose a connected Google account' });
+      }
       if (connector.user?.kind === 'hosted') {
         const connection = await readConnection(ctx.db, ctx.keys, connector.id, ctx.user.id);
         if (connection) await releaseHosted(connector, await engineOf(ctx).connectors.contextFor(connector), connection);
       }
-      await disconnect(ctx.db, { connector: connector.id, field: connector.user?.kind === 'identity' ? connector.user.field : null, userId: ctx.user.id }, ctx.user);
+      const removed = await disconnect(ctx.db, { connector: connector.id, field: connector.user?.kind === 'identity' ? connector.user.field : null,
+        userId: ctx.user.id, connectionId: selected === null ? null : Number(selected) }, ctx.user);
+      if (selected !== null && !removed) throw new HttpError(404, 'connection_changed', 'No such connected Google account');
       return meView(ctx);
     },
   },
@@ -274,7 +284,7 @@ export const connectorRoutes = [
     method: 'GET', path: '/connect/:id', auth: 'none',
     async handler(ctx) {
       const user = await currentUser(ctx);
-      if (!user) return ctx.redirect(`/login?next=${encodeURIComponent(`/connect/${ctx.params.id}`)}`);
+      if (!user) return ctx.redirect(`/login?next=${encodeURIComponent(ctx.url.pathname + ctx.url.search)}`);
       const connector = await getConnector(ctx.params.id);
       const settings = await readSettings(ctx.db);
       if (!connector || !['oauth', 'hosted'].includes(connector.user?.kind) || settings[enabledKey(connector.id)] !== true) return ctx.redirect('/me/connections?error=connector_unavailable');
@@ -290,9 +300,16 @@ export const connectorRoutes = [
       }
       const client = await oauthClient(connector, cctx);
       if (!client) return ctx.redirect('/me/connections?error=connector_not_configured');
-      const scopes = await oauthScopes(connector, cctx);
-      const { url, state, verifier } = authorizeUrl(connector.user, { clientId: client.clientId, redirectUri: cctx.callbackUrl, scopes });
-      ctx.setCookie(cookie(STATE_COOKIE, ctx.keys.sign({ id: connector.id, state, verifier, user: user.id, scopes }, STATE_TTL_MS), { maxAgeMs: STATE_TTL_MS, path: '/connect', secure: ctx.config.secure }));
+      let grant, auth = { user: connector.user, scopes: await oauthScopes(connector, cctx) };
+      if (connector.id === 'google') {
+        const accounts = (await userConnections(ctx.db, user.id)).filter((a) => a.connector === 'google');
+        grant = googleConsent(cctx.settings, accounts, ctx.url.searchParams);
+        if (!grant) return ctx.redirect('/me/connections?error=connection_changed&connector=google');
+        auth = googleAuthorization(grant, connector.user, auth.scopes);
+      }
+      const { scopes } = auth;
+      const { url, state, verifier } = authorizeUrl(auth.user, { clientId: client.clientId, redirectUri: cctx.callbackUrl, scopes });
+      ctx.setCookie(cookie(STATE_COOKIE, ctx.keys.sign({ id: connector.id, state, verifier, user: user.id, scopes, grant }, STATE_TTL_MS), { maxAgeMs: STATE_TTL_MS, path: '/connect', secure: ctx.config.secure }));
       return ctx.redirect(url);
     },
   },
@@ -316,10 +333,11 @@ export const connectorRoutes = [
       const cctx = await engineOf(ctx).connectors.contextFor(connector);
       const client = await oauthClient(connector, cctx);
       if (!client) return fail('connector_not_configured');
+      if (connector.id === 'google' && (!saved.grant || (!saved.grant.primary && !canAddMailbox(cctx.settings)))) return fail('connection_changed');
       try {
         const tokens = await exchangeCode(connector.user, { ...client, redirectUri: cctx.callbackUrl, code, verifier: saved.verifier }, ctx.fetch);
         const profile = connector.user.profile ? await connector.user.profile(cctx, tokens) : {};
-        await saveConnection(ctx.db, ctx.keys, { connector: connector.id, userId: user.id, tokens, scopes: grantedScopes(tokens, saved.scopes ?? []), profile }, user);
+        await saveConnection(ctx.db, ctx.keys, { connector: connector.id, userId: user.id, grant: saved.grant, tokens, scopes: grantedScopes(tokens, saved.scopes ?? []), profile }, user);
       } catch (error) {
         ctx.log('connect_failed', { connector: connector.id, error: error.message });
         return fail(error instanceof ConnectError ? error.code : error instanceof Conflict ? 'already_connected' : 'provider_error');

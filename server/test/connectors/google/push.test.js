@@ -91,6 +91,23 @@ test('Hook routes answer without waiting for a sync and persist the Gmail histor
   headers['x-goog-channel-id'] = 'foreign';
   assert.equal((await call('calendar', { headers })).status, 401);
 });
+test('Gmail push names the notified OAuth account; Calendar fan-out skips Gmail-only mailboxes', async () => {
+  const primary = { ...players[0], connectionId: 17 }, extra = { id: 'ada', email: 'second@example.com', connectionId: 28, primary: false };
+  const { call, queued, states } = push({}, { players: [extra, primary] });
+  for (const box of [extra, primary]) {
+    const body = message({ emailAddress: box.email, historyId: '123' }, { messageId: `m-${box.connectionId}` });
+    assert.equal((await call('gmail', { body })).status, 204);
+    assert.equal(JSON.parse(states.get('gmail_history:' + box.email)).historyId, '123');
+  }
+  const headers = { 'x-goog-channel-id': 'ours', 'x-goog-channel-token': 'calendar', 'x-goog-resource-state': 'exists' };
+  assert.equal((await call('calendar', { headers })).status, 200);
+  assert.deepEqual(queued, [
+    { key: 'gmail:account:28', payload: { player: 'ada', connectionId: 28 }, opts: { receipt: 'gmail:m-28' } },
+    { key: 'gmail:account:17', payload: { player: 'ada', connectionId: 17 }, opts: { receipt: 'gmail:m-17' } },
+    { key: 'calendar:ada', payload: { player: 'ada' }, opts: { receipt: null } },
+  ]);
+});
+
 test('duplicate and out-of-order Gmail pushes do not consume history or lower the sequential observed hint', async () => {
   const { call, states } = push();
   states.set('gmail_mailbox:' + players[0].email, JSON.stringify({ consumed: '90' }));

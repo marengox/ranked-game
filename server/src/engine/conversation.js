@@ -19,6 +19,14 @@
 // Offered to the outreach pipeline (engine/outreach-pipeline.js), a conversation also says whose it is: player (the
 // player id) and owner (that player's own identity on the channel).
 
+// Stored evidence may predate a teammate linking their account. Match exact identities:
+// owning one @gmail.com mailbox never makes the entire domain internal.
+export function withTeammates(item, team) {
+  const teammate = (p) => p.role === 'party' && team.has(p.identity);
+  if (!item?.participants?.some(teammate)) return item;
+  return { ...item, participants: item.participants.map((p) => teammate(p) ? { ...p, role: 'player' } : p) };
+}
+
 // A conversation can credit several people for one stage. The first of them is filed under the conversation's own refs,
 // '<ref>:outreach' and '<ref>' for the reply; everyone else under '<ref>:<stage>:<party>'. conversationRef gives back
 // the conversation's ref from any of them, and conversationRefSql(column) is the same in SQL.

@@ -36,8 +36,20 @@ Turn it on in **Admin > Connectors > Google**.
 
 ### Per-user OAuth (default)
 
-Each player connects their own Google account from their dashboard (**Me > Connected accounts > Google**). Ranked
-uses the company's own Google Cloud OAuth client, so nothing goes through a third party.
+Each player connects their **primary Google account** from **Me > Connected accounts > Google**. Ranked
+uses the company's own Google Cloud OAuth client. Connecting a mailbox does not add a way to sign in to Ranked.
+
+When Gmail is enabled, use **Add Gmail account** and choose another account in Google. Repeat for each
+mailbox. Extra accounts request identity and read-only Gmail access only. Calendar, Meet and Drive still use
+the primary account. The Google consent screen must allow each account (see **Internal** below).
+
+- **Reconnect** renews just the displayed account. Select the same account in Google.
+- **Disconnect** removes that grant without affecting the others or undoing past awards. Disconnecting the
+  primary does not promote another account; use **Connect** to link a primary again.
+- Each mailbox reads its own history. Contacting the same outside email address from two mailboxes still
+  earns at most one outreach and one reply for that player. An alias that sends from an already connected
+  mailbox does not need another connection.
+- These controls are for per-user OAuth. Domain-wide delegation still reads one configured address per player.
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create (or pick) a project.
 2. Enable the APIs you use: **Gmail API**, **Google Calendar API**, and if needed **Google Meet REST API** (standup
@@ -49,7 +61,7 @@ uses the company's own Google Cloud OAuth client, so nothing goes through a thir
 5. Paste the client ID and client secret into the connector form. If you leave them empty, the Google sign-in client
    (Admin > Sign-in) is used; then add the redirect URI above to that client too.
 
-Scopes each player grants (read-only):
+Scopes for the primary account (read-only):
 
 | Scope | Why | When |
 | --- | --- | --- |
@@ -59,7 +71,7 @@ Scopes each player grants (read-only):
 | `meetings.space.readonly` | verify both sides joined Google Meet calls, and check standup joins | Calendar meetings or a standup series is on |
 | `drive.metadata.readonly` | new items in the customers folder (names and dates only) | a customers folder is set |
 
-Changing the standup or customers settings changes the scopes; players reconnect once to grant the new ones.
+Changing the standup or customers settings changes the scopes; players reconnect their primary account once to grant the new ones.
 
 #### The "Internal" consent screen avoids Google verification
 
@@ -89,7 +101,7 @@ numeric Google account id.
 ## Polling and push
 
 By default every mailbox and calendar is read on the engine's sync interval (every 5 minutes): a reconcile pass
-requests `gmail:<player>` and `calendar:<player>` for each connected player, plus `claims`, `drive` and `attendance`.
+requests `gmail:account:<connection id>` per OAuth mailbox (`gmail:<player>` with delegation) and `calendar:<player>` per primary, plus `claims`, `drive` and `attendance`.
 Gmail is read incrementally (the history API from a stored cursor), so a quiet mailbox costs one request.
 After an upgrade that reads mail differently, each pass also reads up to 100 stored threads again until all are up to
 date; a thread that is gone from Gmail, or held only a draft, is dropped. This moves no past points.

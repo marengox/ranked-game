@@ -6,15 +6,15 @@ import assert from 'node:assert/strict';
 import { testStore } from '../../engine/helpers.js';
 import { createKeys } from '../../../src/core/crypto.js';
 import { buildContext } from '../../../src/connectors/context.js';
-import { saveConnection } from '../../../src/connectors/connections.js';
+import { disconnect, saveConnection } from '../../../src/connectors/connections.js';
 import { loadConnectors } from '../../../src/connectors/registry.js';
-import google, { scopesFor, publicUrl, isEventId, mailboxesOf, aliasesOf } from '../../../src/connectors/google/index.js';
+import google, { scopesFor, publicUrl, isEventId, mailboxesOf, runtime, aliasesOf } from '../../../src/connectors/google/index.js';
 import { readBoard } from '../../../src/engine/view.js';
 import { GMAIL_SCOPE, CALENDAR_SCOPE, MEET_SCOPE, DRIVE_SCOPE } from '../../../src/connectors/google/client.js';
 
 const AT = '2026-11-18T12:00:00Z';
 const keys = createKeys('test-secret-0123456789abcdef0123456789abcdef');
-const ADA = 'ada@northwind.example';
+const ADA = 'ada@northwind.example', EXTRA = 'ada@other.example';
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const header = (name, value) => ({ name, value });
 const msg = (id, from, to, subject, at, text) => ({ id, internalDate: String(Date.parse(at)), snippet: text,
@@ -26,10 +26,20 @@ function fakeGoogle() {
   const fetch = async (url, init = {}) => {
     const u = new URL(url);
     const auth = init.headers?.Authorization ?? '';
-    calls.push(`${u.host}${u.pathname} ${auth}`);
+    calls.push(`${u.host}${u.pathname}${u.search} ${auth}`);
     if (u.host === 'oauth2.googleapis.com') return json(400, { error: 'invalid_grant' });
-    if (auth !== 'Bearer tok-ada') return json(401, { error: { errors: [{ reason: 'authError' }] } });
-    if (u.pathname.endsWith('/users/me/profile')) return json(200, { emailAddress: ADA, historyId: '500' });
+    const extra = auth === 'Bearer tok-extra';
+    if (!extra && auth !== 'Bearer tok-ada') return json(401, { error: { errors: [{ reason: 'authError' }] } });
+    if (u.pathname.endsWith('/users/me/profile')) return json(200, { emailAddress: extra ? EXTRA : ADA, historyId: extra ? '300' : '500' });
+    if (u.pathname.endsWith('/users/me/history')) return json(200, { historyId: extra ? '301' : '501' });
+    if (extra) {
+      if (u.pathname.endsWith('/users/me/messages')) return json(200, { messages: [{ id: 'm3', threadId: 'thread-acme' }] });
+      if (u.pathname.endsWith('/users/me/threads/thread-acme')) return json(200, { id: 'thread-acme', messages: [
+        msg('m3', EXTRA, 'pat@acme.example', 'Plant design', '2026-11-02T09:00:00Z', 'Can we review the plant design?'),
+      ] });
+      return json(403, {});
+    }
+    if (u.pathname.startsWith('/drive/v3/files/')) return json(200, { id: 'folder' });
     if (u.pathname.endsWith('/users/me/messages')) return json(200, { messages: [{ id: 'm1', threadId: 'thread-contoso' }] });
     if (u.pathname.endsWith('/users/me/threads/thread-contoso')) return json(200, { id: 'thread-contoso', messages: [
       msg('m1', ADA, 'jo@contoso.example', 'Northwind pilot', '2026-11-16T09:00:00Z', 'Would a pilot of our sensors help your plant?'),
@@ -103,7 +113,8 @@ test('a failed mailbox does not delay another player’s Gmail', async (t) => {
   const sources = google.sources(ctx);
   assert.ok((await sources.gmail({ player: 'ben' })).retryAt);
   assert.deepEqual(await sources.gmail({ player: 'ada' }), {});
-  assert.ok(await store.getState('outreach_synced_at:ada'));
+  const ada = (await ctx.connections()).find((c) => c.playerId === 'ada');
+  assert.ok(await store.getState(`outreach_synced_at:google:${ada.id}`));
 });
 
 test('the reconcile pass fans out to one durable job per connected mailbox; nothing reads an unconnected player', async (t) => {
@@ -111,10 +122,116 @@ test('the reconcile pass fans out to one durable job per connected mailbox; noth
   assert.deepEqual(google.reconcile(ctx), [['gmail:scan', {}], ['calendar:scan', {}], ['claims:pending', {}], ['outreach:retry', {}]]);
   await google.sources(ctx).gmail({});
   await google.sources(ctx).calendar({});
-  assert.deepEqual(requested.map((r) => r[0]), ['gmail:ada', 'calendar:ada']);
+  const [ada] = await ctx.connections();
+  assert.deepEqual(requested.map((r) => r[0]), [`gmail:account:${ada.id}`, 'calendar:ada']);
   assert.equal(g.calls.length, 0);
   assert.deepEqual(await google.sources(ctx).gmail({ player: 'ben' }), {}, 'a player who has not connected Google is skipped');
   assert.equal(g.calls.length, 0);
+});
+
+test('delegation keeps player jobs and ignores any old OAuth account jobs', async () => {
+  const requested = [];
+  const sources = google.sources({
+    settings: { auth: 'serviceAccount', gmail: true, calendar: true },
+    secrets: { serviceAccountKey: { client_email: 'sa@project.example', private_key: 'unused' } },
+    players: () => [{ id: 'ada', email: ADA }],
+    request: async (...args) => { requested.push(args); },
+    fetch: async () => assert.fail('dispatch never calls Google'),
+  });
+  await sources.gmail({});
+  await sources.calendar({});
+  assert.deepEqual(requested, [['gmail:ada', { player: 'ada' }], ['calendar:ada', { player: 'ada' }]]);
+  assert.deepEqual(await sources.gmail({ player: 'ada', connectionId: 17 }), {});
+});
+
+async function addMailbox({ ctx, db, users }, token = 'tok-extra') {
+  await saveConnection(db, keys, { connector: 'google', userId: users.ada, scopes: [GMAIL_SCOPE], grant: { primary: false, id: null },
+    tokens: { access_token: token }, profile: { externalId: '1003', email: EXTRA, label: EXTRA } });
+  const rows = await ctx.connections();
+  return { primary: rows.find((r) => r.primary), extra: rows.find((r) => !r.primary) };
+}
+
+test('two OAuth mailboxes dispatch and consume their own Gmail history, including old mail on a new grant', async (t) => {
+  const w = await setup(t);
+  const { ctx, store, requested, g } = w;
+  const { primary, extra } = await addMailbox(w);
+  const sources = google.sources(ctx);
+  const job = (box) => ({ player: 'ada', connectionId: box.id });
+  const checkpoint = (box) => store.getState(`outreach_synced_at:google:${box.id}`);
+  assert.deepEqual((await mailboxesOf(ctx)).map((m) => [m.id, m.googleId, m.connectionId, m.primary]),
+    [['ada', '1001', primary.id, true], ['ada', '1003', extra.id, false]]);
+  await sources.gmail({});
+  await sources.calendar({});
+  assert.deepEqual(requested.map(([key, payload]) => [key, payload]), [
+    [`gmail:account:${primary.id}`, job(primary)], [`gmail:account:${extra.id}`, job(extra)], ['calendar:ada', { player: 'ada' }],
+  ]);
+  await store.setState('outreach_synced_at', AT);
+  await store.setState('outreach_synced_at:ada', AT);
+  assert.deepEqual(await sources.gmail({ player: 'ada' }), {}, 'a legacy job reads the primary only');
+  assert.ok(g.calls.every((call) => call.endsWith('Bearer tok-ada')));
+  assert.ok(await checkpoint(primary));
+  assert.equal(await checkpoint(extra), null);
+  assert.deepEqual(await sources.gmail(job(extra)), {});
+  assert.ok(await checkpoint(extra));
+  assert.ok((await ctx.connections()).every((c) => c.lastSyncAt), 'both grants recorded successful reads');
+  assert.ok((await store.ledgerRows()).some((r) => r.player === 'ada' && r.ref === 'pat@acme.example:outreach' && r.history));
+  g.calls.length = 0;
+  await sources.gmail(job(extra));
+  await sources.gmail(job(primary));
+  assert.equal(g.calls.length, 2);
+  assert.match(g.calls[0], /history\?.*startHistoryId=300&.*Bearer tok-extra$/);
+  assert.match(g.calls[1], /history\?.*startHistoryId=500&.*Bearer tok-ada$/);
+  await disconnect(w.db, { connector: 'google', userId: w.users.ada, connectionId: extra.id });
+  g.calls.length = 0;
+  assert.deepEqual(await sources.gmail(job(extra)), {});
+  assert.deepEqual(g.calls, [], 'a queued job for the disconnected mailbox never reads its sibling');
+});
+
+test('a rejected Gmail-only grant owns its retry and error, not its player’s healthy primary', async (t) => {
+  const w = await setup(t);
+  const { ctx, store } = w;
+  const { primary, extra } = await addMailbox(w, 'rejected');
+  const sources = google.sources(ctx);
+  assert.ok((await sources.gmail({ player: 'ada', connectionId: extra.id })).retryAt);
+  assert.deepEqual(await sources.gmail({ player: 'ada', connectionId: primary.id }), {});
+  assert.deepEqual(await sources.calendar({ player: 'ada' }), {});
+  const rows = await ctx.connections();
+  assert.deepEqual(rows.map((r) => [r.id, r.status, Boolean(r.lastSyncAt)]), [
+    [primary.id, 'connected', true], [extra.id, 'error', false],
+  ]);
+  assert.match(rows[1].lastError, /refused/);
+  assert.equal(await store.getState(`outreach_synced_at:google:${extra.id}`), null);
+});
+
+test('only a primary reads Calendar, standup and Drive; removing it leaves Gmail but no fallback calendar', async (t) => {
+  const w = await setup(t, { settings: { customersFolder: 'folder', standupCalendar: ADA, standupSeries: 'Daily standup' } });
+  const { ctx, g, requested } = w;
+  const { primary, extra } = await addMailbox(w);
+  assert.equal((await google.health(ctx)).ok, true);
+  assert.equal(g.calls.filter((c) => c.endsWith('Bearer tok-extra')).length, 1, 'only the Gmail profile');
+  const rt = await runtime(ctx);
+  assert.ok(rt.attendance);
+  g.calls.length = 0;
+  const evidence = await rt.createSource().evidence('contoso.example', new Date(AT));
+  assert.deepEqual(evidence.conversations.map((c) => c.ref).sort(), ['thread-acme', 'thread-contoso']);
+  assert.ok(g.calls.filter((c) => c.endsWith('Bearer tok-extra')).every((c) => c.startsWith('gmail.')));
+  const sources = google.sources(ctx);
+  await disconnect(w.db, { connector: 'google', userId: w.users.ada, connectionId: primary.id });
+  g.calls.length = 0;
+  await sources.gmail({ player: 'ada' });
+  await sources.gmail({ player: 'ada', connectionId: primary.id });
+  await sources.calendar({});
+  await sources.calendar({ player: 'ada' });
+  await sources.calendar({ player: 'ada', connectionId: extra.id });
+  await sources.attendance({});
+  await sources.drive({});
+  assert.deepEqual(requested, []);
+  assert.deepEqual(g.calls, []);
+  const onlyExtra = await runtime({ ...ctx, settings: { ...ctx.settings, driveReader: EXTRA, standupCalendar: EXTRA } });
+  assert.equal(onlyExtra.drive, null);
+  assert.equal(onlyExtra.attendance, null);
+  assert.deepEqual(await sources.gmail({ player: 'ada', connectionId: extra.id }), {});
+  assert.ok(g.calls.some((call) => call.endsWith('Bearer tok-extra')));
 });
 
 test('optional pieces register only when configured: Drive deals, standup attendance', async (t) => {

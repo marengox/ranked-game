@@ -24,6 +24,7 @@ export function meetingTimers(events, now = Date.now(), cap = 1000) {
 export function createWatches({ store, google, config, kick, players = [], log = () => {}, now = Date.now,
   setTimeout: later = setTimeout, clearTimeout: cancel = clearTimeout, uuid = randomUUID, timerCap = 1000 }) {
   const timers = new Map();
+  const calendars = players.filter((p) => p.primary !== false);
   let closed = false, refreshing = null, refreshAgain = false;
   const calendarScope = google?.calendarScope || CALENDAR_SCOPE;
   // sync_state.value is text: what we keep there is JSON. A value that is not JSON (or an older plain string) reads as missing,
@@ -60,7 +61,7 @@ export function createWatches({ store, google, config, kick, players = [], log =
           }
         } catch (error) { log('ranked_gmail_watch_failed', { email, error: error.message }); }
       }
-      if (config.calendarEnabled) {
+      if (config.calendarEnabled && player.primary !== false) {
         try {
           const key = 'calendar_channel:' + email;
           const previous = await readState(key);
@@ -91,13 +92,13 @@ export function createWatches({ store, google, config, kick, players = [], log =
     try { await post(email, calendarScope, 'https://www.googleapis.com/calendar/v3/channels/stop', channel); }
     catch (error) { if (!/HTTP (404|410)/.test(error.message)) throw error; }
   }
-  async function hasChannel(id) {
-    for (const player of players) if ((await readState('calendar_channel:' + player.email))?.id === id) return true;
-    return false;
+  async function playerOfChannel(id) {
+    for (const player of calendars) if ((await readState('calendar_channel:' + player.email))?.id === id) return player.id;
+    return null;
   }
   async function refresh() {
     const events = [];
-    for (const player of players) {
+    for (const player of calendars) {
       let pageToken;
       try {
         do {
@@ -116,17 +117,14 @@ export function createWatches({ store, google, config, kick, players = [], log =
     timers.clear();
     for (const item of plan) {
       const mailbox = item.key.slice(0, item.key.lastIndexOf(':'));
-      const player = players.find((p) => p.email === mailbox)?.id ?? mailbox;
+      const player = calendars.find((p) => p.email === mailbox)?.id ?? mailbox;
       const timer = later(() => { timers.delete(item.key); if (!closed) kick('calendar:' + player, { player }); }, Math.max(0, item.at - now()));
       timer.unref?.(); timers.set(item.key, timer);
     }
   }
   return {
-    renew, hasChannel,
-    async playerOfChannel(id) {
-      for (const player of players) if ((await readState('calendar_channel:' + player.email))?.id === id) return player.id;
-      return null;
-    },
+    renew, playerOfChannel,
+    hasChannel: async (id) => Boolean(await playerOfChannel(id)),
     refreshTimers() {
       if (closed || !config.calendarEnabled) return Promise.resolve();
       if (refreshing) { refreshAgain = true; return refreshing; }

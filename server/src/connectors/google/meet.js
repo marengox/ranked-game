@@ -174,7 +174,8 @@ export async function filterAttendedMeetings({ google, events, owner, ownerGoogl
   const nowMs = +new Date(now);
   const ownerEmail = email(owner);
   const teamGoogleIds = players.map((p) => p.googleId).filter(Boolean);
-  const connectedEmails = new Set(players.map((p) => email(p.email)).filter(Boolean));
+  // All known subjects are teammates, but only a primary can query Meet as organizer.
+  const connectedEmails = new Set(players.filter((p) => p.primary !== false).map((p) => email(p.email)).filter(Boolean));
   const cacheKey = `meet_attendance:${ownerEmail}`;
   const cache = await readCache(store, cacheKey, nowMs);
   let cacheDirty = false;

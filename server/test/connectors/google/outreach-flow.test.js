@@ -285,7 +285,7 @@ const gmailSource = (boxes, { scoped = [] } = {}) => ({
   ingestPass: ({ mailboxes }) => {
     scoped.push(mailboxes);
     return {
-      passes: Object.entries(boxes).map(([player, refreshAll]) => ({ player, pass: { refreshAll } })),
+      passes: Object.entries(boxes).map(([player, refreshAll]) => ({ player, pass: { active: mailboxes.includes(player), refreshAll } })),
       tag: (player, rows) => rows.map((row) => ({ ...row, player })),
       status: async () => Object.keys(boxes).map((player) => ({ player, pending: false })),
     };

@@ -34,22 +34,24 @@ const receiptResult = (receipt, extra = {}) => ({ ...(receipt.waiting ? { waitin
 // One Gmail pass: refresh each scoped mailbox once, then collect every mailbox's conversations since its checkpoint
 // (with an overlap) and every signed notice since the start of the season. Fetched concurrently, combined in roster
 // order, so a shared thread's owner never depends on which request returned first.
-async function readGmail({ store, pass, mailboxes, log }) {
-  const shared = await store.getState('outreach_synced_at');
-  const boxes = await parallel(pass.passes, async ({ player, pass: box }) => {
-    const key = `outreach_synced_at:${player}`;
-    const since = sinceDate((await store.getState(key)) ?? shared);
-    const selected = !mailboxes || mailboxes.some((id) => id === player || PLAYERS.find((p) => p.id === player)?.email === id);
-    const result = await box.refreshAll({ conversations: since, signed: historyStart() });
-    return { player, key, selected, result };
+async function readGmail({ store, pass, log }) {
+  let shared;
+  const boxes = await parallel(pass.passes, async ({ player, connectionId, pass: box }) => {
+    const key = connectionId == null ? `outreach_synced_at:${player}` : `outreach_synced_at:google:${connectionId}`;
+    let checkpoint = await store.getState(key);
+    // Only delegated mailboxes inherit the old shared cutoff. A new OAuth grant reads its own full history.
+    if (connectionId == null && !checkpoint) checkpoint = await (shared ??= store.getState('outreach_synced_at'));
+    const result = await box.refreshAll({ conversations: sinceDate(checkpoint), signed: historyStart() });
+    return { player, key, selected: box.active, result };
   }, 3);
   const items = [], read = [], unread = [];
   for (const { player, key, selected, result } of boxes) {
     items.push(...pass.tag(player, result.conversations), ...pass.tag(player, result.signed.map(signedItem)));
+    if (!selected) continue;
     if (result.error) {
       unread.push(player);
       log('ranked_gmail_source_failed', { player, error: result.error.message });
-    } else if (selected) {
+    } else {
       read.push(key);
     }
   }
@@ -96,15 +98,16 @@ export function createGoogleHandlers({ store, judge = null, createSource = null,
   const handlers = {};
   const playerOf = (player) => PLAYERS.find((p) => p.id === player || p.email === player);
   if (createSource) {
-    handlers.gmail = async ({ player }) => {
+    handlers.gmail = async ({ player, connectionId }) => {
       const p = playerOf(player);
       if (!p) throw new Error('Unknown mailbox');
-      const at = now(), mailboxes = [p.id];
-      const pass = createSource().ingestPass({ store, since: historyStart(), now: at, log, mailboxes });
+      const at = now();
+      const pass = createSource().ingestPass({ store, since: historyStart(), now: at, log, mailboxes: [p.id], connectionId });
+      if (!pass.passes.some(({ pass }) => pass.active)) return {};
       // Shared conversations need all caches, but only this mailbox owns the job's backoff.
-      const mailboxStatus = async () => (await pass.status()).filter((r) => r.player === p.id);
+      const mailboxStatus = () => pass.status({ activeOnly: true });
       try {
-        const { items, read, unread } = await readGmail({ store, pass, mailboxes, log });
+        const { items, read, unread } = await readGmail({ store, pass, log });
         const receipt = await pipeline().offer(items);
         for (const key of read) await store.setState(key, iso(at));
         return wrapRetry([receiptResult(receipt, unread.length ? { unread } : {})], await mailboxStatus());

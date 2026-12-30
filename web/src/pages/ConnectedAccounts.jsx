@@ -11,6 +11,9 @@ const CONNECT_ERRORS = {
   connector_unavailable: 'That connector is not available.',
   connector_not_configured: 'Your admin has not finished setting up this connector yet.',
   already_connected: 'That account is already connected by someone else.',
+  wrong_account: 'You selected a different Google account. Try again with the email shown for the account you want to reconnect.',
+  account_exists: 'That Google account is already linked. Choose a different account.',
+  connection_changed: 'This Google connection changed while you were working. Check your accounts and try again.',
   no_verified_email: 'That account has no verified email address.',
   provider_error: 'The provider returned an error. Try again, or ask your admin to check the connector.',
   expired: 'The connection expired. Connect again.',
@@ -20,6 +23,32 @@ const CONNECTS = ['oauth', 'hosted'];
 // A hosted login reports the account to the server on its own, just before or after the player is sent back here.
 const HOSTED_POLL_MS = 2000;
 const HOSTED_POLLS = 15;
+
+// Both member pages keep a place for the primary even when only extra Gmail accounts remain.
+export function connectionRows(connections) {
+  return connections.flatMap((c) => {
+    if (!c.accounts) return [{ c, conn: c.connection, label: c.label, target: c.id }];
+    const primary = c.accounts.find((account) => account.primary);
+    const extras = c.accounts.filter((account) => !account.primary);
+    return [primary, ...extras].map((conn) => ({
+      c, conn,
+      label: conn && !conn.primary ? 'Gmail only (read-only)' : 'Google · Primary',
+      email: conn?.email || conn?.label,
+      target: conn ? `google?connection=${conn.id}` : 'google',
+    }));
+  });
+}
+
+export function ConnectionBadge({ conn }) {
+  if (!conn) return <Badge>Not connected</Badge>;
+  return conn.status === 'error' ? <Badge tone="warn">Needs attention</Badge> : <Badge tone="accent">Connected</Badge>;
+}
+
+function ConnectLink({ ready, target, label, children }) {
+  return ready
+    ? <a className="btn btn-secondary" href={`/connect/${target}`} aria-label={label}>{children}</a>
+    : <Button kind="secondary" disabled aria-label={label} title="Your admin has not finished setting up this connector">{children}</Button>;
+}
 
 function IdentityForm({ c, onDone }) {
   const toast = useToast();
@@ -53,10 +82,18 @@ export default function ConnectedAccounts({ productName }) {
   const [params] = useSearchParams();
   const toast = useToast();
   const [busy, setBusy] = useState(null);
-  const disconnect = async (c) => {
-    if (!window.confirm(`Disconnect ${c.label}? ${productName} stops reading it.`)) return;
-    setBusy(c.id);
-    try { set(await api(`/api/me/connections/${c.id}`, { method: 'DELETE' })); await refresh(); toast(`${c.label} disconnected`); } catch (err) { toast(err.message, 'error'); } finally { setBusy(null); }
+  const disconnect = async ({ c, conn, email, target }) => {
+    const note = conn.primary && c.accounts?.length > 1 ? ' Your other Gmail accounts stay connected. None will become primary.' : '';
+    if (!window.confirm(`Disconnect ${email || c.label}? ${productName} stops reading it.${note}`)) return;
+    setBusy(target);
+    try {
+      set(await api(`/api/me/connections/${target}`, { method: 'DELETE' }));
+      await refresh();
+      toast(c.accounts ? (conn.primary ? 'Primary Google account disconnected' : 'Gmail account disconnected') : `${c.label} disconnected`);
+    } catch (err) {
+      toast(Object.hasOwn(CONNECT_ERRORS, err.code) ? CONNECT_ERRORS[err.code] : err.message, 'error');
+      if (err.code === 'connection_changed') reload();
+    } finally { setBusy(null); }
   };
   const failed = params.get('error');
   const connected = params.get('connected');
@@ -82,40 +119,57 @@ export default function ConnectedAccounts({ productName }) {
   return (
     <Card title="Connected accounts" description={`Connect the accounts your work happens in. ${productName} only reads; you can disconnect at any time.`}>
       {connected && <div className="note">{pending ? (polls.current >= HOSTED_POLLS ? 'Still waiting for the connection to finish. Refresh in a minute, or connect again.' : 'Finishing the connection…') : 'Connected.'}</div>}
-      {failed && <div className="note note-error">{CONNECT_ERRORS[failed] || 'The connection failed.'}</div>}
+      {failed && <div className="note note-error" role="alert">{Object.hasOwn(CONNECT_ERRORS, failed) ? CONNECT_ERRORS[failed] : 'The connection failed.'}</div>}
       {loading && !data ? <Loading /> : error ? <ErrorNote error={error} /> : data.connections.length === 0 ? (
         <p className="muted small">Nothing to connect yet. Your admin turns connectors on in the admin dashboard.</p>
       ) : (
         <ul className="list">
-          {data.connections.map((c) => {
-            const conn = c.connection;
+          {connectionRows(data.connections).map((row) => {
+            const { c, conn, label, email, target } = row;
+            const primaryRow = c.accounts && (!conn || conn.primary);
+            const gmailOff = c.accounts && conn && !conn.primary && !c.canAdd;
+            const lastSync = when(conn?.lastSyncAt);
             return (
-              <li key={c.id} className="list-row">
+              <li key={target} className={c.accounts ? 'list-row google-account' : 'list-row'}>
                 <div className="stack-tight">
-                  <div className="row">
-                    <strong>{c.label}</strong>
-                    {conn ? (conn.status === 'error' ? <Badge tone="warn">Needs attention</Badge> : <Badge tone="accent">Connected</Badge>) : <Badge>Not connected</Badge>}
+                  <div className="row wrap">
+                    <strong>{label}</strong>
+                    <ConnectionBadge conn={conn} />
                   </div>
-                  {c.privacy && <div className="muted small">{c.privacy}</div>}
+                  {c.privacy && (!c.accounts || primaryRow) && <div className="muted small">{c.privacy}</div>}
+                  {primaryRow && <div className="muted small">Calendar, Meet and Drive use only the primary account when enabled.</div>}
                   {conn && (
                     <div className="muted small">
-                      {conn.label && <>As <strong>{conn.label}</strong>. </>}
-                      {conn.scopes?.length > 0 && <>Access: {conn.scopes.join(', ')}. </>}
-                      {when(conn.lastSyncAt) ? <>Last sync {when(conn.lastSyncAt)}.</> : <>Not synced yet.</>}
+                      {(email || conn.label) && <>As <strong>{email || conn.label}</strong>. </>}
+                      {!c.accounts && conn.scopes?.length > 0 && <>Access: {conn.scopes.join(', ')}. </>}
+                      {lastSync ? <>Last sync {lastSync}.</> : <>Not synced yet.</>}
                     </div>
                   )}
-                  {c.id === 'google' && conn?.status === 'error'
-                    ? <div className="field-error" role="alert">Reconnect Google so Ranked can sync your activity and award points.</div>
+                  {c.accounts && conn?.scopes?.length > 0 && (
+                    <details className="muted small"><summary>Access</summary>{conn.scopes.join(', ')}</details>
+                  )}
+                  {gmailOff ? <div className="muted small">Gmail sync is turned off by your admin.</div>
+                    : c.id === 'google' && conn?.status === 'error'
+                    ? <div className="field-error" role="alert">Reconnect {email || 'Google'} so {productName} can sync your activity and award points.</div>
                     : conn?.lastError && <div className="field-error">{conn.lastError}</div>}
                   {!conn && c.kind === 'identity' && <IdentityForm c={c} onDone={set} />}
-                  {!conn && c.kind === 'oauth' && c.scopes.length > 0 && <div className="muted small">Asks for: {c.scopes.join(', ')}</div>}
+                  {!conn && c.kind === 'oauth' && c.scopes?.length > 0 && <div className="muted small">Asks for: {c.scopes.join(', ')}</div>}
+                  {c.canAdd && conn?.primary && (
+                    <div className="row wrap">
+                      <ConnectLink ready={c.ready} target="google?add=1">Add Gmail account</ConnectLink>
+                      <span className="muted small">Extra accounts provide read-only Gmail access.</span>
+                    </div>
+                  )}
                 </div>
-                <div className="row">
-                  {conn && <Button kind="ghost" busy={busy === c.id} onClick={() => disconnect(c)}>Disconnect</Button>}
-                  {CONNECTS.includes(c.kind) && (!conn || conn.status === 'error') && (
-                    c.ready
-                      ? <a className="btn btn-secondary" href={`/connect/${c.id}`}>{conn ? 'Reconnect' : 'Connect'}</a>
-                      : <Button kind="secondary" disabled title="Your admin has not finished setting up this connector">Connect</Button>
+                <div className="row wrap">
+                  {conn && (
+                    <Button kind="ghost" busy={busy === target} disabled={busy !== null}
+                      aria-label={email ? `Disconnect ${email}` : undefined} onClick={() => disconnect(row)}>Disconnect</Button>
+                  )}
+                  {!gmailOff && CONNECTS.includes(c.kind) && (c.accounts || !conn || conn.status === 'error') && (
+                    <ConnectLink ready={c.ready} target={target} label={email ? `Reconnect ${email}` : primaryRow ? 'Connect primary Google account' : undefined}>
+                      {conn ? 'Reconnect' : 'Connect'}
+                    </ConnectLink>
                   )}
                 </div>
               </li>

@@ -246,6 +246,8 @@ label.check input { width: 18px; }
 
 /* a player's own page */
 .page-narrow { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; display: flex; flex-direction: column; gap: 20px; }
+.page-narrow .card-head, .google-account { flex-wrap: wrap; overflow-wrap: anywhere; }
+.google-account > .stack-tight { flex: 1 1 260px; }
 /* the member's tabs (Profile / Connections), as the game's tools-panel tabs */
 .subnav { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 2px solid var(--line); padding-bottom: 8px; }
 .subnav a { font: 9px/1 var(--f-head); padding: 10px 16px; border: 2px solid var(--line); color: var(--muted); text-decoration: none !important; }

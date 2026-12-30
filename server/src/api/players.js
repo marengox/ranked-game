@@ -161,7 +161,7 @@ export async function setPlayerIdentity(db, id, field, value, actor) {
       await t.query('UPDATE players SET identities = identities || jsonb_build_object($2::text, $3::text), updated_at = now() WHERE id = $1', [id, field, handle]);
       if (player.user_id && def.connection) {
         await t.query(`INSERT INTO connections (user_id, connector, external_id, label, status, updated_at) VALUES ($1, $2, $3, $3, 'connected', now())
-          ON CONFLICT (user_id, connector) DO UPDATE SET external_id = EXCLUDED.external_id, label = EXCLUDED.label, tokens = NULL, status = 'connected', last_error = NULL, updated_at = now()`,
+          ON CONFLICT (user_id, connector) WHERE is_primary DO UPDATE SET external_id = EXCLUDED.external_id, label = EXCLUDED.label, tokens = NULL, status = 'connected', last_error = NULL, updated_at = now()`,
         [player.user_id, def.connector, handle]);
       }
     } else {

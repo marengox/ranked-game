@@ -30,7 +30,7 @@
 import { PLAYERS, outreachOwner } from './rules.js';
 import { asJudge } from './judge.js';
 import { eventVerdict, modelCall, parallel, withClaim } from './judge-work.js';
-import { conversationRef, personRef, stageRef } from './conversation.js';
+import { conversationRef, personRef, stageRef, withTeammates } from './conversation.js';
 import { isOwnAddress, prospectOf, resolveCounterparty, findMatchingEmailPlayers, qualificationKey, qualificationResolver } from './counterparty-intake.js';
 import { historyStart } from './weeks.js';
 import { partyLabel } from './parties.js';
@@ -266,9 +266,9 @@ function signalOf(item) {
 export function createOutreachPipeline({ store, judge = null, now = () => new Date(), log = () => {}, wake = () => {},
   aliases = '', dealOwner = null, configuredMailboxes = [] } = {}) {
 
-  async function evaluate({ joined, ...event }) {
+  async function evaluate({ joined, ...event }, team) {
     // A candidate stored before one of our own domains was known: never credited.
-    if (isOwnAddress(event.party)) return null;
+    if (isOwnAddress(event.party) || team.has(event.party)) return null;
     if (!asJudge(judge)?.evaluateEvent) return { ...event, ...(joined ? { joined } : {}) };
     const verdict = await eventVerdict(store, judge, { ...event, kind: 'outreach', ref: `${event.source}:${event.ref}` });
     // The judge only classifies: a valid stage carries no points of its own, so settlement awards the points table as
@@ -348,7 +348,7 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
 
   // Classify every pending candidate, then settle each (key, stage) in line: verdicts may finish in any order,
   // ledger writes may not. The earliest sighting wins, or each teammate's earliest (Store.finalizeCandidates).
-  async function settle(events, placeholders, tally) {
+  async function settle(events, placeholders, tally, team) {
     await store.addCandidates([...events, ...placeholders].map(keyed));
     const lineOf = (event) => JSON.stringify([event.key ?? event.prospect, event.stage]);
     const work = (await store.pendingCandidates()).filter((event) => !event.pending);
@@ -360,7 +360,7 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     };
     await parallel(work, async ({ readThrough, ...event }) => {
       try {
-        await store.readyCandidate(event, await evaluate(event), readThrough);
+        await store.readyCandidate(event, await evaluate(event, team), readThrough);
       } catch (error) {
         await store.delayCandidate(event);
         if (error.transient) tally.reason = error.message;
@@ -376,8 +376,11 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
 
   async function offer(items = []) {
     const at = Date.parse(iso(now()));
+    const team = await store.gmailOwners();
+    for (const box of configuredMailboxes) if (box.email) team.set(box.email.toLowerCase(), box.id);
     // A stage the channel states for the future has not been reached yet.
-    const reached = items.filter((item) => !item.stage || !item.at || Date.parse(item.at) <= at);
+    const reached = items.filter((item) => !item.stage || !item.at || Date.parse(item.at) <= at)
+      .map((item) => item.channel === 'email' || item.channel === 'calendar' ? withTeammates(item, team) : item);
     const excluded = await store.excludedProspects();
     const since = historyStart();
     const counts = (event) => event.at >= since && !excluded.has(event.prospect);
@@ -395,7 +398,7 @@ export function createOutreachPipeline({ store, judge = null, now = () => new Da
     const signals = reached.filter((item) => item.stage && item.stage !== 'meeting');
     const tally = { counted: 0, rejected: 0, reason: null };
     const { candidates, placeholders } = signals.length || !items.length ? await intakeSignals(signals, tally) : { candidates: [], placeholders: [] };
-    await settle([...events, ...candidates.filter((c) => !excluded.has(c.prospect))].sort(earliest), placeholders, tally);
+    await settle([...events, ...candidates.filter((c) => !excluded.has(c.prospect))].sort(earliest), placeholders, tally, team);
     // Everyone else who was in a meeting, once it counts: a teammate can be confirmed before or after that.
     tally.counted += await store.creditAttendees();
     const waiting = await store.outreachWaiting({ signals: Boolean(judge) });
